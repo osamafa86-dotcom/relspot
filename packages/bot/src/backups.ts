@@ -24,17 +24,25 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * check and names a schema version. An empty file passes the first two, so the third counts.
  */
 export function verifyBackup(file: string): void {
+  databaseVersion(file);
+}
+
+/**
+ * The schema version a database of this bot names, after the same check. The file is
+ * opened for reading only and is left as it was.
+ */
+export function databaseVersion(file: string): string {
   // Reading a copy of a database kept in WAL mode makes SQLite put two empty files beside
   // it. Those that were not there before are taken away again.
   const mine = SIDE_FILES.slice(1).filter((side) => !existsSync(file + side));
   try {
-    check(file);
+    return check(file);
   } finally {
     for (const side of mine) rmSync(file + side, { force: true });
   }
 }
 
-function check(file: string): void {
+function check(file: string): string {
   let db: Database.Database;
   try {
     db = new Database(file, { readonly: true, fileMustExist: true });
@@ -44,8 +52,11 @@ function check(file: string): void {
   try {
     const result = db.pragma("integrity_check", { simple: true });
     if (result !== "ok") throw new BackupError(`"${file}" fails the integrity check (${String(result)})`);
-    const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+    const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as
+      | { value: string }
+      | undefined;
     if (version === undefined) throw new BackupError(`"${file}" names no schema version`);
+    return version.value;
   } catch (error) {
     if (error instanceof BackupError) throw error;
     throw new BackupError(`"${file}" is not a database of this bot (${reason(error)})`);

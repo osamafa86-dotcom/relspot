@@ -1,0 +1,426 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import Anthropic from "@anthropic-ai/sdk";
+import {
+  ConfigError,
+  connectRenderer,
+  HEIF_TOOLS,
+  loadBrand,
+  loadCatalog,
+  loadRendererConfig,
+  type RendererConfig,
+} from "@relspot/renderer";
+import { databaseVersion } from "./backups.ts";
+import { type AiCheck, ClaudeError, type ClaudePort, checkClaude, createClaude } from "./claude/client.ts";
+import { type BotConfig, BotConfigError, loadBotConfig } from "./config.ts";
+import { checkGemini, createGemini } from "./gemini/client.ts";
+import { envSecrets, maskOf } from "./log.ts";
+import { M } from "./messages.ts";
+import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
+import { SCHEMA_VERSION } from "./store/schema.ts";
+import { VERSION } from "./version.ts";
+
+/** One thing the doctor looked at, and what it found. */
+export interface Check {
+  name: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+}
+
+export interface DoctorOptions {
+  /** Also make one real request to the provider and send each admin a message. */
+  live?: boolean;
+  fetch?: typeof fetch;
+  /** Claude's client. Unset means one made from the environment, as the bot makes its own. */
+  anthropic?: Anthropic;
+  /** Runs a program and resolves with what it printed; rejects when it is missing or fails. */
+  run?: (file: string, args: string[]) => Promise<string>;
+  disk?: DiskProbe;
+}
+
+type Env = Record<string, string | undefined>;
+type Finding = Pick<Check, "status" | "detail">;
+
+const GB = 1024 ** 3;
+const gb = (bytes: number): string => `${(bytes / GB).toFixed(1)} GB`;
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** The time a question to Telegram may take. */
+const TELEGRAM_TIMEOUT_MS = 15_000;
+
+const reason = (error: unknown): string => {
+  const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+  return `${error instanceof Error ? error.message : String(error)}${cause}`;
+};
+
+const execFileAsync = promisify(execFile);
+const runProgram: NonNullable<DoctorOptions["run"]> = async (file, args) => {
+  const { stdout, stderr } = await execFileAsync(file, args, { timeout: 10_000 });
+  return `${stdout}${stderr}`;
+};
+
+/** The folder takes a file, the disk is above the floor under which the bot takes no request, and the database is one this version reads. */
+async function checkData(config: BotConfig, disk: DiskProbe): Promise<Finding> {
+  const { dataDir } = config;
+  const probe = path.join(dataDir, `.doctor-${process.pid}`);
+  try {
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(probe, "");
+    await rm(probe);
+  } catch (error) {
+    return { status: "fail", detail: `${dataDir} cannot be written (${reason(error)})` };
+  }
+  const { totalBytes, freeBytes } = await disk.disk(dataDir);
+  const floor = config.storage.minFreeBytes ?? totalBytes * MIN_FREE_SHARE;
+  const space = `${gb(freeBytes)} free of ${gb(totalBytes)}`;
+  if (freeBytes < floor) {
+    return { status: "fail", detail: `${space}: under ${gb(floor)} the bot takes no new request` };
+  }
+
+  const file = path.join(dataDir, "relspot.db");
+  if (!existsSync(file)) return { status: "ok", detail: `${space}, no database yet` };
+  let found: number;
+  try {
+    found = Number(databaseVersion(file));
+  } catch (error) {
+    return { status: "fail", detail: reason(error) };
+  }
+  if (!Number.isInteger(found) || found > SCHEMA_VERSION) {
+    return {
+      status: "fail",
+      detail: `the database is at version ${found}; this version reads up to ${SCHEMA_VERSION}`,
+    };
+  }
+  const older = found < SCHEMA_VERSION ? `, brought to ${SCHEMA_VERSION} at the next start` : "";
+  return { status: "ok", detail: `${space}, database at version ${found}${older}` };
+}
+
+/** One call to the Bot API. The answer is Telegram's, whatever its status. */
+async function telegram(
+  config: BotConfig,
+  send: typeof fetch,
+  method: string,
+  payload?: object,
+): Promise<{ ok: boolean; status: number; description: string; result?: unknown }> {
+  const response = await send(`${config.telegram.apiRoot}/bot${config.token}/${method}`, {
+    method: "POST",
+    ...(payload === undefined
+      ? {}
+      : { headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }),
+    signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
+  });
+  const body = (await response.json().catch(() => undefined)) as
+    | { ok?: boolean; description?: string; result?: unknown }
+    | undefined;
+  return {
+    ok: response.ok && body?.ok === true,
+    status: response.status,
+    description: body?.description ?? "",
+    result: body?.result,
+  };
+}
+
+async function checkTelegram(config: BotConfig, send: typeof fetch): Promise<Finding> {
+  let answer: Awaited<ReturnType<typeof telegram>>;
+  try {
+    answer = await telegram(config, send, "getMe");
+  } catch (error) {
+    return {
+      status: "fail",
+      detail: `Telegram could not be reached at ${config.telegram.apiRoot} (${reason(error)})`,
+    };
+  }
+  const username = (answer.result as { username?: unknown } | undefined)?.username;
+  if (answer.ok && typeof username === "string") return { status: "ok", detail: `@${username}` };
+  const said = `${answer.status} ${answer.description}`.trim();
+  // A token Telegram does not know is 401; one that is not a token at all is 404.
+  if (answer.status === 401 || answer.status === 404) {
+    return { status: "fail", detail: `the token was refused (${said})` };
+  }
+  return { status: "fail", detail: `Telegram answered ${said}` };
+}
+
+/** Sends each admin one line, to see that the bot can reach them. */
+async function tellAdmins(config: BotConfig, send: typeof fetch): Promise<Finding> {
+  const told: number[] = [];
+  const closed: number[] = [];
+  let said = "";
+  for (const adminId of config.adminIds) {
+    let answer: Awaited<ReturnType<typeof telegram>>;
+    try {
+      answer = await telegram(config, send, "sendMessage", {
+        chat_id: adminId,
+        text: M.doctorHello(VERSION),
+      });
+    } catch (error) {
+      return { status: "fail", detail: `Telegram could not be reached (${reason(error)})` };
+    }
+    if (answer.ok) told.push(adminId);
+    else {
+      closed.push(adminId);
+      said = `${answer.status} ${answer.description}`.trim();
+    }
+  }
+  const count = `${told.length} of ${config.adminIds.length} were told`;
+  if (closed.length === 0) return { status: "ok", detail: count };
+  // A bot may write only to someone who has written to it first.
+  return {
+    status: "warn",
+    detail: `${count}; ${closed.join(", ")} must open the bot and press Start (${said})`,
+  };
+}
+
+async function checkRenderer(
+  config: BotConfig,
+  rendererConfig: RendererConfig | undefined,
+  send: typeof fetch | undefined,
+): Promise<Finding> {
+  if (config.rendererUrl !== undefined) {
+    // Its own errors say which address did not answer, or which versions differ.
+    const service = await connectRenderer({
+      url: config.rendererUrl,
+      version: VERSION,
+      ...(send === undefined ? {} : { fetch: send }),
+    });
+    const count = service.templates().length;
+    if (count === 0) {
+      return { status: "fail", detail: `the service at ${config.rendererUrl} has no template` };
+    }
+    const detail = `service at ${config.rendererUrl}, version ${VERSION}, ${plural(count, "template")}, ${service.concurrency} at once`;
+    return service.problems.length === 0
+      ? { status: "ok", detail }
+      : {
+          status: "warn",
+          detail: `${detail}; ${plural(service.problems.length, "template folder")} could not be loaded`,
+        };
+  }
+  if (rendererConfig === undefined) throw new Error("no renderer settings were read");
+  await loadBrand(rendererConfig.brandDir);
+  const { templates, problems } = await loadCatalog(
+    rendererConfig.templateRoots,
+    rendererConfig.templateLimits,
+  );
+  if (templates.size === 0) {
+    const roots = rendererConfig.templateRoots.map((root) => root.dir).join(", ");
+    return { status: "fail", detail: `no template could be loaded from ${roots}` };
+  }
+  const detail = `in this process: ${[...templates.keys()].join(", ")}`;
+  return problems.length === 0
+    ? { status: "ok", detail }
+    : {
+        status: "warn",
+        detail: `${detail}; ${plural(problems.length, "template folder")} could not be loaded`,
+      };
+}
+
+const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+
+/** The programs the renderer converts pictures with: ffmpeg, and libheif's tool with an HEVC decoder for iPhone pictures. */
+async function checkTools(run: NonNullable<DoctorOptions["run"]>): Promise<Finding> {
+  const found: string[] = [];
+  const wrong: string[] = [];
+  const unsure: string[] = [];
+
+  try {
+    const version = /ffmpeg version n?(\d+(?:\.\d+)*)/i.exec(await run("ffmpeg", ["-version"]))?.[1];
+    found.push(version === undefined ? "ffmpeg" : `ffmpeg ${version}`);
+  } catch (error) {
+    wrong.push(
+      isMissing(error)
+        ? "ffmpeg is not installed (package ffmpeg)"
+        : `ffmpeg does not run (${reason(error)})`,
+    );
+  }
+
+  let heif: { tool: string; listed?: string; error?: unknown } | undefined;
+  for (const tool of HEIF_TOOLS) {
+    try {
+      heif = { tool, listed: await run(tool, ["--list-decoders"]) };
+      break;
+    } catch (error) {
+      if (isMissing(error)) continue;
+      heif = { tool, error };
+      break;
+    }
+  }
+  if (heif === undefined) {
+    wrong.push(`neither ${HEIF_TOOLS.join(" nor ")} is installed (package libheif-examples)`);
+  } else if (heif.listed === undefined) {
+    unsure.push(`${heif.tool} could not list its decoders (${reason(heif.error)})`);
+  } else {
+    // The lines under "HEIC decoders:", up to the next heading.
+    const section = /HEIC decoders:\n((?:- .*\n?)*)/.exec(heif.listed)?.[1] ?? "";
+    const decoders = [...section.matchAll(/^- (\S+)/gm)].map((match) => match[1]);
+    if (decoders.length === 0) {
+      wrong.push(
+        `${heif.tool} has no HEVC decoder to read iPhone pictures with (package libheif-plugin-libde265)`,
+      );
+    } else found.push(`${heif.tool} with ${decoders.join(", ")}`);
+  }
+
+  if (wrong.length > 0) return { status: "fail", detail: wrong.join("; ") };
+  if (unsure.length > 0) return { status: "warn", detail: [...found, ...unsure].join("; ") };
+  return { status: "ok", detail: found.join(", ") };
+}
+
+/** The provider the settings name: a check of its key and model, and the bot's own client for one real request. */
+function provider(
+  config: BotConfig,
+  env: Env,
+  opts: DoctorOptions,
+): { check(): Promise<AiCheck>; port(): ClaudePort } {
+  if (config.ai === "gemini") {
+    const gemini = {
+      apiKey: (env.GEMINI_API_KEY ?? "").trim(),
+      settings: config.gemini,
+      ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+    };
+    return { check: () => checkGemini(gemini), port: () => createGemini(gemini) };
+  }
+  const apiKey = env.ANTHROPIC_API_KEY?.trim() || null;
+  const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim() || null;
+  const baseURL = env.ANTHROPIC_BASE_URL?.trim();
+  const client = (): Anthropic =>
+    opts.anthropic ?? new Anthropic({ apiKey, authToken, ...(baseURL ? { baseURL } : {}) });
+  return {
+    check: async () =>
+      opts.anthropic === undefined && apiKey === null && authToken === null
+        ? { ok: false, detail: "ANTHROPIC_API_KEY is not set" }
+        : checkClaude(client(), config.claude),
+    port: () => createClaude({ client: client(), settings: config.claude }),
+  };
+}
+
+/** One short request for a post's text, as the bot itself would make it. */
+async function askOnce(config: BotConfig, port: ClaudePort): Promise<Finding> {
+  try {
+    const { usage } = await port.platformTexts({
+      editorText: "هذا اختبار جاهزية من البوت.",
+      voice: "",
+      platforms: config.platforms.slice(0, 1),
+    });
+    return { status: "ok", detail: `answered by ${usage.at(-1)?.servedModel ?? "an unnamed model"}` };
+  } catch (error) {
+    return {
+      status: "fail",
+      detail: error instanceof ClaudeError ? `${error.code}: ${error.message}` : reason(error),
+    };
+  }
+}
+
+/**
+ * Looks at everything the bot needs on this machine, in the order it needs it, and says
+ * what it found. It asks and reads only: no update is taken from Telegram, and the
+ * database is opened for reading. With `live` it also makes one real request to the
+ * provider and sends each admin a line. No finding holds the token or a key.
+ */
+export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Check[]> {
+  const mask = maskOf(envSecrets(env));
+  const checks: Check[] = [];
+  /** Runs one check. Whatever it throws is its finding, not the doctor's end. */
+  const look = async (name: string, work: () => Promise<Finding> | Finding): Promise<Check["status"]> => {
+    let finding: Finding;
+    try {
+      finding = await work();
+    } catch (error) {
+      finding = { status: "fail", detail: reason(error) };
+    }
+    checks.push({ name, status: finding.status, detail: mask(finding.detail) });
+    return finding.status;
+  };
+
+  let config: BotConfig | undefined;
+  let rendererConfig: RendererConfig | undefined;
+  await look("settings", () => {
+    try {
+      const read = loadBotConfig(env, { renderConcurrency: 1 });
+      if (read.rendererUrl === undefined) rendererConfig = loadRendererConfig(env);
+      config = read;
+    } catch (error) {
+      if (error instanceof BotConfigError || error instanceof ConfigError) {
+        return { status: "fail", detail: error.message };
+      }
+      throw error;
+    }
+    return {
+      status: "ok",
+      detail: `${plural(config.adminIds.length, "admin")}, ${config.aiName}, data in ${config.dataDir}`,
+    };
+  });
+  // Without its settings there is nothing to ask anyone.
+  if (config === undefined) return checks;
+  const settings: BotConfig = config;
+  const send = opts.fetch ?? fetch;
+  const ai = provider(settings, env, opts);
+
+  await look("data", () => checkData(settings, opts.disk ?? systemDisk));
+  const telegramStatus = await look("telegram", () => checkTelegram(settings, send));
+  const aiStatus = await look(settings.ai, async () => {
+    const { ok, detail } = await ai.check();
+    return { status: ok ? "ok" : "fail", detail };
+  });
+  await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));
+  await look("tools", () => checkTools(opts.run ?? runProgram));
+  await look("time zone", () =>
+    (env.RELSPOT_TIME_ZONE ?? "").trim() === ""
+      ? {
+          status: "warn",
+          detail: `RELSPOT_TIME_ZONE is not set: the machine's zone, ${settings.timeZone}, dates the day's requests and the backups`,
+        }
+      : { status: "ok", detail: settings.timeZone },
+  );
+
+  if (opts.live) {
+    await look(`${settings.ai} live`, () =>
+      aiStatus === "fail"
+        ? { status: "fail", detail: `not tried: the ${settings.ai} check failed` }
+        : askOnce(settings, ai.port()),
+    );
+    await look("admins", () =>
+      telegramStatus === "fail"
+        ? { status: "fail", detail: "not tried: the telegram check failed" }
+        : tellAdmins(settings, send),
+    );
+  }
+  return checks;
+}
+
+/** One line for each check, and a last line that says whether the machine is ready. */
+export function report(checks: Check[]): string[] {
+  const width = Math.max(...checks.map((check) => check.name.length));
+  const lines = checks.map(
+    (check) => `${check.status.padEnd(4)} ${check.name.padEnd(width)}  ${check.detail}`,
+  );
+  const failed = checks.filter((check) => check.status === "fail").length;
+  const warned = checks.filter((check) => check.status === "warn").length;
+  if (failed > 0) lines.push(`not ready: ${plural(failed, "check")} failed`);
+  else lines.push(warned > 0 ? `ready, with ${plural(warned, "warning")}` : "ready");
+  return lines;
+}
+
+const USAGE = "usage: node packages/bot/src/doctor.ts [--live]";
+
+/** The command: prints the report and resolves with the exit code, 1 when a check failed. */
+export async function main(
+  argv: string[],
+  env: Env,
+  opts: DoctorOptions & { write?: (line: string) => void } = {},
+): Promise<number> {
+  const write = opts.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
+  if (argv.some((arg) => arg !== "--live")) {
+    write(USAGE);
+    return 1;
+  }
+  const checks = await diagnose(env, { ...opts, live: opts.live ?? argv.includes("--live") });
+  for (const line of report(checks)) write(line);
+  return checks.some((check) => check.status === "fail") ? 1 : 0;
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Ended by hand: a connection kept open for reuse would hold the process for seconds.
+  process.exit(await main(process.argv.slice(2), process.env));
+}

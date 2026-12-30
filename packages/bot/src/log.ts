@@ -9,16 +9,31 @@ type Level = "info" | "warn" | "error";
 const MASK = "***";
 const RESERVED = new Set(["time", "level", "msg"]);
 
+/** Every secret the environment holds, as it stands there: what no output may show. */
+export function envSecrets(env: Record<string, string | undefined>): string[] {
+  return [
+    env.RELSPOT_BOT_TOKEN,
+    env.ANTHROPIC_API_KEY,
+    env.ANTHROPIC_AUTH_TOKEN,
+    env.GEMINI_API_KEY,
+    env.GOOGLE_API_KEY,
+  ].flatMap((secret) => (secret === undefined ? [] : [secret, secret.trim()]));
+}
+
+/** A function that replaces each of the secrets, wherever it stands in a text. */
+export function maskOf(secrets: string[]): (text: string) => string {
+  // Longest first, so a secret that contains another is masked whole.
+  const sorted = secrets.filter((secret) => secret !== "").sort((a, b) => b.length - a.length);
+  return (text) => sorted.reduce((out, secret) => out.replaceAll(secret, MASK), text);
+}
+
 /**
  * A logger that writes one JSON object per line. Every secret it was given is masked
  * wherever it appears: in the message, in any field, and inside errors and their causes.
  */
 export function createLogger(opts: { secrets: string[]; write?: (line: string) => void }): Logger {
-  // Longest first, so a secret that contains another is masked whole.
-  const secrets = opts.secrets.filter((secret) => secret !== "").sort((a, b) => b.length - a.length);
   const write = opts.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
-
-  const mask = (text: string): string => secrets.reduce((out, secret) => out.replaceAll(secret, MASK), text);
+  const mask = maskOf(opts.secrets);
 
   const clean = (value: unknown, ancestors: object[]): unknown => {
     if (typeof value === "string") return mask(value);

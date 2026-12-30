@@ -1,0 +1,426 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { type Check, type DoctorOptions, diagnose, main } from "../src/doctor.ts";
+import { M } from "../src/messages.ts";
+import { Store } from "../src/store/store.ts";
+import { VERSION } from "../src/version.ts";
+import { claudeServer, geminiServer } from "./helpers/ai-servers.ts";
+import { repoRoot } from "./helpers/paths.ts";
+import { rendererService } from "./helpers/renderer-service.ts";
+import { telegramServer } from "./helpers/telegram-server.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+const TOKEN = "7000003:TEST-token-of-the-doctor";
+const CLAUDE_KEY = "sk-ant-TEST-key-of-the-doctor";
+const GEMINI_KEY = "AIza-TEST-key-of-the-doctor";
+const DOCTOR = path.join(repoRoot, "packages/bot/src/doctor.ts");
+
+const DECODERS = `HEIC decoders:
+- libde265 = libde265 HEVC decoder, version 1.0.15
+AVIF decoders:
+- aom = AOMedia Project AV1 Decoder v3.8.2
+JPEG decoders:
+`;
+const missing = (file: string): Error => Object.assign(new Error(`spawn ${file} ENOENT`), { code: "ENOENT" });
+
+/** The programs of a machine that has them all. A test takes one away by name. */
+const tools =
+  (absent: string[] = [], decoders = DECODERS): NonNullable<DoctorOptions["run"]> =>
+  async (file, args) => {
+    if (absent.includes(file)) throw missing(file);
+    if (file === "ffmpeg") return "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) the FFmpeg developers\n";
+    if (args.includes("--list-decoders")) return decoders;
+    return "";
+  };
+
+/** A machine on which everything answers, with Claude as the provider. */
+async function machine(over: Record<string, string | undefined> = {}) {
+  const telegram = await telegramServer();
+  onTestFinished(() => telegram.close());
+  const claude = await claudeServer();
+  const renderer = await rendererService(VERSION, 3, { templates: true });
+  const dataDir = await tempDir();
+  const env: Record<string, string | undefined> = {
+    RELSPOT_BOT_TOKEN: TOKEN,
+    RELSPOT_ADMIN_IDS: "1001,1002",
+    RELSPOT_DATA_DIR: dataDir,
+    RELSPOT_TG_API_ROOT: telegram.apiRoot,
+    RELSPOT_RENDERER_URL: renderer.url,
+    RELSPOT_TIME_ZONE: "Asia/Riyadh",
+    ANTHROPIC_API_KEY: CLAUDE_KEY,
+    ANTHROPIC_BASE_URL: claude.url,
+    ...over,
+  };
+  const opts: DoctorOptions = { run: tools() };
+  return { telegram, claude, renderer, dataDir, env, opts };
+}
+
+const named = (checks: Check[], name: string): Check => {
+  const check = checks.find((c) => c.name === name);
+  if (check === undefined) throw new Error(`no check is named "${name}": ${checks.map((c) => c.name)}`);
+  return check;
+};
+const failed = (checks: Check[]): string[] => checks.filter((c) => c.status === "fail").map((c) => c.name);
+
+/** Runs the command's own function and keeps what it printed. */
+async function command(
+  argv: string[],
+  env: Record<string, string | undefined>,
+  opts: DoctorOptions,
+): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await main(argv, env, { ...opts, write: (line) => lines.push(line) });
+  return { code, lines };
+}
+
+describe("the doctor", () => {
+  it("passes when everything answers", async () => {
+    const m = await machine();
+    const checks = await diagnose(m.env, m.opts);
+    expect(checks.map((c) => `${c.status} ${c.name}`)).toEqual([
+      "ok settings",
+      "ok data",
+      "ok telegram",
+      "ok claude",
+      "ok renderer",
+      "ok tools",
+      "ok time zone",
+    ]);
+    expect(named(checks, "telegram").detail).toBe("@relspot_main_test_bot");
+    expect(named(checks, "claude").detail).toContain("claude-opus-5-6");
+    expect(named(checks, "renderer").detail).toContain(m.renderer.url);
+    expect(named(checks, "renderer").detail).toContain(VERSION);
+    expect(named(checks, "tools").detail).toContain("ffmpeg 6.1.1");
+    expect(named(checks, "tools").detail).toContain("libde265");
+    expect(named(checks, "data").detail).toContain("no database yet");
+    expect(named(checks, "time zone").detail).toBe("Asia/Riyadh");
+
+    const { code, lines } = await command([], m.env, m.opts);
+    expect(code).toBe(0);
+    expect(lines[2]).toMatch(/^ok {3}telegram +@relspot_main_test_bot$/);
+    expect(lines.at(-1)).toBe("ready");
+  });
+
+  it("asks and reads only: no update is polled, nothing is told, and the database is not touched", async () => {
+    const m = await machine();
+    const file = path.join(m.dataDir, "relspot.db");
+    new Store(file).close();
+    const before = { bytes: readFileSync(file), at: statSync(file).mtimeMs, beside: readdirSync(m.dataDir) };
+
+    const checks = await diagnose(m.env, m.opts);
+    expect(failed(checks)).toEqual([]);
+    expect(named(checks, "data").detail).toContain("database at version 1");
+    expect(m.telegram.calls.map((call) => call.method)).toEqual(["getMe"]);
+    expect(m.claude.calls.every((call) => call.method === "GET")).toBe(true);
+    expect(readFileSync(file).equals(before.bytes)).toBe(true);
+    expect(statSync(file).mtimeMs).toBe(before.at);
+    expect(readdirSync(m.dataDir)).toEqual(before.beside);
+  });
+
+  it("fails settings by name and exits 1, and asks nothing with settings it could not read", async () => {
+    const m = await machine({ RELSPOT_ADMIN_IDS: undefined });
+    const { code, lines } = await command([], m.env, m.opts);
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/^fail settings +.*RELSPOT_ADMIN_IDS/);
+    expect(lines.at(-1)).toBe("not ready: 1 check failed");
+    expect(m.telegram.calls).toEqual([]);
+
+    // A setting of the renderer is read when the renderer is in this process.
+    const inProcess = await machine({ RELSPOT_RENDERER_URL: undefined, RELSPOT_IMAGE_SCALE: "many" });
+    const [settings] = await diagnose(inProcess.env, inProcess.opts);
+    expect(settings).toMatchObject({ name: "settings", status: "fail" });
+    expect(settings?.detail).toContain("RELSPOT_IMAGE_SCALE");
+  });
+
+  it("fails data by name and exits 1: a folder that cannot be written, a disk under its floor, a newer database", async () => {
+    const m = await machine();
+    const blocker = path.join(m.dataDir, "a-file");
+    writeFileSync(blocker, "");
+    const unwritable = await command([], { ...m.env, RELSPOT_DATA_DIR: path.join(blocker, "data") }, m.opts);
+    expect(unwritable.code).toBe(1);
+    expect(unwritable.lines[1]).toMatch(/^fail data +.*cannot be written/);
+
+    const GB = 1024 ** 3;
+    const full = await diagnose(m.env, {
+      ...m.opts,
+      disk: { disk: async () => ({ totalBytes: 100 * GB, freeBytes: 2 * GB }) },
+    });
+    expect(named(full, "data")).toMatchObject({ status: "fail" });
+    expect(named(full, "data").detail).toContain("2.0 GB free");
+    expect(named(full, "data").detail).toContain("5.0 GB");
+
+    const roomy = await diagnose(m.env, {
+      ...m.opts,
+      disk: { disk: async () => ({ totalBytes: 100 * GB, freeBytes: 60 * GB }) },
+    });
+    expect(named(roomy, "data")).toMatchObject({ status: "ok" });
+    expect(named(roomy, "data").detail).toContain("60.0 GB free of 100.0 GB");
+
+    const newer = await tempDir();
+    new Store(path.join(newer, "relspot.db"), { version: 9, migrations: {} }).close();
+    const refused = await diagnose({ ...m.env, RELSPOT_DATA_DIR: newer }, m.opts);
+    expect(named(refused, "data")).toMatchObject({ status: "fail" });
+    expect(named(refused, "data").detail).toContain("version 9");
+  });
+
+  it("fails telegram by name and exits 1: a refused token, and no answer", async () => {
+    const m = await machine();
+    m.telegram.refuse("getMe", 401, "Unauthorized");
+    const refused = await command([], m.env, m.opts);
+    expect(refused.code).toBe(1);
+    expect(refused.lines[2]).toMatch(/^fail telegram +the token was refused \(401 Unauthorized\)$/);
+
+    m.telegram.unplug();
+    const silent = await diagnose(m.env, m.opts);
+    expect(named(silent, "telegram")).toMatchObject({ status: "fail" });
+    expect(named(silent, "telegram").detail).toContain("could not be reached");
+    expect(named(silent, "telegram").detail).toContain(m.telegram.apiRoot);
+    // The other checks are still made.
+    expect(named(silent, "claude").status).toBe("ok");
+  });
+
+  it("fails claude by name and exits 1: it tells a refused key from a model the key may not use and from no answer", async () => {
+    const m = await machine({ RELSPOT_MODEL_TEXTS: "claude-haiku-5-5" });
+    const asked = (): string[] => m.claude.calls.map((call) => call.path);
+    await diagnose(m.env, m.opts);
+    // Each distinct model once.
+    expect(asked().sort()).toEqual(["/v1/models/claude-haiku-5-5", "/v1/models/claude-opus-5-6"]);
+    // The key goes where the SDK puts it: which header that is, is the SDK's to say.
+    const { authorization, "x-api-key": apiKey } = m.claude.calls[0]?.headers ?? {};
+    expect([apiKey, authorization].join(" ")).toContain(CLAUDE_KEY);
+
+    m.claude.refuseModels(401, "authentication_error", "invalid x-api-key");
+    const refused = await command([], m.env, m.opts);
+    expect(refused.code).toBe(1);
+    expect(refused.lines[3]).toMatch(/^fail claude +the key was refused \(401\)$/);
+
+    m.claude.refuseModels(403, "permission_error", "this key may not do that");
+    expect(named(await diagnose(m.env, m.opts), "claude").detail).toBe("the key was refused (403)");
+
+    m.claude.refuseModels(404, "not_found_error", "model: claude-opus-5-6");
+    const unknown = named(await diagnose(m.env, m.opts), "claude");
+    expect(unknown.status).toBe("fail");
+    expect(unknown.detail).toContain('"claude-opus-5-6"');
+    expect(unknown.detail).toContain("RELSPOT_MODEL_UNDERSTAND");
+    expect(unknown.detail).toContain('"claude-haiku-5-5"');
+    expect(unknown.detail).toContain("RELSPOT_MODEL_TEXTS");
+
+    m.claude.unplug();
+    const silent = named(await diagnose(m.env, m.opts), "claude");
+    expect(silent).toMatchObject({ status: "fail" });
+    expect(silent.detail).toContain("could not be reached");
+
+    const keyless = named(await diagnose({ ...m.env, ANTHROPIC_API_KEY: undefined }, m.opts), "claude");
+    expect(keyless).toMatchObject({ status: "fail", detail: "ANTHROPIC_API_KEY is not set" });
+  });
+
+  it("checks Gemini when it is the provider: the key, and the model by name with those the key can use", async () => {
+    const m = await machine();
+    const gemini = await geminiServer();
+    const env = {
+      ...m.env,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: GEMINI_KEY,
+      RELSPOT_GEMINI_BASE_URL: gemini.url,
+    };
+    const checks = await diagnose(env, m.opts);
+    expect(checks.map((c) => c.name)).toEqual([
+      "settings",
+      "data",
+      "telegram",
+      "gemini",
+      "renderer",
+      "tools",
+      "time zone",
+    ]);
+    expect(named(checks, "gemini")).toMatchObject({ status: "ok" });
+    expect(named(checks, "gemini").detail).toContain("gemini-flash-latest");
+    expect(gemini.calls[0]).toMatchObject({ method: "GET", path: "/v1beta/models/gemini-flash-latest" });
+    expect(gemini.calls[0]?.headers["x-goog-api-key"]).toBe(GEMINI_KEY);
+    expect(m.claude.calls).toEqual([]);
+
+    const unknown = named(await diagnose({ ...env, RELSPOT_GEMINI_MODEL: "gemini-9" }, m.opts), "gemini");
+    expect(unknown.status).toBe("fail");
+    expect(unknown.detail).toContain('"gemini-9"');
+    expect(unknown.detail).toContain("RELSPOT_GEMINI_MODEL");
+    expect(unknown.detail).toContain("gemini-flash-latest, gemini-pro-latest");
+    expect(unknown.detail).not.toContain("embedding-001");
+
+    gemini.refuse(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.");
+    expect(named(await diagnose(env, m.opts), "gemini")).toMatchObject({
+      status: "fail",
+      detail: "the key was refused (400)",
+    });
+  });
+
+  it("fails renderer by name and exits 1: another version, and no answer", async () => {
+    const m = await machine();
+    const other = await rendererService("9.9.9", 1, { templates: true });
+    const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
+    expect(mixed.code).toBe(1);
+    expect(mixed.lines[4]).toMatch(/^fail renderer /);
+    expect(mixed.lines[4]).toContain("9.9.9");
+    expect(mixed.lines[4]).toContain(VERSION);
+
+    await other.close();
+    const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
+    expect(silent).toMatchObject({ status: "fail" });
+    expect(silent.detail).toContain("could not be reached");
+
+    const empty = await rendererService(VERSION, 1);
+    const none = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: empty.url }, m.opts), "renderer");
+    expect(none).toMatchObject({ status: "fail" });
+    expect(none.detail).toContain("no template");
+  });
+
+  it("checks a renderer in this process by loading its templates and its brand", async () => {
+    const m = await machine({ RELSPOT_RENDERER_URL: undefined });
+    const here = named(await diagnose(m.env, m.opts), "renderer");
+    expect(here).toMatchObject({ status: "ok" });
+    expect(here.detail).toContain("in this process");
+    expect(here.detail).toContain("news");
+
+    const nowhere = await tempDir();
+    const broken = named(await diagnose({ ...m.env, RELSPOT_BRAND_DIR: nowhere }, m.opts), "renderer");
+    expect(broken).toMatchObject({ status: "fail" });
+    expect(broken.detail).toContain(nowhere);
+  });
+
+  it("fails tools by name and exits 1: each missing program is named with its package", async () => {
+    const m = await machine();
+    const without = async (opts: Partial<DoctorOptions>): Promise<Check> =>
+      named(await diagnose(m.env, { ...m.opts, ...opts }), "tools");
+
+    const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
+    expect(noFfmpeg.code).toBe(1);
+    expect(noFfmpeg.lines[5]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+
+    const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
+    expect(noHeif).toMatchObject({ status: "fail" });
+    expect(noHeif.detail).toContain("libheif-examples");
+
+    const noDecoder = await without({ run: tools([], "HEIC decoders:\nAVIF decoders:\n- aom = AOM\n") });
+    expect(noDecoder).toMatchObject({ status: "fail" });
+    expect(noDecoder.detail).toContain("libheif-plugin-libde265");
+
+    // The newer name of the tool is enough.
+    const newer = await without({ run: tools(["heif-convert"]) });
+    expect(newer).toMatchObject({ status: "ok" });
+    expect(newer.detail).toContain("heif-dec");
+  });
+
+  it("warns when the time zone is not set, and a warning is not a failure", async () => {
+    const m = await machine({ RELSPOT_TIME_ZONE: undefined });
+    const { code, lines } = await command([], m.env, m.opts);
+    expect(code).toBe(0);
+    expect(lines[6]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines.at(-1)).toBe("ready, with 1 warning");
+  });
+
+  it("never shows the token or the key, also when a call fails with them in its address", async () => {
+    const m = await machine({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: GEMINI_KEY });
+    const leaky: typeof fetch = async (input) => {
+      throw new TypeError(`request to ${String(input)} failed`, {
+        cause: new Error(`connect ECONNREFUSED with ${TOKEN} and ${GEMINI_KEY} and ${CLAUDE_KEY}`),
+      });
+    };
+    const { code, lines } = await command(["--live"], m.env, { ...m.opts, fetch: leaky });
+    expect(code).toBe(1);
+    const printed = lines.join("\n");
+    expect(printed).toContain("could not be reached");
+    expect(printed).not.toContain(TOKEN);
+    expect(printed).not.toContain(GEMINI_KEY);
+    expect(printed).not.toContain(CLAUDE_KEY);
+  });
+
+  it("live: asks Claude once and tells the admins", async () => {
+    const m = await machine();
+    const { code, lines } = await command(["--live"], m.env, m.opts);
+    expect(code).toBe(0);
+    expect(lines[7]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[8]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+
+    expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
+    const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");
+    expect(sent.map((call) => call.payload)).toEqual([
+      { chat_id: 1001, text: M.doctorHello(VERSION) },
+      { chat_id: 1002, text: M.doctorHello(VERSION) },
+    ]);
+    expect(m.telegram.calls.some((call) => call.method === "getUpdates")).toBe(false);
+    expect(existsSync(path.join(m.dataDir, "relspot.db"))).toBe(false);
+  });
+
+  it("live: a request the provider turns down fails with its reason, and an admin who never opened the bot is a warning", async () => {
+    const m = await machine();
+    const gemini = await geminiServer();
+    gemini.refuseContent(429, "RESOURCE_EXHAUSTED", "Quota exceeded for this key.");
+    m.telegram.refuse("sendMessage", 403, "Forbidden: bot can't initiate conversation with a user");
+    const env = {
+      ...m.env,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: GEMINI_KEY,
+      RELSPOT_GEMINI_BASE_URL: gemini.url,
+    };
+    const checks = await diagnose(env, { ...m.opts, live: true });
+    expect(named(checks, "gemini").status).toBe("ok");
+    expect(named(checks, "gemini live")).toMatchObject({ status: "fail" });
+    expect(named(checks, "gemini live").detail).toContain("429");
+    expect(named(checks, "admins")).toMatchObject({ status: "warn" });
+    expect(named(checks, "admins").detail).toContain("1001, 1002");
+    expect(named(checks, "admins").detail).toContain("Start");
+  });
+
+  it("live: what did not answer is not asked again", async () => {
+    const m = await machine();
+    m.telegram.refuse("getMe", 401, "Unauthorized");
+    m.claude.refuseModels(401, "authentication_error", "invalid x-api-key");
+    const checks = await diagnose(m.env, { ...m.opts, live: true });
+    expect(named(checks, "claude live")).toMatchObject({ status: "fail" });
+    expect(named(checks, "claude live").detail).toContain("not tried");
+    expect(named(checks, "admins")).toMatchObject({ status: "fail" });
+    expect(named(checks, "admins").detail).toContain("not tried");
+    expect(m.claude.calls.some((call) => call.method === "POST")).toBe(false);
+    expect(m.telegram.calls.some((call) => call.method === "sendMessage")).toBe(false);
+  });
+
+  it("takes an Anthropic client it is given", async () => {
+    const m = await machine({ ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined });
+    const anthropic = new Anthropic({ apiKey: CLAUDE_KEY, baseURL: m.claude.url, maxRetries: 0 });
+    expect(named(await diagnose(m.env, { ...m.opts, anthropic }), "claude").status).toBe("ok");
+  });
+
+  it("refuses an argument it does not know", async () => {
+    const m = await machine();
+    const { code, lines } = await command(["--fix"], m.env, m.opts);
+    expect(code).toBe(1);
+    expect(lines).toEqual(["usage: node packages/bot/src/doctor.ts [--live]"]);
+    expect(m.telegram.calls).toEqual([]);
+  });
+
+  it("runs as a command: one line for each check, and the exit code says whether the machine is ready", async () => {
+    const m = await machine();
+    mkdirSync(m.dataDir, { recursive: true });
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", "tsx", DOCTOR], {
+        cwd: repoRoot,
+        env: { ...process.env, ...m.env, RELSPOT_BOT_TOKEN: "" } as NodeJS.ProcessEnv,
+      });
+      const out = { stdout: "", stderr: "" };
+      child.stdout.on("data", (chunk: Buffer) => {
+        out.stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        out.stderr += chunk.toString("utf8");
+      });
+      child.on("exit", (code) => resolve({ code, ...out }));
+    });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toMatch(
+      /^fail settings +RELSPOT_BOT_TOKEN is not set\nnot ready: 1 check failed\n$/,
+    );
+    expect(result.stderr).toBe("");
+  });
+});

@@ -24,6 +24,7 @@ export {
 } from "./job-runner.ts";
 export { limitsFrom, machineLimits } from "./machine.ts";
 export {
+  HEIF_TOOLS,
   inspectImage,
   MediaError,
   type MediaErrorCode,

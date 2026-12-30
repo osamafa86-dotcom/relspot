@@ -133,7 +133,7 @@ async function isHeif(file: string): Promise<boolean> {
 }
 
 /** libheif's decoder, under the name it has had since 1.19 and the one it had before. */
-const HEIF_TOOLS = ["heif-dec", "heif-convert"] as const;
+export const HEIF_TOOLS = ["heif-dec", "heif-convert"] as const;
 
 /** Why libheif's tool did not give a picture: `missing` is the tool, `codec` the decoder for this kind of picture. */
 class HeifToolError extends Error {

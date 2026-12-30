@@ -13,6 +13,7 @@
     "test": "vitest run",
     "render": "tsx packages/renderer/src/cli.ts",
     "bot": "tsx packages/bot/src/main.ts",
+    "doctor": "tsx packages/bot/src/doctor.ts",
     "demo": "tsx scripts/demo-conversation.ts"
   },
   "devDependencies": {

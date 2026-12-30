@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type RendererService, startRendererServer } from "@relspot/renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BotConfigError } from "../src/config.ts";
 import { run } from "../src/main.ts";
 import { M } from "../src/messages.ts";
 import { repoRoot } from "./helpers/paths.ts";
+import { rendererService } from "./helpers/renderer-service.ts";
 import { telegramServer } from "./helpers/telegram-server.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -97,31 +97,6 @@ describe("run()", () => {
     expect(logged).not.toContain(TOKEN);
   });
 });
-
-/** A renderer service that draws nothing: enough for a bot to start against. */
-async function rendererService(version: string, concurrency: number) {
-  const service: RendererService = {
-    problems: [],
-    concurrency,
-    imageScale: 2,
-    brandDir: path.join(repoRoot, "brand"),
-    templates: () => [],
-    inspect: async () => [],
-    render: async () => {
-      throw new Error("this service draws nothing");
-    },
-    close: async () => {},
-  };
-  const server = await startRendererServer({
-    service,
-    dataDir: await tempDir(),
-    version,
-    host: "127.0.0.1",
-    port: 0,
-  });
-  onTestFinished(() => server.close());
-  return server;
-}
 
 describe("run() with a renderer service", () => {
   it("starts with a renderer service: the queue takes its slots from the service", async () => {

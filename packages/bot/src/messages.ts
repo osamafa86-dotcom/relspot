@@ -305,4 +305,6 @@ export const M = {
   resumed: (jobId: number): string => `عاد البوت إلى العمل بعد توقف قصير، ويكمل الطلب #${jobId} من حيث توقف.`,
   /** To each admin, once the bot listens. */
   started: (version: string): string => `✅ البوت يعمل الآن · الإصدار ${version}`,
+  /** What the readiness check sends each admin, to see that the bot can reach them. */
+  doctorHello: (version: string): string => `🩺 فحص الجاهزية: البوت يستطيع مراسلتك · الإصدار ${version}`,
 };

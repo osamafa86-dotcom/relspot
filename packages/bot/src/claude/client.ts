@@ -53,6 +53,55 @@ export interface ClaudePort {
   platformTexts(input: TextsInput): Promise<StepResult<{ platform: string; text: string }[]>>;
 }
 
+/** What asking a provider about its key and its models found. */
+export interface AiCheck {
+  ok: boolean;
+  detail: string;
+}
+
+/** The time a question about a model may take. */
+const CHECK_TIMEOUT_MS = 15_000;
+
+/**
+ * Asks Claude for each model the settings name, once: whether the key is accepted and
+ * may use it. Nothing is generated and nothing is billed.
+ */
+export async function checkClaude(
+  client: Pick<Anthropic, "models">,
+  settings: BotConfig["claude"],
+): Promise<AiCheck> {
+  const named = new Map<string, string[]>();
+  for (const [step, model] of Object.entries(settings.models)) {
+    named.set(model, [...(named.get(model) ?? []), `RELSPOT_MODEL_${step.toUpperCase()}`]);
+  }
+  const unusable: string[] = [];
+  for (const [model, names] of named) {
+    try {
+      await client.models.retrieve(model, {}, { timeout: CHECK_TIMEOUT_MS, maxRetries: 0 });
+    } catch (error) {
+      if (
+        error instanceof Anthropic.AuthenticationError ||
+        error instanceof Anthropic.PermissionDeniedError
+      ) {
+        return { ok: false, detail: `the key was refused (${error.status})` };
+      }
+      if (error instanceof Anthropic.NotFoundError) {
+        unusable.push(`the key cannot use the model "${model}" (${names.join(", ")})`);
+        continue;
+      }
+      if (error instanceof Anthropic.APIConnectionError) {
+        return { ok: false, detail: `Claude's API could not be reached (${error.message})` };
+      }
+      if (error instanceof Anthropic.APIError) {
+        return { ok: false, detail: `Claude's API answered ${error.status}: ${error.message}` };
+      }
+      throw error;
+    }
+  }
+  if (unusable.length > 0) return { ok: false, detail: unusable.join("; ") };
+  return { ok: true, detail: [...named.keys()].join(", ") };
+}
+
 const MAX_TOKENS = 16000;
 /** A reply that is not the output asked for is asked for once more. */
 const ATTEMPTS = 2;

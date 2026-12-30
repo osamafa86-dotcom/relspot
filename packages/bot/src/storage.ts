@@ -52,7 +52,7 @@ export type Admission =
 
 const DAY_MS = 24 * 3_600_000;
 /** With no floor set, this share of the disk must stay free. */
-const MIN_FREE_SHARE = 0.05;
+export const MIN_FREE_SHARE = 0.05;
 
 /**
  * Keeps the jobs' files within their share of the data disk. Only finished jobs ever lose

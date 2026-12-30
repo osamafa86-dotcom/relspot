@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ClaudeError, type ClaudePort, type StepResult } from "../claude/client.ts";
+import { type AiCheck, ClaudeError, type ClaudePort, type StepResult } from "../claude/client.ts";
 import { editRequest, type StepRequest, textsRequest, understandRequest } from "../claude/prompts.ts";
 import { draftSchema, editSchema, textsSchema, toEditOutcome } from "../claude/schemas.ts";
 import type { BotConfig, ClaudeStep } from "../config.ts";
@@ -49,6 +49,75 @@ function toParts(content: StepRequest["content"]): Part[] {
   });
 }
 
+/** What Gemini says is wrong with a request, as far as it says so. */
+async function told(response: Response): Promise<{ reason: string; state: string }> {
+  const body = (await response.json().catch(() => undefined)) as
+    | { error?: { message?: unknown; status?: unknown } }
+    | undefined;
+  return {
+    reason: typeof body?.error?.message === "string" ? body.error.message : "no reason given",
+    state: typeof body?.error?.status === "string" ? body.error.status : "",
+  };
+}
+
+/** Whether a refusal is about the key and not about the request. */
+const keyRefused = (status: number, reason: string): boolean =>
+  status === 401 || status === 403 || (status === 400 && /api key/i.test(reason));
+
+/**
+ * Asks Gemini for the model the settings name: whether the key is accepted and may use
+ * it. When it may not, the models it may use are named. Nothing is generated.
+ */
+export async function checkGemini(opts: {
+  apiKey: string;
+  settings: BotConfig["gemini"];
+  fetch?: typeof fetch;
+}): Promise<AiCheck> {
+  const { apiKey, settings } = opts;
+  const send = opts.fetch ?? fetch;
+  const ask = (route: string): Promise<Response> =>
+    send(`${settings.baseUrl}/v1beta/${route}`, {
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(15_000),
+    });
+  let response: Response;
+  try {
+    response = await ask(`models/${encodeURIComponent(settings.model)}`);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { ok: false, detail: `Gemini's API could not be reached at ${settings.baseUrl} (${why})` };
+  }
+  if (response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { displayName?: unknown } | undefined;
+    const display = typeof body?.displayName === "string" ? ` (${body.displayName})` : "";
+    return { ok: true, detail: `${settings.model}${display}` };
+  }
+  const { reason, state } = await told(response);
+  if (keyRefused(response.status, reason)) {
+    return { ok: false, detail: `the key was refused (${response.status})` };
+  }
+  if (response.status !== 404) {
+    return { ok: false, detail: `Gemini's API answered ${response.status} ${state}: ${reason}` };
+  }
+  let usable: string[] = [];
+  try {
+    const list = (await (await ask("models?pageSize=1000")).json()) as {
+      models?: { name?: string; supportedGenerationMethods?: string[] }[];
+    };
+    usable = (list.models ?? [])
+      .filter((model) => model.supportedGenerationMethods?.includes("generateContent"))
+      .map((model) => (model.name ?? "").replace(/^models\//, ""))
+      .filter((name) => name !== "");
+  } catch {
+    // The list is a help, not the finding.
+  }
+  const others = usable.length > 0 ? `; it can use: ${usable.join(", ")}` : "";
+  return {
+    ok: false,
+    detail: `the key cannot use the model "${settings.model}" (RELSPOT_GEMINI_MODEL)${others}`,
+  };
+}
+
 /**
  * The same three steps as Claude's, over Gemini's REST API. The instructions and the
  * schemas are the ones written for Claude: each step is one request whose answer is asked
@@ -80,11 +149,11 @@ export function createGemini(opts: {
     const reply: unknown = await response.json().catch(() => undefined);
     if (response.ok) return reply as Reply | undefined;
 
-    const told = (reply as { error?: { message?: unknown; status?: unknown } } | undefined)?.error;
-    const reason = typeof told?.message === "string" ? told.message : "no reason given";
-    const state = typeof told?.status === "string" ? told.status : "";
+    const said = (reply as { error?: { message?: unknown; status?: unknown } } | undefined)?.error;
+    const reason = typeof said?.message === "string" ? said.message : "no reason given";
+    const state = typeof said?.status === "string" ? said.status : "";
     const { status } = response;
-    if (status === 401 || status === 403 || (status === 400 && /api key/i.test(reason))) {
+    if (keyRefused(status, reason)) {
       throw new ClaudeError("auth", `Gemini did not accept the API key (${step})`, usage);
     }
     if (status === 404) {

@@ -14,20 +14,9 @@ import { createClaude } from "./claude/client.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
 import { createGemini } from "./gemini/client.ts";
-import { createLogger } from "./log.ts";
+import { createLogger, envSecrets } from "./log.ts";
 import { Store } from "./store/store.ts";
 import { VERSION } from "./version.ts";
-
-/** Every secret the environment holds, as it stands there: what a log line must never show. */
-function secretsOf(env: NodeJS.ProcessEnv): string[] {
-  return [
-    env.RELSPOT_BOT_TOKEN,
-    env.ANTHROPIC_API_KEY,
-    env.ANTHROPIC_AUTH_TOKEN,
-    env.GEMINI_API_KEY,
-    env.GOOGLE_API_KEY,
-  ].flatMap((secret) => (secret === undefined ? [] : [secret, secret.trim()]));
-}
 
 /**
  * Starts the bot from the environment's settings and resolves once it listens. The
@@ -39,7 +28,7 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
   // renderer's to say, so the settings are read again once the renderer is there.
   const named = loadBotConfig(env, { renderConcurrency: 1 });
   const rendererConfig = named.rendererUrl === undefined ? loadRendererConfig(env) : undefined;
-  const log = createLogger({ secrets: [named.token, ...secretsOf(env)] });
+  const log = createLogger({ secrets: [named.token, ...envSecrets(env)] });
 
   // A renderer service draws in a container of its own: no browser is started here.
   const renderer: RendererService =
@@ -84,7 +73,7 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // Whatever ends the process is said through the mask: an error from Telegram carries the
   // address it was sent to, and the token is part of that address.
-  const log = createLogger({ secrets: secretsOf(process.env) });
+  const log = createLogger({ secrets: envSecrets(process.env) });
   let app: App | undefined;
   let asked = false;
   let code = 0;
