@@ -1,0 +1,143 @@
+import { z } from "zod";
+import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
+import { SIZE_IDS, type SizeId } from "./sizes.ts";
+
+export const MEDIA_KINDS = ["image", "video"] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+export const MEDIA_FITS = ["cover", "contain", "contain-blur"] as const;
+export type MediaFit = (typeof MEDIA_FITS)[number];
+
+export interface MediaSlotDef {
+  slot: string;
+  accepts: MediaKind[];
+  min: number;
+  max: number;
+  fits: MediaFit[];
+  defaultFit: MediaFit;
+}
+
+export interface TemplateManifest {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  kinds: MediaKind[];
+  sizes: SizeId[];
+  fields: FieldDef[];
+  media: MediaSlotDef[];
+  motion?: { inSec: number; outSec: number } | undefined;
+  example: { fields: Record<string, FieldValue> };
+}
+
+export class ManifestError extends Error {
+  issues: string[];
+  constructor(issues: string[]) {
+    super(`invalid template manifest: ${issues.join("; ")}`);
+    this.name = "ManifestError";
+    this.issues = issues;
+  }
+}
+
+const key = z
+  .string()
+  .regex(/^[a-z][a-zA-Z0-9]{0,31}$/, "must be a short identifier like headline or mainTitle");
+const fieldBase = { key, label: z.string().min(1), required: z.boolean() };
+const fieldSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...fieldBase,
+    type: z.literal("text"),
+    maxChars: z.number().int().positive(),
+    multiline: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...fieldBase,
+    type: z.literal("enum"),
+    options: z.array(z.string().min(1)).min(1),
+    default: z.string().optional(),
+  }),
+  z.strictObject({ ...fieldBase, type: z.literal("color") }),
+  z.strictObject({ ...fieldBase, type: z.literal("boolean"), default: z.boolean().optional() }),
+  z.strictObject({
+    ...fieldBase,
+    type: z.literal("number"),
+    min: z.number(),
+    max: z.number(),
+    default: z.number().optional(),
+  }),
+]);
+const slotSchema = z.strictObject({
+  slot: key,
+  accepts: z.array(z.enum(MEDIA_KINDS)).min(1),
+  min: z.number().int().min(0),
+  max: z.number().int().min(1).max(10),
+  fits: z.array(z.enum(MEDIA_FITS)).min(1),
+  defaultFit: z.enum(MEDIA_FITS),
+});
+export const fieldValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+const manifestSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/, "must be a lowercase slug like news or quote-card"),
+  name: z.string().min(1),
+  description: z.string().min(1),
+  version: z.number().int().positive(),
+  kinds: z.array(z.enum(MEDIA_KINDS)).min(1),
+  sizes: z.array(z.enum(SIZE_IDS)).min(1),
+  fields: z.array(fieldSchema),
+  media: z.array(slotSchema),
+  motion: z.strictObject({ inSec: z.number().min(0), outSec: z.number().min(0) }).optional(),
+  example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
+});
+
+export function formatZodIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`);
+}
+
+function findDuplicates(values: readonly string[]): { index: number; value: string }[] {
+  const seen = new Set<string>();
+  const dups: { index: number; value: string }[] = [];
+  values.forEach((value, index) => {
+    if (seen.has(value)) dups.push({ index, value });
+    seen.add(value);
+  });
+  return dups;
+}
+
+/** Parses and cross-checks a template.json. Throws ManifestError listing every problem. */
+export function parseManifest(json: unknown): TemplateManifest {
+  const parsed = manifestSchema.safeParse(json);
+  if (!parsed.success) throw new ManifestError(formatZodIssues(parsed.error));
+  const m = parsed.data;
+  const issues: string[] = [];
+
+  for (const d of findDuplicates(m.fields.map((f) => f.key))) {
+    issues.push(`fields.${d.index}.key: duplicate key "${d.value}"`);
+  }
+  for (const d of findDuplicates(m.media.map((s) => s.slot))) {
+    issues.push(`media.${d.index}.slot: duplicate slot "${d.value}"`);
+  }
+  for (const d of findDuplicates(m.sizes)) issues.push(`sizes.${d.index}: duplicate size "${d.value}"`);
+  for (const d of findDuplicates(m.kinds)) issues.push(`kinds.${d.index}: duplicate kind "${d.value}"`);
+
+  m.fields.forEach((f, i) => {
+    if (f.type === "enum" && f.default !== undefined && !f.options.includes(f.default)) {
+      issues.push(`fields.${i}.default: "${f.default}" is not an option of "${f.key}"`);
+    }
+    if (f.type === "number") {
+      if (f.min > f.max) issues.push(`fields.${i}.min: is above max for "${f.key}"`);
+      else if (f.default !== undefined && (f.default < f.min || f.default > f.max)) {
+        issues.push(`fields.${i}.default: is outside min..max for "${f.key}"`);
+      }
+    }
+  });
+  m.media.forEach((s, i) => {
+    if (s.min > s.max) issues.push(`media.${i}.min: is above max for slot "${s.slot}"`);
+    if (!s.fits.includes(s.defaultFit)) {
+      issues.push(`media.${i}.defaultFit: "${s.defaultFit}" is not in fits for slot "${s.slot}"`);
+    }
+  });
+  for (const issue of checkFields(m.example.fields, m.fields)) {
+    issues.push(`example.fields.${issue.key}: ${issue.message}`);
+  }
+
+  if (issues.length > 0) throw new ManifestError(issues);
+  return m;
+}

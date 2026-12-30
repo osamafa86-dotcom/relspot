@@ -1,0 +1,23 @@
+{
+  "name": "relspot",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "biome check . && tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "render": "tsx packages/renderer/src/cli.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2",
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^7",
+    "vitest": "^5"
+  }
+}
