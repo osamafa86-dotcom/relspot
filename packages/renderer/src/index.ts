@@ -41,6 +41,15 @@ export {
   TemplateTimeoutError,
 } from "./page.ts";
 export {
+  createLocalRenderer,
+  type Inspection,
+  type RendererPort,
+  type RendererService,
+  type RenderOptions,
+  type TemplateInfo,
+} from "./port.ts";
+export { connectRenderer, RendererUnreachableError, RendererVersionError } from "./remote.ts";
+export {
   BlockedRequestError,
   buildPageData,
   MissingGlyphsError,
@@ -51,6 +60,7 @@ export {
   renderImage,
   UnknownTemplateError,
 } from "./render-image.ts";
+export { type RendererServer, startRendererServer } from "./server.ts";
 export {
   DEFAULT_TEMPLATE_LIMITS,
   type LoadedTemplate,

@@ -22,3 +22,4 @@ export {
   type TemplateManifest,
 } from "./manifest.ts";
 export { SIZE_IDS, SIZES, type SizeId } from "./sizes.ts";
+export { buildVersion } from "./version.ts";
