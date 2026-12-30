@@ -272,6 +272,24 @@ describe("relspot.sh deploy", () => {
     expect(fresh.recorded("previous")).toBeUndefined();
   });
 
+  it("deploy installs a named version when nothing is installed yet", async () => {
+    const t = world();
+    const first = await t.run(["deploy", "origin/main"]);
+
+    expect(first.code).toBe(0);
+    expect(first.last).toBe(`done: ${T2} is serving`);
+    expect(steps(t.fake.calls()).slice(0, 4)).toEqual([
+      "fetch",
+      `checkout ${T2}`,
+      `build ${T2}`,
+      `doctor ${T2}`,
+    ]);
+    expect(steps(t.fake.calls())).toContain(`up ${T2}`);
+    expect(t.recorded("current")).toBe(C2);
+    expect(t.recorded("previous")).toBeUndefined();
+    expect(t.recorded("pending")).toBeUndefined();
+  });
+
   it("makes the data folders the image's user's own, from a container", async () => {
     const t = world();
     await t.run(["install"]);
