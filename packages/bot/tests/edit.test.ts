@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseJobSpec } from "@relspot/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Draft, EditOutcome } from "../src/claude/schemas.ts";
 import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
@@ -192,6 +192,41 @@ describe("an edit while the preview is being made", () => {
       "sendPhoto",
     ]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1, draft: usualDraft });
+  });
+});
+
+describe("an edit or a cancellation while the preview is on its way to Telegram", () => {
+  it("takes the old pictures back: the only preview is of the new draft", async () => {
+    const t = await requested({ env: ONE_SIZE, setup: (app) => app.claude.reply("edit", bigger) });
+    const upload = t.tg.gate("sendPhoto");
+    await t.tg.press(t.editor, t.card, B.go);
+    await upload.reached;
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: t.card.id });
+    // The edit is applied and its render has its turn while the old picture is still uploading.
+    await vi.waitFor(() => expect(t.store.getJob(1)).toMatchObject({ state: "previewing", specRev: 2 }));
+    upload.release();
+    await t.app.settled();
+
+    const previews = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto");
+    expect(previews).toHaveLength(1);
+    expect(datas(previews[0] as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(t.store.messagesOf(1, "preview")).toEqual([{ messageId: previews[0]?.id, rev: 2 }]);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2, draft: bigger });
+  });
+
+  it("takes the pictures back when the job was cancelled meanwhile", async () => {
+    const t = await requested({ env: ONE_SIZE });
+    const upload = t.tg.gate("sendPhoto");
+    await t.tg.press(t.editor, t.card, B.go);
+    await upload.reached;
+    await t.tg.press(t.editor, now(t, t.card), B.cancel);
+    upload.release();
+    await t.app.settled();
+
+    expect(t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto")).toEqual([]);
+    expect(t.store.messagesOf(1, "preview")).toEqual([]);
+    expect(last(t)).toMatchObject({ text: M.cancelled(1), buttons: [] });
+    expect(t.store.getJob(1)?.state).toBe("cancelled");
   });
 });
 

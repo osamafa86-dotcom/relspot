@@ -958,7 +958,7 @@ export class JobEngine {
     const fresh = this.#current(job.id, rev);
     if (fresh === undefined || signal.aborted) return;
     try {
-      if (result.ok) await this.#deliverPreview(fresh, result);
+      if (result.ok) await this.#deliverPreview(fresh, result, signal);
       else await this.#previewFailed(fresh, result.failures);
     } catch (error) {
       // Telegram did not take it. If it takes the news of that, the editor can try again;
@@ -979,7 +979,7 @@ export class JobEngine {
     return job?.state === "previewing" && job.specRev === rev ? job : undefined;
   }
 
-  async #deliverPreview(job: JobRow, result: JobResult): Promise<void> {
+  async #deliverPreview(job: JobRow, result: JobResult, signal: AbortSignal): Promise<void> {
     const { store, clock, api, config, log } = this.#deps;
     const lowRes = !result.outputs.some((output) => output.lowResolution)
       ? "none"
@@ -991,21 +991,26 @@ export class JobEngine {
       lowRes,
       ...(notesOf(job).shortening === undefined ? {} : { note: M.shortened }),
     });
-    for (const id of ids) store.linkMessage(job.chatId, id, job.id, "preview", job.specRev);
-    await this.#measure(job.id);
-    const moved = store.moveJob(
-      job.id,
-      "previewing",
-      "preview_ready",
-      { actor: "bot", now: clock.now(), data: { specRev: job.specRev } },
-      { pending: null },
-    );
+    // Nothing is awaited between this look at the job and its move: it cannot leave in between.
+    const moved =
+      !signal.aborted &&
+      this.#current(job.id, job.specRev) !== undefined &&
+      store.moveJob(
+        job.id,
+        "previewing",
+        "preview_ready",
+        { actor: "bot", now: clock.now(), data: { specRev: job.specRev } },
+        { pending: null },
+      );
     if (!moved) {
-      // The job went elsewhere while the preview was on its way: its buttons must not work.
-      await this.#disarm(job, ids.at(-1));
+      // An edit or a cancellation came while the pictures were on their way. They show the
+      // draft as it was, and the job is no longer theirs to move: they are taken back.
+      await this.#retract(job, ids);
       await this.#redraw(job.id);
       return;
     }
+    for (const id of ids) store.linkMessage(job.chatId, id, job.id, "preview", job.specRev);
+    await this.#measure(job.id);
     await this.#disarmPreviews(job.id, job.specRev);
     // The card has said its last. It stays as the record of what this preview shows.
     if (job.receiptMessageId !== null) {
@@ -1145,6 +1150,17 @@ export class JobEngine {
     const newest = Math.max(...older.map((message) => message.rev));
     const carrier = Math.max(...older.filter((m) => m.rev === newest).map((m) => m.messageId));
     await this.#disarm(job, carrier);
+  }
+
+  /** Takes back a preview that should not have arrived. If it stays, it stays without its buttons. */
+  async #retract(job: JobRow, ids: number[]): Promise<void> {
+    const { api, log } = this.#deps;
+    try {
+      await api.deleteMessages(job.chatId, ids);
+    } catch (error) {
+      log.warn("a preview that came too late could not be taken back", { jobId: job.id, error });
+      await this.#disarm(job, ids.at(-1));
+    }
   }
 
   async #disarm(job: JobRow, messageId: number | undefined): Promise<void> {

@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import type { Bot, Transformer } from "grammy";
+import { type Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo, Update } from "grammy/types";
 
 export interface FakeUser {
@@ -91,6 +91,8 @@ export class FakeTelegram {
   #calls: { method: string; payload: Payload }[] = [];
   #failures = new Map<string, (Failure | null)[]>();
   #holds = new Map<string, { after: number; reached: () => void }>();
+  #gates = new Map<string, { reached: () => void; released: Promise<void> }>();
+  #cut = new Map<string, number>();
   #answers = new Map<string, { text?: string }[]>();
   #files = new Map<string, StoredFile>();
   #reachable = new Set<number>();
@@ -380,8 +382,54 @@ export class FakeTelegram {
     return new Promise((reached) => this.#holds.set(method, { after, reached }));
   }
 
+  /**
+   * The next call to this method waits at Telegram's door until `release()`, and is then
+   * answered as usual: an upload that takes its time. `reached` resolves when it has come.
+   */
+  gate(method: string): { reached: Promise<void>; release(): void } {
+    let reached = (): void => {};
+    let release = (): void => {};
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#gates.set(method, { reached, released });
+    return { reached: arrived, release };
+  }
+
+  /**
+   * The next `times` calls to this method never reach Telegram: the network fails under
+   * them, as it does when the connection is down. "*" stands for every method.
+   */
+  cutNext(method: string, times = 1): void {
+    this.#cut.set(method, (this.#cut.get(method) ?? 0) + times);
+  }
+
+  /** The network is back: nothing more is cut. */
+  mend(): void {
+    this.#cut.clear();
+  }
+
   async #call(method: string, payload: Payload, signal: AbortSignal | undefined): Promise<unknown> {
     this.#calls.push({ method, payload });
+    for (const key of [method, "*"]) {
+      const left = this.#cut.get(key) ?? 0;
+      if (left === 0) continue;
+      this.#cut.set(key, left - 1);
+      // What grammY throws when a request fails below HTTP: the cause carries the address, token and all.
+      throw new HttpError(
+        `Network request for '${method}' failed!`,
+        new Error(`request to ${this.apiRoot}/bot${this.token}/${method} failed, reason: socket hang up`),
+      );
+    }
+    const gate = this.#gates.get(method);
+    if (gate !== undefined) {
+      this.#gates.delete(method);
+      gate.reached();
+      await gate.released;
+    }
     const hold = this.#holds.get(method);
     if (hold !== undefined) {
       if (hold.after === 0) {
@@ -477,6 +525,15 @@ export class FakeTelegram {
         const sent = this.#sent.find((m) => m.chatId === p.chat_id && m.id === p.message_id && !m.deleted);
         if (!sent) throw bad("message to delete not found");
         sent.deleted = true;
+        return true;
+      }
+      case "deleteMessages": {
+        const ids = p.message_ids as number[];
+        if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) throw bad("wrong number of messages");
+        // Telegram skips the ones it does not find.
+        for (const sent of this.#sent) {
+          if (sent.chatId === p.chat_id && ids.includes(sent.id)) sent.deleted = true;
+        }
         return true;
       }
       case "answerCallbackQuery": {
