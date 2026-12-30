@@ -1,6 +1,10 @@
+import { onTestFinished } from "vitest";
 import type { Draft } from "../../src/claude/schemas.ts";
 import { B } from "../../src/messages.ts";
 import { makeApp, type TestApp } from "./app.ts";
+import { FakeClaude } from "./fake-claude.ts";
+import { FakeClock } from "./fake-clock.ts";
+import { FakeRenderer } from "./fake-renderer.ts";
 import type { FakeUser, Sent } from "./fake-telegram.ts";
 import { photo } from "./paths.ts";
 
@@ -82,6 +86,31 @@ export async function delivered(opts: FlowOptions = {}): Promise<TestApp & { car
   await t.tg.press(t.editor, t.preview, B.approve);
   await t.app.settled();
   return t;
+}
+
+/**
+ * The process dies and a new one starts: a new bot over the same database, folder and
+ * chats, with a Claude and a renderer of its own, and a clock of its own that shows the
+ * same time: the timers of the old process died with it. The new bot is started, and
+ * stopped when the test ends. What the old one still had in hand is never finished.
+ */
+export async function restarted(
+  old: TestApp,
+  opts: { claude?: FakeClaude; renderer?: FakeRenderer } = {},
+): Promise<TestApp> {
+  old.drop();
+  const next = await makeApp({
+    env: old.env,
+    store: old.store,
+    dataDir: old.dataDir,
+    tg: old.tg,
+    clock: new FakeClock(old.clock.now()),
+    claude: opts.claude ?? new FakeClaude(),
+    renderer: opts.renderer ?? new FakeRenderer(),
+  });
+  await next.app.start();
+  onTestFinished(() => next.app.stop());
+  return next;
 }
 
 /** The files the bot sent, in the order it sent them. */

@@ -27,7 +27,7 @@ import { type Draft, draftSchema } from "./claude/schemas.ts";
 import { StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
 import { buildJobSpec } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
-import { FINISHED, type JobState, MOVES, type Stage } from "./job-states.ts";
+import { FINISHED, JOB_STATES, type JobState, MOVES, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
@@ -141,6 +141,8 @@ class Stop extends Error {
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
+/** The states a restart may find a job in and has to look at. A job still gathering is the intake's. */
+const UNFINISHED = JOB_STATES.filter((state) => state !== "collecting" && !FINISHED.includes(state));
 
 /** Only the engine writes these notes, so they are read back as they were written. */
 const notesOf = (job: JobRow): Notes =>
@@ -536,6 +538,107 @@ export class JobEngine {
         return true;
       default:
         return false;
+    }
+  }
+
+  // ----- after a restart, and before a stop
+
+  /**
+   * Takes up every unfinished job where the last process left it. Work that was cut off
+   * starts again at the beginning of its stage; a job that waits for its editor gets the
+   * message it waits under when that never arrived. Called once, before the bot listens.
+   * Requests still gathering their pictures and their text are the intake's to take up.
+   */
+  async recover(): Promise<void> {
+    const { store, log } = this.#deps;
+    const resumed: number[] = [];
+    // The oldest first: it has waited the longest.
+    for (const job of store.listJobs({ states: UNFINISHED }).reverse()) {
+      try {
+        if (await this.#resume(job)) resumed.push(job.id);
+      } catch (error) {
+        log.error("a job could not be resumed", { jobId: job.id, state: job.state, error });
+      }
+    }
+    if (resumed.length > 0) log.info("jobs were resumed", { jobs: resumed });
+    this.#queue.wake();
+  }
+
+  /** No render is started any more. What runs goes on to its end. */
+  stop(): void {
+    this.#queue.stop();
+  }
+
+  /** True when the job had work in hand that starts again now. */
+  async #resume(job: JobRow): Promise<boolean> {
+    const { store, clock, track } = this.#deps;
+    const again = { actor: "bot", now: clock.now(), note: "resumed after a restart" };
+    // Back into the queue at the place it had.
+    const requeue = (to: "preview_queued" | "final_queued"): boolean =>
+      store.moveJob(job.id, job.state, to, again, { queuedAt: job.queuedAt ?? clock.now() });
+    switch (job.state) {
+      case "understanding":
+        await this.#sayResumed(job);
+        track(this.begin(job.id));
+        return true;
+      case "editing":
+        await this.#sayResumed(job);
+        track(this.exclusive(job.id, () => this.#edit(job.id)));
+        return true;
+      case "previewing":
+      case "rendering_final":
+        if (!requeue(job.state === "previewing" ? "preview_queued" : "final_queued")) return false;
+        this.#waitsAgain(job);
+        await this.#sayResumed(job);
+        return true;
+      case "delivering":
+        // What already arrived is not sent again.
+        await this.#sayResumed(job);
+        track(this.exclusive(job.id, () => this.#deliver(job.id)));
+        return true;
+      case "preview_queued":
+      case "final_queued":
+        this.#waitsAgain(job);
+        return false;
+      case "asking": {
+        const { question } = notesOf(job);
+        if (job.receiptMessageId === null && question !== undefined) {
+          await this.#show(job.id, questionCard(job.id, question));
+        }
+        return false;
+      }
+      case "proposed": {
+        const card = job.receiptMessageId === null ? this.#proposal(job) : undefined;
+        if (card !== undefined) await this.#show(job.id, card);
+        return false;
+      }
+      case "preview_ready":
+        // A preview that never arrived is rendered again.
+        if (store.messagesOf(job.id, "preview").some((message) => message.rev === job.specRev)) return false;
+        if (!requeue("preview_queued")) return false;
+        this.#waitsAgain(job);
+        await this.#sayResumed(job);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** The job is in the queue of a new process: its card is brought up to date when its turn comes. */
+  #waitsAgain(job: JobRow): void {
+    this.#saidToWait.add(job.id);
+    // The texts are written while the finals wait and render, as after an approval.
+    if (job.state === "final_queued" || job.state === "rendering_final") this.#writeTexts(job);
+  }
+
+  /** Tells the editor that the bot is back and their job goes on. The work does not wait for it. */
+  async #sayResumed(job: JobRow): Promise<void> {
+    const { store, api, log } = this.#deps;
+    try {
+      const sent = await api.sendMessage(job.chatId, M.resumed(job.id));
+      store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
+    } catch (error) {
+      log.warn("an editor could not be told that their job goes on", { jobId: job.id, error });
     }
   }
 
@@ -1367,12 +1470,14 @@ export class JobEngine {
    */
   async #deliverTexts(job: JobRow, noticeId?: number): Promise<void> {
     const { store, clock, api, config, log } = this.#deps;
-    const texts = await (this.#texts.get(job.id) ?? this.#writeTexts(job));
     const sent = new Set(store.deliveredKeys(job.id, job.round));
-    for (const platform of config.platforms) {
+    const missing = config.platforms.filter((platform) => !sent.has(`text:${platform.id}`));
+    // Nothing is asked of Claude when every text has arrived.
+    const texts = missing.length === 0 ? undefined : await (this.#texts.get(job.id) ?? this.#writeTexts(job));
+    for (const platform of missing) {
       const key = `text:${platform.id}`;
-      const text = texts.byPlatform.get(platform.id);
-      if (sent.has(key) || text === undefined) continue;
+      const text = texts?.byPlatform.get(platform.id);
+      if (text === undefined) continue;
       const messageId = await sendPost(api, job, platform, text);
       store.markDelivered(job.id, job.round, key, messageId, clock.now());
       store.linkMessage(job.chatId, messageId, job.id, "final", job.specRev);

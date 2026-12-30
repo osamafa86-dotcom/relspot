@@ -35,9 +35,12 @@ export interface AppDeps {
 
 export interface App {
   bot: Bot;
-  /** Begins receiving updates. Resolves once the bot is listening. */
+  /** Takes up what the last run left unfinished, then begins receiving updates. Resolves once the bot is listening. */
   start(): Promise<void>;
-  /** Stops receiving updates and waits for the work in hand. */
+  /**
+   * Stops receiving updates, waits for the work in hand, then closes the renderer and the
+   * database. Renders that wait in the queue are left for the next start.
+   */
   stop(): Promise<void>;
   /** Runs work outside the update that started it. A failure is logged, never lost. */
   track(work: Promise<unknown>): void;
@@ -53,6 +56,10 @@ const TELEGRAM_MAX_WAIT_S = 60;
 /** How many handled updates are remembered, to tell a repeat delivery from a new update. */
 const REMEMBERED_UPDATES = 500;
 const UPDATES_KEY = "handled-updates";
+/** The version the admins are told at start. */
+const VERSION = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
+).version;
 
 /**
  * The bot: one grammY instance with its handlers. An update is handled quickly and in
@@ -80,6 +87,13 @@ export function createApp(deps: AppDeps): App {
   const settled = async (): Promise<void> => {
     while (running.size > 0) await Promise.all(running);
   };
+
+  // Once the bot is stopping, an update is left alone: Telegram was not told that it was
+  // received, and delivers it again to the next run.
+  let stopping: Promise<void> | undefined;
+  bot.use(async (_ctx, next) => {
+    if (stopping === undefined) await next();
+  });
 
   // The bot talks to people one to one: a group or a channel gets no answer at all.
   bot.use(async (ctx, next) => {
@@ -184,7 +198,7 @@ export function createApp(deps: AppDeps): App {
     return verdict.reason;
   }
 
-  registerIntake(
+  const intake = registerIntake(
     bot,
     { ...deps, track },
     { ready: (jobId) => engine.accept(jobId), text: textRouter(deps, engine), admit },
@@ -230,6 +244,8 @@ export function createApp(deps: AppDeps): App {
     settled,
     async start() {
       await bot.init();
+      await engine.recover();
+      intake.recover();
       await publishCommands(bot.api, config.adminIds, log);
       await sweep();
       sweepHourly();
@@ -240,14 +256,31 @@ export function createApp(deps: AppDeps): App {
         });
         polling.catch(reject);
       });
-      log.info("the bot is listening", { username: bot.botInfo.username });
+      log.info("the bot is listening", { username: bot.botInfo.username, version: VERSION });
+      for (const adminId of config.adminIds) {
+        try {
+          await bot.api.sendMessage(adminId, M.started(VERSION));
+        } catch (error) {
+          log.warn("an admin could not be told that the bot started", { adminId, error });
+        }
+      }
     },
-    async stop() {
-      cancelSweep?.();
-      cancelSweep = undefined;
-      await bot.stop();
-      await polling?.catch((error: unknown) => log.error("polling ended with an error", { error }));
-      await settled();
+    stop() {
+      stopping ??= (async () => {
+        cancelSweep?.();
+        cancelSweep = undefined;
+        intake.stop();
+        engine.stop();
+        await bot.stop();
+        await polling?.catch((error: unknown) => log.error("polling ended with an error", { error }));
+        await settled();
+        await deps.renderer
+          .close()
+          .catch((error: unknown) => log.error("the renderer could not be closed", { error }));
+        store.close();
+        log.info("the bot stopped");
+      })();
+      return stopping;
     },
   };
 }

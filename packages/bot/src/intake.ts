@@ -17,6 +17,13 @@ export interface IntakeHooks {
   admit(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget">;
 }
 
+export interface Intake {
+  /** Takes up the requests that were still gathering when the last process ended. */
+  recover(): void;
+  /** Forgets every wait: what still gathers is taken up at the next start. */
+  stop(): void;
+}
+
 /** A request holds as many pictures as an album does. */
 export const MAX_MEDIA = 10;
 /** Telegram cuts a message at 4096 characters: a text this long may be the first part of a longer one. */
@@ -95,7 +102,7 @@ interface Album {
  * Pictures that arrive before the text belong to the request that text completes.
  * Must be registered after every command and every handler that answers a text itself.
  */
-export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): void {
+export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): Intake {
   const { config, store, clock } = deps;
   /** Albums still arriving, by chat and group. */
   const albums = new Map<string, Album>();
@@ -147,19 +154,21 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     );
   }
 
+  /** Ends the wait of a job whose text is overdue. Nothing is said: the editor has moved on. */
+  function expired(job: JobRow): boolean {
+    if (job.editorText !== "" || clock.now() - job.updatedAt <= config.pendingTextMs) return false;
+    store.moveJob(job.id, "collecting", "expired", {
+      actor: "bot",
+      note: "no text in time",
+      now: clock.now(),
+    });
+    return true;
+  }
+
   /** The chat's job that still gathers, unless its text is overdue: then it expires. */
   function gathering(chatId: number): JobRow | undefined {
     const job = store.findCollecting(chatId);
-    if (job === undefined) return undefined;
-    if (job.editorText === "" && clock.now() - job.updatedAt > config.pendingTextMs) {
-      store.moveJob(job.id, "collecting", "expired", {
-        actor: "bot",
-        note: "no text in time",
-        now: clock.now(),
-      });
-      return undefined;
-    }
-    return job;
+    return job === undefined || expired(job) ? undefined : job;
   }
 
   function addText(job: JobRow, piece: string): JobRow {
@@ -317,4 +326,20 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     if (msg.text !== undefined) await onText(ctx, msg, msg.text);
     else await onMedia(ctx, msg);
   });
+
+  return {
+    recover() {
+      for (const job of store.listJobs({ states: ["collecting"] }).reverse()) {
+        // What Telegram still holds of the request arrives right after the start: the job
+        // gets the usual quiet period before it begins, or is asked for its text.
+        if (!expired(job)) waitForMore(job.id);
+      }
+    },
+    stop() {
+      for (const album of albums.values()) album.cancel();
+      albums.clear();
+      for (const cancel of waits.values()) cancel();
+      waits.clear();
+    },
+  };
 }

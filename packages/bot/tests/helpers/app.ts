@@ -2,6 +2,7 @@ import { onTestFinished } from "vitest";
 import { type App, createApp } from "../../src/app.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import { createLogger } from "../../src/log.ts";
+import type { RendererPort } from "../../src/renderer-port.ts";
 import { Store } from "../../src/store/store.ts";
 import { FakeClaude } from "./fake-claude.ts";
 import { FakeClock } from "./fake-clock.ts";
@@ -28,6 +29,10 @@ export interface TestApp {
   /** Already allowed. */
   editor: FakeUser;
   stranger: FakeUser;
+  /** The settings the app was made with, beyond the usual ones. */
+  env: Record<string, string>;
+  /** The process "died": whatever this app still has in hand is never waited for. */
+  drop(): void;
 }
 
 /**
@@ -39,8 +44,13 @@ export async function makeApp(
     env?: Record<string, string>;
     claude?: FakeClaude;
     renderer?: FakeRenderer;
+    /** A renderer that is not the fake one: the app uses it instead. */
+    port?: RendererPort;
     store?: Store;
     dataDir?: string;
+    /** The Telegram and the clock of an earlier app, for a bot that starts again. */
+    tg?: FakeTelegram;
+    clock?: FakeClock;
   } = {},
 ): Promise<TestApp> {
   const admin: FakeUser = { id: 1001, first_name: "ريم", username: "reem" };
@@ -49,7 +59,7 @@ export async function makeApp(
   const stranger: FakeUser = { id: 3001, first_name: "زائر", username: "visitor" };
 
   const dataDir = opts.dataDir ?? (await tempDir());
-  const tg = new FakeTelegram({ dir: dataDir });
+  const tg = opts.tg ?? new FakeTelegram({ dir: dataDir });
   const config = loadBotConfig(
     {
       RELSPOT_BOT_TOKEN: tg.token,
@@ -61,7 +71,7 @@ export async function makeApp(
     { renderConcurrency: 2 },
   );
   const store = opts.store ?? new Store(":memory:");
-  const clock = new FakeClock();
+  const clock = opts.clock ?? new FakeClock();
   const claude = opts.claude ?? new FakeClaude();
   const renderer = opts.renderer ?? new FakeRenderer();
   const disk = new FakeDisk();
@@ -74,14 +84,16 @@ export async function makeApp(
     log,
     clock,
     claude,
-    renderer,
+    renderer: opts.port ?? renderer,
     disk,
     botInfo: tg.botInfo,
     fetch: tg.fetch,
   });
   tg.attach(app.bot);
   // Work still running when a test ends would write into a folder that is being removed.
+  let dropped = false;
   onTestFinished(async () => {
+    if (dropped) return;
     await Promise.race([app.settled(), new Promise((resolve) => setTimeout(resolve, 2000))]);
   });
 
@@ -108,5 +120,9 @@ export async function makeApp(
     admin2,
     editor,
     stranger,
+    env: opts.env ?? {},
+    drop: () => {
+      dropped = true;
+    },
   };
 }

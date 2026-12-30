@@ -394,19 +394,18 @@ describe("the sweep", () => {
     await t.app.settled();
     expect(t.store.getJob(third)?.mediaDeletedAt).not.toBeNull();
 
+    // Stopping closes the database: all that can be seen of the sweep is that its timer is gone.
+    expect(t.clock.pending).toBe(1);
     await t.app.stop();
-    const fourth = cancelledLongAgo();
-    t.clock.advance(3 * HOUR);
-    await t.app.settled();
-    expect(t.store.getJob(fourth)?.mediaDeletedAt).toBeNull();
+    expect(t.clock.pending).toBe(0);
   });
 
   it("leaves the reopened job its media", async () => {
     const t = await previewed({ env: ONE_SIZE });
     t.clock.advance(31 * DAY);
     await t.app.start();
-    await t.app.stop();
     expect(t.store.getJob(1)?.mediaDeletedAt).toBeNull();
     expect(now(t, t.preview).buttons.length).toBeGreaterThan(0);
+    await t.app.stop();
   });
 });

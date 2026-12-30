@@ -32,7 +32,7 @@ export const MOVES: Record<JobState, readonly JobState[]> = {
   proposed: ["preview_queued", "understanding", "editing", "cancelled"],
   preview_queued: ["previewing", "editing", "cancelled"],
   previewing: ["preview_ready", "preview_queued", "proposed", "editing", "failed", "cancelled"],
-  preview_ready: ["final_queued", "editing", "understanding", "cancelled"],
+  preview_ready: ["final_queued", "preview_queued", "editing", "understanding", "cancelled"],
   editing: ["proposed", "preview_queued", "preview_ready", "failed", "cancelled"],
   final_queued: ["rendering_final", "cancelled"],
   rendering_final: ["delivering", "final_queued", "failed", "cancelled"],

@@ -28,6 +28,7 @@ export interface QueueOptions {
 export class RenderQueue {
   #opts: QueueOptions;
   #runs = new Set<Run>();
+  #stopped = false;
 
   constructor(opts: QueueOptions) {
     this.#opts = opts;
@@ -36,6 +37,7 @@ export class RenderQueue {
   /** Starts whatever may start now. */
   wake(): void {
     const { store, clock, slots } = this.#opts;
+    if (this.#stopped) return;
     while (this.#runs.size < slots) {
       const next = store.nextQueued();
       if (next === undefined) return;
@@ -45,6 +47,11 @@ export class RenderQueue {
       if (!store.moveJob(next.id, next.state, to, { actor: "queue", now: clock.now() })) continue;
       this.#start(next.id, quality);
     }
+  }
+
+  /** Nothing more is started. Renders under way go on to their end; what waits is left for the next start. */
+  stop(): void {
+    this.#stopped = true;
   }
 
   /** Stops that job's running render, if it has one. */

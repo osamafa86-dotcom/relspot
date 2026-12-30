@@ -90,6 +90,7 @@ export class FakeTelegram {
   #sent: Sent[] = [];
   #calls: { method: string; payload: Payload }[] = [];
   #failures = new Map<string, (Failure | null)[]>();
+  #holds = new Map<string, { after: number; reached: () => void }>();
   #answers = new Map<string, { text?: string }[]>();
   #files = new Map<string, StoredFile>();
   #reachable = new Set<number>();
@@ -371,8 +372,25 @@ export class FakeTelegram {
     await this.#bot.handleUpdate(structuredClone(update));
   }
 
+  /**
+   * One call to this method, after `after` others have gone through, never returns: the
+   * process "dies" waiting for Telegram. Resolves when that call has come.
+   */
+  hold(method: string, after = 0): Promise<void> {
+    return new Promise((reached) => this.#holds.set(method, { after, reached }));
+  }
+
   async #call(method: string, payload: Payload, signal: AbortSignal | undefined): Promise<unknown> {
     this.#calls.push({ method, payload });
+    const hold = this.#holds.get(method);
+    if (hold !== undefined) {
+      if (hold.after === 0) {
+        this.#holds.delete(method);
+        hold.reached();
+        await new Promise(() => {});
+      }
+      hold.after -= 1;
+    }
     const failure = this.#failures.get(method)?.shift();
     if (failure) {
       return {

@@ -1,0 +1,123 @@
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { BotConfigError } from "../src/config.ts";
+import { run } from "../src/main.ts";
+import { M } from "../src/messages.ts";
+import { repoRoot } from "./helpers/paths.ts";
+import { telegramServer } from "./helpers/telegram-server.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+const TOKEN = "7000002:TEST-token-of-the-entry-point";
+const MAIN = path.join(repoRoot, "packages/bot/src/main.ts");
+const VERSION = JSON.parse(readFileSync(path.join(repoRoot, "packages/bot/package.json"), "utf8")).version;
+
+const settings = (dataDir: string, apiRoot: string): Record<string, string> => ({
+  RELSPOT_BOT_TOKEN: TOKEN,
+  RELSPOT_ADMIN_IDS: "1001",
+  RELSPOT_DATA_DIR: dataDir,
+  RELSPOT_TG_API_ROOT: apiRoot,
+});
+
+/** Runs the entry point as `npm run bot` does, in a process of its own. */
+function launch(env: Record<string, string>) {
+  const child = spawn(process.execPath, ["--import", "tsx", MAIN], {
+    cwd: repoRoot,
+    env: { ...process.env, RELSPOT_BOT_TOKEN: "", ...env },
+  });
+  const out = { stdout: "", stderr: "" };
+  child.stdout.on("data", (chunk: Buffer) => {
+    out.stdout += chunk.toString("utf8");
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    out.stderr += chunk.toString("utf8");
+  });
+  const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+  onTestFinished(() => void child.kill("SIGKILL"));
+  const said = async (text: string): Promise<void> => {
+    while (!out.stdout.includes(text)) {
+      if (child.exitCode !== null) throw new Error(`the bot ended before it said "${text}":\n${out.stderr}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  return { child, out, exited, said };
+}
+
+describe("run()", () => {
+  it("refuses to start without a token: the error names the setting, and nothing is opened", async () => {
+    const dataDir = await tempDir();
+    const failure = await run({ RELSPOT_ADMIN_IDS: "1001", RELSPOT_DATA_DIR: dataDir }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(BotConfigError);
+    expect((failure as Error).message).toContain("RELSPOT_BOT_TOKEN");
+    expect(readdirSync(dataDir)).toEqual([]);
+  });
+
+  it("starts the bot over HTTP with the database in the data folder, and stop() ends it", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const lines: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    onTestFinished(() => stdout.mockRestore());
+
+    const app = await run(settings(dataDir, telegram.apiRoot));
+    expect(existsSync(path.join(dataDir, "relspot.db"))).toBe(true);
+    const methods = (): string[] => telegram.calls.map((call) => call.method);
+    expect(methods()).toContain("setMyCommands");
+    expect(telegram.calls.find((call) => call.method === "sendMessage")?.payload).toMatchObject({
+      chat_id: 1001,
+      text: M.started(VERSION),
+    });
+    // Listening is asking for updates: only messages and button presses.
+    await vi.waitFor(() =>
+      expect(telegram.calls.find((call) => call.method === "getUpdates")?.payload).toMatchObject({
+        allowed_updates: ["message", "callback_query"],
+      }),
+    );
+
+    await app.stop();
+    const polls = methods().filter((method) => method === "getUpdates").length;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(methods().filter((method) => method === "getUpdates")).toHaveLength(polls);
+    // One JSON object per line on the standard output, and the token in none of them.
+    const logged = lines.join("");
+    expect(
+      logged
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line).msg),
+    ).toEqual(expect.arrayContaining(["the bot is listening", "the bot stopped"]));
+    expect(logged).not.toContain(TOKEN);
+  });
+});
+
+describe("the entry point, run directly", () => {
+  it("says which setting is missing and ends with a failure", async () => {
+    const dataDir = await tempDir();
+    const bot = launch({ RELSPOT_ADMIN_IDS: "1001", RELSPOT_DATA_DIR: dataDir });
+    expect(await bot.exited).toBe(1);
+    expect(bot.out.stderr).toContain("RELSPOT_BOT_TOKEN");
+    // The message alone: a missing setting is not a crash.
+    expect(bot.out.stderr).not.toContain("    at ");
+    expect(readdirSync(dataDir)).toEqual([]);
+  });
+
+  it.each(["SIGTERM", "SIGINT"] as const)("stops on %s and ends cleanly", async (signal) => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const bot = launch(settings(dataDir, telegram.apiRoot));
+    await bot.said("the bot is listening");
+    bot.child.kill(signal);
+    expect(await bot.exited).toBe(0);
+    expect(bot.out.stdout).toContain("the bot stopped");
+    expect(bot.out.stdout).not.toContain(TOKEN);
+    expect(bot.out.stderr).toBe("");
+  });
+});

@@ -298,4 +298,10 @@ export const M = {
     "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)",
   ].join("\n\n"),
   unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",
+
+  // ----- after a restart
+  /** To the owner of a job whose work a restart cut off. */
+  resumed: (jobId: number): string => `عاد البوت إلى العمل بعد توقف قصير، ويكمل الطلب #${jobId} من حيث توقف.`,
+  /** To each admin, once the bot listens. */
+  started: (version: string): string => `✅ البوت يعمل الآن · الإصدار ${version}`,
 };
