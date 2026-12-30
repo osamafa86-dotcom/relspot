@@ -79,9 +79,18 @@ Moves and wipes decelerate sharply (a strong ease-out).
 1080×1920, 30 fps, H.264 High at about 6.9 Mbit/s, AAC stereo 48 kHz at
 about 147 kbit/s.
 
+## Stand-ins used until the owner supplies the originals
+
+- **Typeface.** Candidates were set at the reference's cap height and their
+  line widths compared with the headline (603 px and 363 px). Archivo, a
+  variable open-licence typeface, at width 62% and weight 800 came within
+  4 px in total; the description text matches Archivo at weight 500 and normal
+  width. The brand therefore uses Archivo for both roles (`brand/fonts/`).
+- **Logo.** `brand/logo.svg` and `brand/logo-on-dark.svg` are a vector trace
+  of the mark as it appears on the end card (about 291 px wide in the video),
+  so the outline is slightly uneven at large sizes.
+
 ## What is still needed from the owner
 
-- The logo as a vector or large image file. Until then the repository
-  carries a copy lifted from the video, marked temporary.
-- The names (or files) of the two typefaces. Until then the closest
-  open-licence typefaces are used.
+- The logo as a vector or large image file, to replace the trace.
+- The names (or files) of the brand's typefaces, if they are not Archivo.

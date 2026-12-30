@@ -11,6 +11,7 @@ export {
   validatePiece,
 } from "./job.ts";
 export {
+  formatZodIssues,
   ManifestError,
   type MediaFit,
   type MediaKind,
