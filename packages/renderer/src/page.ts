@@ -42,7 +42,7 @@ export interface PageReport {
   lowRes: string[];
 }
 
-/** The page never said it was ready. */
+/** The page did not finish in its time: it never said it was ready, or it stopped answering after. */
 export class TemplateTimeoutError extends Error {
   constructor(message: string) {
     super(message);
@@ -65,12 +65,17 @@ export interface OpenedPage {
   blocked: string[];
   /** Files the page asked for that do not exist. */
   missing: string[];
+  /** Takes the page's picture as PNG, within what is left of the page's time. */
+  capture(): Promise<Buffer>;
   close(): Promise<void>;
 }
 
 /**
  * Opens a template in a page of its own, filled with the given data, and returns
  * once the page says it is ready to be captured. The caller closes it.
+ *
+ * `timeoutMs` is the time the page has for everything asked of it: loading, reporting
+ * and having its picture taken. A page that uses it up fails with TemplateTimeoutError.
  */
 export async function openTemplatePage(
   browser: Browser,
@@ -126,32 +131,57 @@ export async function openTemplatePage(
     const scriptErrors: string[] = [];
     page.on("pageerror", (error) => scriptErrors.push(error.message));
 
-    const started = Date.now();
     const id = template.manifest.id;
-    try {
-      await page.goto(`${ORIGIN}/template/index.html`, { timeout: opts.timeoutMs });
-      await page.waitForFunction(
+    const deadline = Date.now() + opts.timeoutMs;
+    /** Waits for something asked of the page, but never past the page's deadline. */
+    const within = async <T>(work: Promise<T>): Promise<T> => {
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => {
+            const clues = [
+              ...scriptErrors.map((message) => `script error: ${message}`),
+              ...router.missing.map((file) => `missing file: ${file}`),
+            ];
+            reject(
+              new TemplateTimeoutError(
+                `template "${id}" did not finish within ${opts.timeoutMs} ms${clues.length ? ` (${clues.join("; ")})` : ""}`,
+              ),
+            );
+          },
+          Math.max(1, deadline - Date.now()),
+        );
+      });
+      // What was asked of a page that ran out of time fails later, when the page is closed.
+      work.catch(() => {});
+      try {
+        return await Promise.race([work, expired]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    // The deadline above is the only clock: Playwright's own time limits are off.
+    await within(page.goto(`${ORIGIN}/template/index.html`, { timeout: 0 }));
+    await within(
+      page.waitForFunction(
         "window.RELSPOT_READY === true || typeof window.RELSPOT_ERROR === 'string'",
         undefined,
-        {
-          timeout: Math.max(1, opts.timeoutMs - (Date.now() - started)),
-        },
-      );
-    } catch (error) {
-      if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
-      const clues = [
-        ...scriptErrors.map((message) => `script error: ${message}`),
-        ...router.missing.map((file) => `missing file: ${file}`),
-      ];
-      throw new TemplateTimeoutError(
-        `template "${id}" was not ready within ${opts.timeoutMs} ms${clues.length ? ` (${clues.join("; ")})` : ""}`,
-      );
-    }
-
-    const failure = await page.evaluate("window.RELSPOT_ERROR");
+        { timeout: 0 },
+      ),
+    );
+    const failure = await within(page.evaluate("window.RELSPOT_ERROR"));
     if (typeof failure === "string") throw new TemplatePageError(`template "${id}": ${failure}`);
-    const report = (await page.evaluate("window.RELSPOT_REPORT()")) as PageReport;
-    return { page, report, blocked: router.blocked, missing: router.missing, close: () => context.close() };
+    const report = (await within(page.evaluate("window.RELSPOT_REPORT()"))) as PageReport;
+    return {
+      page,
+      report,
+      blocked: router.blocked,
+      missing: router.missing,
+      capture: () =>
+        within(page.screenshot({ type: "png", animations: "disabled", caret: "hide", timeout: 0 })),
+      close: () => context.close(),
+    };
   } catch (error) {
     await context.close();
     throw error;

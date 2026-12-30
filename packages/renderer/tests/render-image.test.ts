@@ -5,7 +5,7 @@ import type { Piece, SizeId } from "@relspot/core";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { PreparedMedia } from "../src/media.ts";
-import { TemplatePageError } from "../src/page.ts";
+import { TemplatePageError, TemplateTimeoutError } from "../src/page.ts";
 import {
   BlockedRequestError,
   buildPageData,
@@ -121,6 +121,19 @@ describe("renderImage", () => {
     await expect(attempt).rejects.toThrow(TemplatePageError);
     await expect(attempt).rejects.toThrow(/gone\.css/);
   });
+
+  it("gives up on a template that hangs while its picture is taken, and writes nothing", async () => {
+    const quick: RenderDeps = { ...deps, config: { ...deps.config, pageTimeoutMs: 1500 } };
+    const piece: Piece = { ...basePiece, templateId: "rt-hang", fields: { headline: "x", when: "capture" } };
+    const started = Date.now();
+    const attempt = renderImage(quick, req({ piece, outFile: tmp("hang.png"), format: "png" }));
+    await expect(attempt).rejects.toThrow(TemplateTimeoutError);
+    expect(Date.now() - started).toBeLessThan(6000);
+    expect(existsSync(tmp("hang.png"))).toBe(false);
+    // The pool's place is free again and the browser still draws.
+    const after = await renderImage(quick, req());
+    expect(existsSync(after.outFile)).toBe(true);
+  }, 20000);
 
   it("refuses a template it does not know", async () => {
     await expect(renderImage(deps, req({ piece: forTemplate("nope") }))).rejects.toThrow(

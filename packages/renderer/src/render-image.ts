@@ -152,7 +152,7 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
       }
       if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
 
-      const png = await opened.page.screenshot({ type: "png", animations: "disabled", caret: "hide" });
+      const png = await opened.capture();
       const width = data.size.width * req.scale;
       const height = data.size.height * req.scale;
 

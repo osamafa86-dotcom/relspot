@@ -355,6 +355,17 @@ describe("failures", () => {
     );
   });
 
+  it("gives up on a page that hangs after saying it is ready, and leaves the browser usable", async () => {
+    const started = Date.now();
+    await expect(
+      open({ fields: { headline: "Headline", when: "read" } }, { template: "rt-hang", timeoutMs: 1500 }),
+    ).rejects.toThrow(TemplateTimeoutError);
+    expect(Date.now() - started).toBeLessThan(6000);
+    // The next page opens in the same browser as if nothing had happened.
+    const next = await open();
+    expect(await headline(next).textContent()).toBe("Headline");
+  }, 12000);
+
   it("names a picture that cannot be drawn", async () => {
     const broken = path.join(await tempDir(), "broken.png");
     await writeFile(broken, "not a picture");
