@@ -114,6 +114,14 @@ export function parseManifest(json: unknown): TemplateManifest {
   for (const d of findDuplicates(m.media.map((s) => s.slot))) {
     issues.push(`media.${d.index}.slot: duplicate slot "${d.value}"`);
   }
+  const fieldKeys = new Set(m.fields.map((f) => f.key));
+  m.media.forEach((slot, index) => {
+    if (fieldKeys.has(slot.slot)) {
+      issues.push(
+        `media.${index}.slot: "${slot.slot}" is also the key of a field; give the slot another name`,
+      );
+    }
+  });
   for (const d of findDuplicates(m.sizes)) issues.push(`sizes.${d.index}: duplicate size "${d.value}"`);
   for (const d of findDuplicates(m.kinds)) issues.push(`kinds.${d.index}: duplicate kind "${d.value}"`);
 

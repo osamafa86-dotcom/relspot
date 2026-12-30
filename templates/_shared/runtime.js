@@ -1,0 +1,201 @@
+// The part of relspot that runs inside every template page. It fills the page from
+// window.RELSPOT, waits until fonts and pictures are drawn, fits the text, and then
+// says the page is ready. templates/README.md describes the contract.
+(() => {
+  const data = window.RELSPOT;
+  const root = document.documentElement;
+  const report = { overflow: [], lowRes: [] };
+  const TOLERANCE = 1;
+  const RTL = /^(ar|he|fa|ur|ps|sd|ug|yi|dv|ckb)(-|$)/i;
+
+  window.RELSPOT_READY = false;
+  window.RELSPOT_REPORT = () => report;
+
+  const kebab = (key) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+  const percent = (fraction) => `${Number((fraction * 100).toFixed(2))}%`;
+
+  function describeRoot() {
+    root.lang = data.lang;
+    root.dir = RTL.test(data.lang) ? "rtl" : "ltr";
+    root.dataset.size = data.size.slug;
+    root.dataset.mode = data.mode;
+    for (const [key, value] of Object.entries(data.fields)) {
+      const type = data.fieldTypes[key];
+      if (type === "enum" || type === "boolean") root.setAttribute(`data-f-${kebab(key)}`, String(value));
+      if (type === "color" || type === "number") root.style.setProperty(`--f-${kebab(key)}`, String(value));
+    }
+  }
+
+  /** True when the named field has a value, or the named slot has media. */
+  function present(name) {
+    const items = data.media[name];
+    if (items) return items.length > 0;
+    const value = data.fields[name];
+    if (value === undefined || value === null || value === false) return false;
+    return typeof value !== "string" || value.trim() !== "";
+  }
+
+  function applyConditions() {
+    for (const el of document.querySelectorAll("[data-if]")) if (!present(el.dataset.if)) el.remove();
+    for (const el of document.querySelectorAll("[data-if-not]")) if (present(el.dataset.ifNot)) el.remove();
+  }
+
+  function fillFields() {
+    for (const el of document.querySelectorAll("[data-field]")) {
+      const value = data.fields[el.dataset.field];
+      el.textContent = value === undefined || value === null ? "" : String(value);
+      el.setAttribute("dir", "auto");
+    }
+  }
+
+  function addPicture(slot, item, fit, blurred) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.decoding = "sync";
+    img.style.objectFit = fit;
+    if (fit === "cover") img.style.objectPosition = `${percent(item.focusX)} ${percent(item.focusY)}`;
+    if (blurred) img.className = "rs-blur";
+    img.src = item.url;
+    slot.append(img);
+    return { img, what: `media "${item.id}"`, slot, item, fit, blurred };
+  }
+
+  function fillSlots() {
+    const pictures = [];
+    for (const slot of document.querySelectorAll("[data-slot]")) {
+      const item = (data.media[slot.dataset.slot] || [])[Number(slot.dataset.index || 0)];
+      // A video is laid under the page later; its place stays empty and see-through.
+      if (item?.kind !== "image") continue;
+      if (item.fit === "contain-blur") pictures.push(addPicture(slot, item, "cover", true));
+      pictures.push(addPicture(slot, item, item.fit === "cover" ? "cover" : "contain", false));
+    }
+    return pictures;
+  }
+
+  function setLogos() {
+    const pictures = [];
+    for (const img of document.querySelectorAll("img[data-logo]")) {
+      img.src = img.dataset.logo === "on-dark" ? data.brand.logoOnDarkUrl : data.brand.logoUrl;
+      pictures.push({ img, what: "the logo" });
+    }
+    return pictures;
+  }
+
+  async function drawn(pictures) {
+    await Promise.all(
+      pictures.map(({ img, what }) =>
+        img.decode().catch(() => {
+          throw new Error(`${what} could not be drawn`);
+        }),
+      ),
+    );
+  }
+
+  /** Fonts load only once text needs them, so lay the page out and wait until none is pending. */
+  async function fontsLoaded() {
+    for (let round = 0; round < 5; round++) {
+      void document.body.offsetHeight;
+      await document.fonts.ready;
+      if (document.fonts.status === "loaded") return;
+    }
+  }
+
+  const overflows = (el) =>
+    el.scrollHeight > el.clientHeight + TOLERANCE || el.scrollWidth > el.clientWidth + TOLERANCE;
+
+  /** Sets the largest whole font size in [min, max] at which the element holds its text. */
+  function fitText() {
+    for (const el of document.querySelectorAll("[data-fit]")) {
+      const [min, max] = el.dataset.fit.split(",").map(Number);
+      if (!(min > 0 && max >= min)) throw new Error(`data-fit="${el.dataset.fit}" must be "min,max"`);
+      let low = min;
+      let high = max;
+      let best = min;
+      while (low <= high) {
+        const size = Math.floor((low + high) / 2);
+        el.style.fontSize = `${size}px`;
+        if (overflows(el)) {
+          high = size - 1;
+        } else {
+          best = size;
+          low = size + 1;
+        }
+      }
+      el.style.fontSize = `${best}px`;
+    }
+  }
+
+  /** True when an ancestor that hides its overflow cuts into the element's box. */
+  function cutByAncestor(el) {
+    const box = el.getBoundingClientRect();
+    for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const frame = parent.getBoundingClientRect();
+      if (
+        box.left < frame.left - TOLERANCE ||
+        box.top < frame.top - TOLERANCE ||
+        box.right > frame.right + TOLERANCE ||
+        box.bottom > frame.bottom + TOLERANCE
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findOverflow() {
+    const seen = new Set();
+    const add = (field, kind) => {
+      if (seen.has(`${field}|${kind}`)) return;
+      seen.add(`${field}|${kind}`);
+      report.overflow.push({ field, kind });
+    };
+    for (const el of document.querySelectorAll("[data-field]")) {
+      if (el.textContent.trim() === "") continue;
+      const fitted = el.closest("[data-fit]");
+      if (overflows(el) || (fitted && overflows(fitted)) || cutByAncestor(el))
+        add(el.dataset.field, "clipped");
+      const box = el.getBoundingClientRect();
+      if (
+        box.left < -TOLERANCE ||
+        box.top < -TOLERANCE ||
+        box.right > window.innerWidth + TOLERANCE ||
+        box.bottom > window.innerHeight + TOLERANCE
+      ) {
+        add(el.dataset.field, "outside");
+      }
+    }
+  }
+
+  /** Lists pictures drawn larger than they are, which shows as softness. */
+  function findLowRes(pictures) {
+    for (const { img, slot, item, fit, blurred } of pictures) {
+      if (blurred) continue;
+      const across = slot.clientWidth / img.naturalWidth;
+      const down = slot.clientHeight / img.naturalHeight;
+      const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
+      if (scale > 1.0001 && !report.lowRes.includes(item.id)) report.lowRes.push(item.id);
+    }
+  }
+
+  async function main() {
+    if (!data) throw new Error("the page was opened without its data");
+    describeRoot();
+    applyConditions();
+    fillFields();
+    const pictures = fillSlots();
+    await drawn([...pictures, ...setLogos()]);
+    await fontsLoaded();
+    fitText();
+    await fontsLoaded();
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    findOverflow();
+    findLowRes(pictures);
+    window.RELSPOT_READY = true;
+  }
+
+  main().catch((error) => {
+    window.RELSPOT_ERROR = error instanceof Error ? error.message : String(error);
+  });
+})();

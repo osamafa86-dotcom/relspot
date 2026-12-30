@@ -1,0 +1,159 @@
+import type { FieldDef, FieldValue, MediaFit, MediaKind, SizeId } from "@relspot/core";
+import type { Browser, Page } from "playwright";
+import { type Brand, brandCss } from "./brand.ts";
+import { attachRouter, ORIGIN } from "./resources.ts";
+import type { LoadedTemplate } from "./templates.ts";
+
+/** "image" draws the whole picture; "overlay" draws only what lies over a video. */
+export type RenderMode = "image" | "overlay";
+
+export interface PageMedia {
+  id: string;
+  kind: MediaKind;
+  url: string;
+  width: number;
+  height: number;
+  fit: MediaFit;
+  /** Where the subject sits, from 0 to 1 across and down. A cropped picture keeps it in view. */
+  focusX: number;
+  focusY: number;
+}
+
+/** Everything a template page is given. The page reads it from `window.RELSPOT`. */
+export interface PageData {
+  mode: RenderMode;
+  /** BCP-47 tag of the text's language. Sets the page's direction and how capitals are formed. */
+  lang: string;
+  size: { id: SizeId; slug: string; width: number; height: number };
+  fields: Record<string, FieldValue>;
+  media: Record<string, PageMedia[]>;
+  brand: { name: string; logoUrl: string; logoOnDarkUrl: string };
+}
+
+export interface OverflowIssue {
+  field: string;
+  /** "clipped": the text does not fit its box. "outside": the box leaves the picture. */
+  kind: "clipped" | "outside";
+}
+
+export interface PageReport {
+  overflow: OverflowIssue[];
+  /** Ids of pictures drawn larger than they are. */
+  lowRes: string[];
+}
+
+/** The page never said it was ready. */
+export class TemplateTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TemplateTimeoutError";
+  }
+}
+
+/** The page reported that it could not finish, for example a picture that would not draw. */
+export class TemplatePageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TemplatePageError";
+  }
+}
+
+export interface OpenedPage {
+  page: Page;
+  report: PageReport;
+  /** Requests the page made that were refused. */
+  blocked: string[];
+  /** Files the page asked for that do not exist. */
+  missing: string[];
+  close(): Promise<void>;
+}
+
+/**
+ * Opens a template in a page of its own, filled with the given data, and returns
+ * once the page says it is ready to be captured. The caller closes it.
+ */
+export async function openTemplatePage(
+  browser: Browser,
+  opts: {
+    template: LoadedTemplate;
+    brand: Brand;
+    brandDir: string;
+    sharedDir: string;
+    data: PageData;
+    /** Media id to the absolute path of its prepared file. */
+    mediaFiles: Record<string, string>;
+    scale: number;
+    timeoutMs: number;
+  },
+): Promise<OpenedPage> {
+  const { template, data, mediaFiles } = opts;
+  const context = await browser.newContext({
+    viewport: { width: data.size.width, height: data.size.height },
+    deviceScaleFactor: opts.scale,
+    serviceWorkers: "block",
+    colorScheme: "light",
+  });
+  try {
+    const css = brandCss(opts.brand);
+    const router = await attachRouter(context, [
+      { prefix: "/template/", dir: template.dir },
+      { prefix: "/shared/", dir: opts.sharedDir },
+      {
+        prefix: "/brand/",
+        dir: opts.brandDir,
+        resolve: (p) =>
+          p === "brand.css" ? { body: css, contentType: "text/css; charset=utf-8" } : undefined,
+      },
+      {
+        prefix: "/media/",
+        resolve: (id) => {
+          const file = Object.hasOwn(mediaFiles, id) ? mediaFiles[id] : undefined;
+          return file ? { file } : undefined;
+        },
+      },
+    ]);
+
+    const fieldTypes: Record<string, FieldDef["type"]> = {};
+    for (const field of template.manifest.fields) fieldTypes[field.key] = field.type;
+    await context.addInitScript(
+      (value) => {
+        (window as unknown as { RELSPOT: unknown }).RELSPOT = value;
+      },
+      { ...data, fieldTypes },
+    );
+
+    const page = await context.newPage();
+    const scriptErrors: string[] = [];
+    page.on("pageerror", (error) => scriptErrors.push(error.message));
+
+    const started = Date.now();
+    const id = template.manifest.id;
+    try {
+      await page.goto(`${ORIGIN}/template/index.html`, { timeout: opts.timeoutMs });
+      await page.waitForFunction(
+        "window.RELSPOT_READY === true || typeof window.RELSPOT_ERROR === 'string'",
+        undefined,
+        {
+          timeout: Math.max(1, opts.timeoutMs - (Date.now() - started)),
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      const clues = [
+        ...scriptErrors.map((message) => `script error: ${message}`),
+        ...router.missing.map((file) => `missing file: ${file}`),
+      ];
+      throw new TemplateTimeoutError(
+        `template "${id}" was not ready within ${opts.timeoutMs} ms${clues.length ? ` (${clues.join("; ")})` : ""}`,
+      );
+    }
+
+    const failure = await page.evaluate("window.RELSPOT_ERROR");
+    if (typeof failure === "string") throw new TemplatePageError(`template "${id}": ${failure}`);
+    const report = (await page.evaluate("window.RELSPOT_REPORT()")) as PageReport;
+    return { page, report, blocked: router.blocked, missing: router.missing, close: () => context.close() };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}

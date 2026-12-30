@@ -1,0 +1,77 @@
+/* The starting point every template shares. Loaded after /brand/brand.css. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  position: relative;
+  background: var(--brand-background);
+  color: var(--brand-text);
+  font-family: var(--font-body);
+  font-weight: var(--font-body-weight);
+  font-stretch: var(--font-body-stretch);
+  font-synthesis: none;
+  line-height: 1.3;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Over a video the page is a see-through layer. */
+html[data-mode="overlay"],
+html[data-mode="overlay"] body {
+  background: transparent;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+img {
+  display: block;
+}
+
+/* The brand's heading face, at the weight and width the brand sets it in. */
+.rs-heading {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-stretch: var(--font-heading-stretch);
+}
+
+[data-slot] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-slot] > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The soft copy that backs a picture shown whole. Enlarged so its faded edge stays outside. */
+[data-slot] > img.rs-blur {
+  filter: blur(40px) brightness(0.75);
+  transform: scale(1.15);
+}

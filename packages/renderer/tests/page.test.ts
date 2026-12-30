@@ -1,0 +1,314 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { type MediaFit, SIZES, type SizeId } from "@relspot/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadBrand } from "../src/brand.ts";
+import {
+  openTemplatePage,
+  type PageData,
+  type PageMedia,
+  TemplatePageError,
+  TemplateTimeoutError,
+} from "../src/page.ts";
+import { loadTemplate } from "../src/templates.ts";
+import { testBrowser } from "./helpers/browser.ts";
+import { makeImage } from "./helpers/images.ts";
+import { fixtures, repoBrand, repoShared } from "./helpers/paths.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+type Opened = Awaited<ReturnType<typeof openTemplatePage>>;
+const opened: Opened[] = [];
+const mediaFiles: Record<string, string> = {};
+
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((o) => o.close()));
+});
+
+async function open(
+  patch: Partial<PageData> = {},
+  opts: { template?: string; timeoutMs?: number; size?: SizeId } = {},
+): Promise<Opened> {
+  const template = await loadTemplate(path.join(fixtures, opts.template ?? "rt-basic"), true);
+  const brand = await loadBrand(repoBrand);
+  const id = opts.size ?? "9:16";
+  const data: PageData = {
+    mode: "image",
+    lang: brand.language,
+    size: { id, ...SIZES[id] },
+    fields: { headline: "Headline" },
+    media: {},
+    brand: {
+      name: brand.name,
+      logoUrl: `/brand/${brand.logo.file}`,
+      logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
+    },
+    ...patch,
+  };
+  const page = await openTemplatePage(await testBrowser(), {
+    template,
+    brand,
+    brandDir: repoBrand,
+    sharedDir: repoShared,
+    data,
+    mediaFiles,
+    scale: 1,
+    timeoutMs: opts.timeoutMs ?? 15000,
+  });
+  opened.push(page);
+  return page;
+}
+
+async function media(
+  id: string,
+  width: number,
+  height: number,
+  opts: { fit?: MediaFit; focusX?: number; focusY?: number } = {},
+): Promise<PageMedia> {
+  const file = path.join(await tempDir(), `${id}.png`);
+  await makeImage(file, width, height);
+  mediaFiles[id] = file;
+  return {
+    id,
+    kind: "image",
+    url: `/media/${id}`,
+    width,
+    height,
+    fit: opts.fit ?? "cover",
+    focusX: opts.focusX ?? 0.5,
+    focusY: opts.focusY ?? 0.5,
+  };
+}
+
+const headline = (o: Opened) => o.page.locator('[data-field="headline"]');
+const fontSize = (o: Opened) => headline(o).evaluate((e) => Number.parseFloat(getComputedStyle(e).fontSize));
+const loadedFonts = (o: Opened) =>
+  o.page.evaluate(() =>
+    [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replaceAll('"', "")),
+  );
+/** The text as drawn: unlike textContent, innerText reflects text-transform. */
+const shownText = (o: Opened, selector: string) =>
+  // biome-ignore lint/performance/useDomNodeTextContent: the test is about the transformed text
+  o.page.locator(selector).evaluate((e) => (e as HTMLElement).innerText);
+const root = (o: Opened, attribute: string) =>
+  o.page.evaluate((name) => document.documentElement.getAttribute(name), attribute);
+
+describe("fields", () => {
+  it("fills a field and lets its text choose the direction", async () => {
+    const AR = "عنوان قصير";
+    const o = await open({ fields: { headline: AR } });
+    expect(await headline(o).textContent()).toBe(AR);
+    expect(await headline(o).getAttribute("dir")).toBe("auto");
+    expect(await headline(o).evaluate((e) => getComputedStyle(e).direction)).toBe("rtl");
+
+    const latin = await open({ fields: { headline: "Latin headline" } });
+    expect(await headline(latin).evaluate((e) => getComputedStyle(e).direction)).toBe("ltr");
+  });
+
+  it("treats field text as text, never as markup", async () => {
+    const o = await open({ fields: { headline: '<img src=x onerror="window.hacked=1"><b>bold</b>' } });
+    expect(await headline(o).locator("*").count()).toBe(0);
+    expect(await o.page.evaluate(() => "hacked" in window)).toBe(false);
+  });
+
+  it("removes what depends on an absent field and keeps what depends on a present one", async () => {
+    const without = await open({ fields: { headline: "H" } });
+    expect(await without.page.locator('[data-if="source"]').count()).toBe(0);
+    const empty = await open({ fields: { headline: "H", source: "   " } });
+    expect(await empty.page.locator('[data-if="source"]').count()).toBe(0);
+    const present = await open({ fields: { headline: "H", source: "Reuters" } });
+    expect(await present.page.locator('[data-field="source"]').textContent()).toBe("Reuters");
+  });
+
+  it("describes the page on the root element", async () => {
+    const o = await open(
+      { fields: { headline: "H", layout: "b", accent: "#00FF00", showBadge: true, dim: 0.25 } },
+      { size: "4:5" },
+    );
+    expect(await root(o, "data-size")).toBe("4x5");
+    expect(await root(o, "data-mode")).toBe("image");
+    expect(await root(o, "data-f-layout")).toBe("b");
+    expect(await root(o, "data-f-show-badge")).toBe("true");
+    const cssVar = (name: string) =>
+      o.page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+    expect(await cssVar("--f-accent")).toBe("#00FF00");
+    expect(await cssVar("--f-dim")).toBe("0.25");
+    expect(await root(o, "data-f-headline")).toBeNull();
+    expect(await o.page.evaluate(() => (window as unknown as { RELSPOT: PageData }).RELSPOT.size.id)).toBe(
+      "4:5",
+    );
+  });
+
+  it("sets the language and its direction, so capitals follow the language's rules", async () => {
+    const tr = await open({ lang: "tr", fields: { headline: "H", source: "istanbul" } });
+    expect(await root(tr, "lang")).toBe("tr");
+    expect(await root(tr, "dir")).toBe("ltr");
+    expect(await shownText(tr, '[data-field="source"]')).toBe("İSTANBUL");
+    const en = await open({ lang: "en", fields: { headline: "H", source: "istanbul" } });
+    expect(await shownText(en, '[data-field="source"]')).toBe("ISTANBUL");
+    const ar = await open({ lang: "ar-SA", fields: { headline: "عنوان" } });
+    expect(await root(ar, "dir")).toBe("rtl");
+  });
+
+  it("sets both logos", async () => {
+    const o = await open();
+    const sources = await o.page
+      .locator("img[data-logo]")
+      .evaluateAll((imgs) =>
+        imgs.map((i) => [
+          (i as HTMLImageElement).getAttribute("src"),
+          (i as HTMLImageElement).naturalWidth > 0,
+        ]),
+      );
+    expect(sources).toEqual([
+      ["/brand/logo.svg", true],
+      ["/brand/logo-on-dark.svg", true],
+    ]);
+  });
+});
+
+describe("fonts and fitting", () => {
+  it("draws with the brand's own fonts and keeps a short headline at the largest size", async () => {
+    const o = await open({ fields: { headline: "Short headline" } });
+    expect(await fontSize(o)).toBe(96);
+    expect(await loadedFonts(o)).toContain("Archivo");
+    expect(o.report).toEqual({ overflow: [], lowRes: [] });
+    expect(o.blocked).toEqual([]);
+    expect(o.missing).toEqual([]);
+  });
+
+  it("uses the bundled Arabic face for Arabic text", async () => {
+    const o = await open({ fields: { headline: "عنوان قصير" } });
+    expect(await loadedFonts(o)).toContain("IBM Plex Sans Arabic");
+    expect(await fontSize(o)).toBe(96);
+  });
+
+  it("shrinks long mixed text until it fits", async () => {
+    const MIXED = "عاجل 🔴 وزارة الصحة تعلن 1,250 حالة — WHO report says مَرْحَبًا ".repeat(2).trim();
+    const o = await open({ fields: { headline: MIXED } });
+    const px = await fontSize(o);
+    expect(px).toBeLessThan(96);
+    expect(px).toBeGreaterThanOrEqual(40);
+    expect(await loadedFonts(o)).toContain("Noto Color Emoji");
+    expect(await headline(o).evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    expect(o.report.overflow).toEqual([]);
+  });
+
+  it("picks the largest size that fits, not merely one that fits", async () => {
+    const o = await open({ fields: { headline: "Kelime ".repeat(24).trim() } });
+    const px = await fontSize(o);
+    expect(px).toBeLessThan(96);
+    const overflowsOneLarger = await headline(o).evaluate((e, size) => {
+      (e as HTMLElement).style.fontSize = `${size + 1}px`;
+      return e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1;
+    }, px);
+    expect(overflowsOneLarger).toBe(true);
+  });
+
+  it("reports text that cannot fit even at the smallest size", async () => {
+    const o = await open({ fields: { headline: "كلمة ".repeat(300) } });
+    expect(await fontSize(o)).toBe(40);
+    expect(o.report.overflow).toEqual([{ field: "headline", kind: "clipped" }]);
+  });
+
+  it("reports one unbreakable word that is wider than its box", async () => {
+    const o = await open({ fields: { headline: "W".repeat(80) } });
+    expect(o.report.overflow).toContainEqual({ field: "headline", kind: "clipped" });
+  });
+});
+
+describe("media slots", () => {
+  it("fills a slot with a cropped picture placed by its focus point", async () => {
+    const o = await open({ media: { main: [await media("m1", 2000, 3000, { focusX: 0.3, focusY: 0.5 })] } });
+    const img = o.page.locator('[data-slot="main"]:not([data-index]) img');
+    expect(await img.count()).toBe(1);
+    expect(await img.evaluate((e) => getComputedStyle(e).objectFit)).toBe("cover");
+    expect(await img.evaluate((e) => getComputedStyle(e).objectPosition)).toBe("30% 50%");
+    expect(await img.evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBe(2000);
+    expect(await img.evaluate((e) => e.getBoundingClientRect().height)).toBe(1920);
+    expect(o.report.lowRes).toEqual([]);
+    expect(await o.page.locator('[data-if-not="main"]').count()).toBe(0);
+  });
+
+  it("shows a whole picture when asked to", async () => {
+    const o = await open({ media: { main: [await media("m2", 2000, 3000, { fit: "contain" })] } });
+    const img = o.page.locator('[data-slot="main"]:not([data-index]) img');
+    expect(await img.count()).toBe(1);
+    expect(await img.evaluate((e) => getComputedStyle(e).objectFit)).toBe("contain");
+  });
+
+  it("backs a whole picture with a blurred copy of itself", async () => {
+    const o = await open({ media: { main: [await media("m3", 3000, 2000, { fit: "contain-blur" })] } });
+    const fits = await o.page
+      .locator('[data-slot="main"]:not([data-index]) img')
+      .evaluateAll((imgs) =>
+        imgs.map((i) => [getComputedStyle(i).objectFit, getComputedStyle(i).filter !== "none"]),
+      );
+    expect(fits).toEqual([
+      ["cover", true],
+      ["contain", false],
+    ]);
+  });
+
+  it("puts each picture of a slot in the element that asks for it", async () => {
+    const o = await open({ media: { main: [await media("m4", 2000, 3000), await media("m5", 900, 900)] } });
+    const second = o.page.locator('[data-slot="main"][data-index="1"] img');
+    expect(await second.getAttribute("src")).toBe("/media/m5");
+    expect(await o.page.locator('[data-slot="main"]:not([data-index]) img').getAttribute("src")).toBe(
+      "/media/m4",
+    );
+  });
+
+  it("leaves a slot empty and says so when there is no picture", async () => {
+    const o = await open();
+    expect(await o.page.locator("[data-slot] img").count()).toBe(0);
+    expect(await o.page.locator('[data-if-not="main"]').count()).toBe(1);
+  });
+
+  it("warns when a picture is drawn larger than it is", async () => {
+    const cover = await open({ media: { main: [await media("m6", 200, 200)] } });
+    expect(cover.report.lowRes).toEqual(["m6"]);
+    // 1080 wide fills the width exactly: a whole picture is not enlarged, a cropped one is.
+    const contain = await open({ media: { main: [await media("m7", 1080, 1080, { fit: "contain" })] } });
+    expect(contain.report.lowRes).toEqual([]);
+    const cropped = await open({ media: { main: [await media("m8", 1080, 1080, { fit: "cover" })] } });
+    expect(cropped.report.lowRes).toEqual(["m8"]);
+  });
+
+  it("leaves a video's place empty and see-through in overlay mode", async () => {
+    const video: PageMedia = { ...(await media("v1", 1920, 1080)), kind: "video" };
+    const o = await open({ mode: "overlay", media: { main: [video] } });
+    expect(await o.page.locator('[data-slot="main"] > *').count()).toBe(0);
+    expect(await root(o, "data-mode")).toBe("overlay");
+    expect(await o.page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
+      "rgba(0, 0, 0, 0)",
+    );
+    expect(await o.page.locator('[data-if-not="main"]').count()).toBe(0);
+  });
+});
+
+describe("failures", () => {
+  it("gives up on a page that never says it is ready", async () => {
+    await expect(open({}, { template: "rt-no-runtime", timeoutMs: 1000 })).rejects.toThrow(
+      TemplateTimeoutError,
+    );
+  });
+
+  it("names a picture that cannot be drawn", async () => {
+    const broken = path.join(await tempDir(), "broken.png");
+    await writeFile(broken, "not a picture");
+    mediaFiles.bad = broken;
+    const item: PageMedia = {
+      id: "bad",
+      kind: "image",
+      url: "/media/bad",
+      width: 10,
+      height: 10,
+      fit: "cover",
+      focusX: 0.5,
+      focusY: 0.5,
+    };
+    const attempt = open({ media: { main: [item] } });
+    await expect(attempt).rejects.toThrow(TemplatePageError);
+    await expect(attempt).rejects.toThrow(/bad/);
+  });
+});

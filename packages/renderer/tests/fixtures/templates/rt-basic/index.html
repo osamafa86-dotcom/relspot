@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <script src="/shared/runtime.js" defer></script>
+    <style>
+      [data-slot] { position: absolute; inset: 0; }
+      [data-slot][data-index="1"] { inset: auto 0 0 auto; width: 300px; height: 300px; }
+      h1 {
+        position: absolute; left: 90px; top: 600px; width: 900px; height: 400px; overflow: hidden;
+        font-family: var(--font-heading); font-weight: 700; line-height: 1.2;
+      }
+      .source { position: absolute; left: 90px; top: 1100px; }
+      .source span { text-transform: uppercase; }
+      .placeholder { position: absolute; left: 90px; top: 1300px; }
+      .logo { position: absolute; left: 90px; top: 90px; width: 200px; }
+      html[data-f-layout="b"] h1 { top: 700px; }
+    </style>
+  </head>
+  <body>
+    <div data-slot="main"></div>
+    <div data-slot="main" data-index="1"></div>
+    <h1 data-field="headline" data-fit="40,96"></h1>
+    <p class="source" data-if="source"><span data-field="source"></span></p>
+    <p class="placeholder" data-if-not="main">no picture</p>
+    <img class="logo" data-logo alt="" />
+    <img class="logo dark" data-logo="on-dark" alt="" />
+  </body>
+</html>

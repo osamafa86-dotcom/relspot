@@ -44,6 +44,10 @@ describe("parseManifest", () => {
     expect(bad({ fields: [f("headline"), f("headline")] })).toThrow(/duplicate/);
   });
 
+  it("rejects a media slot named like a field, since templates refer to both by name", () => {
+    expect(bad({ media: [{ ...slot, slot: "headline" }] })).toThrow(/media\.0\.slot.*field/);
+  });
+
   it("rejects a field key that is not an identifier", () => {
     expect(bad({ fields: [f("Head line")] })).toThrow(ManifestError);
   });
