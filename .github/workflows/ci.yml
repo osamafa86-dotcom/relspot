@@ -39,8 +39,8 @@ jobs:
       - name: Check
         run: npm run check
 
-      - name: Check the deploy script
-        run: shellcheck deploy/relspot.sh
+      - name: Check the deploy scripts
+        run: shellcheck deploy/relspot.sh deploy/settings.sh
 
       # The archive's tests put, list and get against a real S3-compatible server. It lives
       # for this job only, and its keys are made up here: they open nothing else.

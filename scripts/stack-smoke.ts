@@ -1,13 +1,14 @@
 // Runs the whole stack the way a server does: the kit's own script, the real images, real
-// Docker networks. Only Telegram and Claude are stand-ins, in this process. It installs,
-// talks to the bot as an admin would, looks at what each container can reach, lets a
-// deploy fail, backs up and stops. Nothing of a run leaves this machine, and no key is used.
+// Docker networks. Only Telegram and Claude are stand-ins, in this process. It writes the
+// settings file with the kit's own script, installs, talks to the bot as an admin would,
+// looks at what each container can reach, lets a deploy fail, changes a setting, backs up
+// and stops. Nothing of a run leaves this machine, and no key is used.
 // Run with: npm run stack-smoke
 //
 //   RELSPOT_DOCKER_BUILD_FLAGS   flags for docker build, as deploy/relspot.sh takes them
 //   RELSPOT_SMOKE_LOGS           where a failed run leaves what the containers wrote
 import { spawn } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
@@ -104,6 +105,33 @@ async function must(
 const docker = (...args: string[]): Promise<string> => must("docker", args);
 const git = (...args: string[]): Promise<string> =>
   must("git", ["-c", "user.name=stack-smoke", "-c", "user.email=stack-smoke@localhost", ...args]);
+
+/**
+ * The settings file, written the way a run channel writes it: what is no secret by name
+ * and value, the token and the key through the environment, with the kit's own script.
+ */
+async function configure(lines: string[], secrets: Record<string, string> = {}): Promise<void> {
+  const names = [...lines.map((line) => line.replace(/=.+$/, "=…")), ...Object.keys(secrets)];
+  say(`\n  $ settings.sh ${names.join(" ")}`);
+  const ran = await run("bash", [path.join(checkout, "deploy/settings.sh"), ...lines], {
+    echo: true,
+    env: { PATH: process.env.PATH, RELSPOT_ENV_FILE: settings, ...secrets },
+  });
+  appendFileSync(
+    path.join(logs, "relspot.sh.log"),
+    `$ settings.sh ${names.join(" ")}\n${ran.out}\n[${ran.code}]\n\n`,
+  );
+  if (ran.code !== 0) fail(`settings.sh ended with ${ran.code}`);
+  for (const value of [
+    TOKEN,
+    KEY,
+    ...lines.map((line) => line.replace(/^[^=]+=/, "")).filter((v) => v.length > 3),
+  ]) {
+    if (ran.out.includes(value)) fail("settings.sh printed a value of the settings file");
+  }
+  const mode = (statSync(settings).mode & 0o777).toString(8);
+  if (mode !== "600") fail(`the settings file is left with mode ${mode}`);
+}
 
 /** The kit's script, as an operator runs it on a server. */
 async function relspot(...args: string[]): Promise<Ran> {
@@ -230,20 +258,19 @@ async function main(): Promise<void> {
 
   s = await standins({ token: TOKEN, host: "0.0.0.0" });
   const standin = `http://standins:${s.port}`;
-  const good = [
-    `RELSPOT_BOT_TOKEN=${TOKEN}`,
-    `RELSPOT_ADMIN_IDS=${admin.id}`,
-    "RELSPOT_TIME_ZONE=Asia/Riyadh",
-    `ANTHROPIC_API_KEY=${KEY}`,
-    `ANTHROPIC_BASE_URL=${standin}`,
-    `RELSPOT_TG_API_ROOT=${standin}`,
-    "RELSPOT_PLATFORMS=x,telegram",
-    `RELSPOT_STOP_GRACE=${GRACE_S}s`,
-    "",
-  ].join("\n");
-  writeFileSync(settings, good);
-  chmodSync(settings, 0o600);
   ok(`stand-ins for Telegram and Claude on port ${s.port}`);
+  await configure(
+    [
+      `RELSPOT_ADMIN_IDS=${admin.id}`,
+      "RELSPOT_TIME_ZONE=Asia/Riyadh",
+      `ANTHROPIC_BASE_URL=${standin}`,
+      `RELSPOT_TG_API_ROOT=${standin}`,
+      "RELSPOT_PLATFORMS=x,telegram",
+      `RELSPOT_STOP_GRACE=${GRACE_S}s`,
+    ],
+    { RELSPOT_BOT_TOKEN: TOKEN, RELSPOT_ANTHROPIC_API_KEY: KEY },
+  );
+  ok("the settings file was written by settings.sh, closed to others, and no value was printed");
 
   title("relspot.sh install");
   for (const tag of [build]) {
@@ -326,9 +353,9 @@ async function main(): Promise<void> {
     built.push(next.slice(0, 12));
   }
   const running = await containers("--filter", "status=running");
-  writeFileSync(settings, `${good}RELSPOT_DEFAULT_SIZES=3:7\n`);
+  await configure(["RELSPOT_DEFAULT_SIZES=3:7"]);
   const refused = await relspot("deploy", next);
-  writeFileSync(settings, good);
+  await configure(["RELSPOT_DEFAULT_SIZES="]);
   if (refused.code !== 1) fail(`the deploy ended with ${refused.code}, not 1`);
   const unchanged = `failed: nothing was changed, ${build} goes on as it was`;
   if (lastLine(refused) !== unchanged) fail(`the deploy's last line: ${lastLine(refused)}`);
@@ -340,6 +367,32 @@ async function main(): Promise<void> {
   s.text(admin, "/help");
   await s.until("an answer to /help", (sent) => (s && s.sent.length > mark ? sent : undefined), 60_000);
   ok("exit 1, the same containers, and the bot answers");
+
+  title("A changed setting is checked by the doctor, and applies with start");
+  const botBefore = await containerOf("bot");
+  const rendererBefore = await containerOf("renderer");
+  await configure(["RELSPOT_PLATFORMS=x"]);
+  const checked = await relspot("doctor");
+  if (checked.code !== 0) fail(`doctor ended with ${checked.code}`);
+  const started = (m: Sent): boolean => m.chatId === admin.id && (m.text ?? "").includes(`+${build}`);
+  const told = s.sent.filter(started).length;
+  const again = await relspot("start");
+  if (again.code !== 0) fail(`start ended with ${again.code}`);
+  if (lastLine(again) !== `done: ${build} is serving`) fail(`start's last line: ${lastLine(again)}`);
+  const botAfter = await containerOf("bot");
+  if (botAfter === botBefore) fail("the bot was not started anew on the changed settings");
+  if ((await docker("exec", botAfter, "printenv", "RELSPOT_PLATFORMS")) !== "x") {
+    fail("the bot that runs does not have the changed setting");
+  }
+  if ((await containerOf("renderer")) !== rendererBefore) {
+    fail("the renderer was started anew for a setting of the bot's");
+  }
+  await s.until(
+    "word that it started again",
+    (sent) => (sent.filter(started).length > told ? true : undefined),
+    120_000,
+  );
+  ok("the bot runs anew with the setting, the renderer went on as it was, and the admin was told");
 
   title("backup, status, stop");
   const backup = await relspot("backup");
@@ -478,5 +531,7 @@ if (failure !== undefined) {
   console.error(`\nstack-smoke failed at step ${step}. What the containers wrote is in ${logs}`);
   process.exit(1);
 }
-say("\nstack-smoke passed: the stack installs, serves, refuses a bad deploy, backs up and stops.");
+say(
+  "\nstack-smoke passed: the stack installs, serves, refuses a bad deploy, takes a changed setting, backs up and stops.",
+);
 process.exit(0);
