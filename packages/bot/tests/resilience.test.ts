@@ -209,6 +209,23 @@ describe("a job left unfinished because Telegram took nothing", () => {
     expect(t.renderer.renders.filter((r) => r.quality === "final")).toHaveLength(1);
   });
 
+  it("is left alone after its work ended unfinished five times with its editor in reach", async () => {
+    const t = await leftUnderstanding();
+    // The editor's chat answers, and still no card is taken: waiting longer will not change that.
+    t.tg.failNext("editMessageText", BLOCKED, 1000);
+    for (let i = 0; i < 12; i++) {
+      t.clock.advance(30 * MINUTE);
+      await t.app.settled();
+    }
+    // Claude was asked five more times, not once for every look.
+    expect(t.claude.inputs("understand")).toHaveLength(6);
+    expect(t.store.getJob(1)?.state).toBe("understanding");
+    expect(t.clock.pending).toBe(0);
+    expect(warnings(t, "a job is left as it is until the next start")).toMatchObject([
+      { level: "error", jobId: 1, state: "understanding" },
+    ]);
+  });
+
   it("is left for the next start when the bot stops", async () => {
     const t = await leftUnderstanding();
     expect(t.clock.pending).toBe(1);

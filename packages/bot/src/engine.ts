@@ -138,6 +138,17 @@ class Stop extends Error {
   }
 }
 
+/** What is remembered of a job that was left unfinished. */
+interface Left {
+  /** How often it was found with nothing working on it. */
+  tries: number;
+  /** How often its work was started again. */
+  worked: number;
+  /** Calls off the wait for the next look, while one runs. */
+  cancel: (() => void) | undefined;
+  givenUp: boolean;
+}
+
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
@@ -149,6 +160,12 @@ const WORKING: JobState[] = ["understanding", "editing", "previewing", "renderin
  */
 const TAKE_UP_FIRST_MS = 60_000;
 const TAKE_UP_LONGEST_MS = 30 * 60_000;
+/**
+ * How often such a job's work is done again while its editor can be reached. Work that
+ * still ends unfinished then is refused for what it shows, not for whom: doing it again,
+ * with a request to Claude each time, would change nothing.
+ */
+const TAKE_UP_WORK_LIMIT = 5;
 /** The states a restart may find a job in and has to look at. A job still gathering is the intake's. */
 const UNFINISHED = JOB_STATES.filter((state) => state !== "collecting" && !FINISHED.includes(state));
 
@@ -215,8 +232,11 @@ export class JobEngine {
   #rewriting = new Set<number>();
   /** The admins were told that Claude's key is refused, and it has not worked since. */
   #authTold = false;
-  /** Jobs left unfinished: how often each was looked at, and the wait for the next look while one runs. */
-  #left = new Map<number, { tries: number; cancel: (() => void) | undefined }>();
+  /**
+   * Jobs left unfinished: how often each was looked at, how often its work was done again,
+   * and the wait for the next look while one runs.
+   */
+  #left = new Map<number, Left>();
   #stopped = false;
 
   constructor(deps: EngineDeps) {
@@ -610,7 +630,16 @@ export class JobEngine {
         this.#left.delete(jobId);
         return;
       }
-      if (!this.#abandoned(job) || entry?.cancel !== undefined) return;
+      if (!this.#abandoned(job) || entry?.cancel !== undefined || entry?.givenUp === true) return;
+      if (entry !== undefined && entry.worked >= TAKE_UP_WORK_LIMIT) {
+        entry.givenUp = true;
+        log.error("a job is left as it is until the next start: its work keeps ending unfinished", {
+          jobId,
+          state: job.state,
+          worked: entry.worked,
+        });
+        return;
+      }
       const tries = (entry?.tries ?? 0) + 1;
       const waitMs = Math.min(TAKE_UP_FIRST_MS * 2 ** (tries - 1), TAKE_UP_LONGEST_MS);
       log.warn("a job was left unfinished: it is looked at again later", {
@@ -619,7 +648,7 @@ export class JobEngine {
         attempt: tries,
         waitMs,
       });
-      const next: { tries: number; cancel: (() => void) | undefined } = { tries, cancel: undefined };
+      const next: Left = { tries, worked: entry?.worked ?? 0, cancel: undefined, givenUp: false };
       next.cancel = clock.after(waitMs, () => {
         next.cancel = undefined;
         track(this.#takeUp(jobId));
@@ -642,6 +671,8 @@ export class JobEngine {
         const now = store.getJob(jobId);
         if (!this.#stopped && now !== undefined && this.#abandoned(now)) {
           log.info("an unfinished job is taken up again", { jobId, state: now.state });
+          const entry = this.#left.get(jobId);
+          if (entry !== undefined) entry.worked += 1;
           await this.#resume(now, "failure");
           this.#queue.wake();
         }
