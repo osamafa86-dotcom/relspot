@@ -1,0 +1,178 @@
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { type FieldValue, type Piece, SIZES, type SizeId } from "@relspot/core";
+import sharp from "sharp";
+import type { Brand } from "./brand.ts";
+import type { BrowserPool } from "./browser.ts";
+import type { RendererConfig } from "./config.ts";
+import type { PreparedMedia } from "./media.ts";
+import {
+  type OverflowIssue,
+  openTemplatePage,
+  type PageData,
+  type PageMedia,
+  type RenderMode,
+  TemplatePageError,
+} from "./page.ts";
+import type { LoadedTemplate } from "./templates.ts";
+
+export interface RenderDeps {
+  pool: BrowserPool;
+  catalog: Map<string, LoadedTemplate>;
+  brand: Brand;
+  config: RendererConfig;
+}
+
+export interface RenderImageRequest {
+  piece: Piece;
+  size: SizeId;
+  /** The prepared media the piece refers to. */
+  media: PreparedMedia[];
+  outFile: string;
+  /** The output is this multiple of the size's base dimensions. */
+  scale: number;
+  format: "jpeg" | "png";
+  jpegQuality: number;
+}
+
+export interface RenderImageResult {
+  outFile: string;
+  width: number;
+  height: number;
+  /** True when a picture was drawn larger than it is. The output exists; the editor is warned. */
+  lowResolution: boolean;
+}
+
+/** Text did not fit its place. Nothing was written. */
+export class OverflowError extends Error {
+  issues: OverflowIssue[];
+  constructor(issues: OverflowIssue[]) {
+    super(`text does not fit: ${issues.map((i) => `${i.field} (${i.kind})`).join(", ")}`);
+    this.name = "OverflowError";
+    this.issues = issues;
+  }
+}
+
+/** The template tried to load something from outside. Nothing was written. */
+export class BlockedRequestError extends Error {
+  urls: string[];
+  constructor(templateId: string, urls: string[]) {
+    super(`template "${templateId}" tried to load from outside: ${urls.join(", ")}`);
+    this.name = "BlockedRequestError";
+    this.urls = urls;
+  }
+}
+
+export class UnknownTemplateError extends Error {
+  constructor(templateId: string) {
+    super(`there is no template "${templateId}"`);
+    this.name = "UnknownTemplateError";
+  }
+}
+
+/** Builds what the template page is given for one piece at one size. */
+export function buildPageData(
+  template: LoadedTemplate,
+  brand: Brand,
+  piece: Piece,
+  size: SizeId,
+  media: PreparedMedia[],
+  mode: RenderMode = "image",
+): PageData {
+  const fields: Record<string, FieldValue> = {};
+  for (const field of template.manifest.fields) {
+    const own = piece.fields[field.key];
+    if (own !== undefined) fields[field.key] = own;
+    else if ("default" in field && field.default !== undefined) fields[field.key] = field.default;
+  }
+
+  const prepared = new Map(media.map((item) => [item.id, item]));
+  const placed: Record<string, PageMedia[]> = {};
+  for (const slot of template.manifest.media) {
+    const placements = piece.media[slot.slot];
+    if (!placements?.length) continue;
+    placed[slot.slot] = placements.map((placement) => {
+      const item = prepared.get(placement.mediaId);
+      if (!item) throw new Error(`media "${placement.mediaId}" was not prepared`);
+      return {
+        id: item.id,
+        kind: item.kind,
+        url: `/media/${item.id}`,
+        width: item.width,
+        height: item.height,
+        fit: placement.fit ?? slot.defaultFit,
+        focusX: placement.focusX ?? 0.5,
+        focusY: placement.focusY ?? 0.5,
+      };
+    });
+  }
+
+  return {
+    mode,
+    lang: piece.lang ?? brand.language,
+    size: { id: size, ...SIZES[size] },
+    fields,
+    media: placed,
+    brand: {
+      name: brand.name,
+      logoUrl: `/brand/${brand.logo.file}`,
+      logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
+    },
+  };
+}
+
+/**
+ * Draws one piece at one size and writes the picture. Either the whole file is
+ * written or, on any failure, nothing is.
+ */
+export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Promise<RenderImageResult> {
+  const template = deps.catalog.get(req.piece.templateId);
+  if (!template) throw new UnknownTemplateError(req.piece.templateId);
+  const id = template.manifest.id;
+  const data = buildPageData(template, deps.brand, req.piece, req.size, req.media);
+  const mediaFiles = Object.fromEntries(req.media.map((item) => [item.id, item.file]));
+
+  return deps.pool.run(async (browser) => {
+    const opened = await openTemplatePage(browser, {
+      template,
+      brand: deps.brand,
+      brandDir: deps.config.brandDir,
+      sharedDir: deps.config.sharedDir,
+      data,
+      mediaFiles,
+      scale: req.scale,
+      timeoutMs: deps.config.pageTimeoutMs,
+    });
+    try {
+      if (opened.blocked.length > 0) throw new BlockedRequestError(id, opened.blocked);
+      if (opened.missing.length > 0) {
+        throw new TemplatePageError(
+          `template "${id}" asks for files it does not have: ${opened.missing.join(", ")}`,
+        );
+      }
+      if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
+
+      const png = await opened.page.screenshot({ type: "png", animations: "disabled", caret: "hide" });
+      const width = data.size.width * req.scale;
+      const height = data.size.height * req.scale;
+
+      await mkdir(path.dirname(req.outFile), { recursive: true });
+      const partial = `${req.outFile}.partial`;
+      try {
+        if (req.format === "png") {
+          await writeFile(partial, png);
+        } else {
+          await sharp(png)
+            .jpeg({ quality: req.jpegQuality, chromaSubsampling: "4:4:4", mozjpeg: true })
+            .toFile(partial);
+        }
+        await rename(partial, req.outFile);
+      } finally {
+        await rm(partial, { force: true });
+      }
+      return { outFile: req.outFile, width, height, lowResolution: opened.report.lowRes.length > 0 };
+    } finally {
+      await opened.close();
+    }
+  });
+}
