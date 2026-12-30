@@ -1,6 +1,7 @@
-import { execFile } from "node:child_process";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { chmod, copyFile, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +10,11 @@ import { makeImage } from "./helpers/images.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const run = promisify(execFile);
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+/** Whether libheif's command line decoder is installed here, under either of its names. */
+const heifTool = ["heif-dec", "heif-convert"].some(
+  (tool) => spawnSync(tool, ["--version"]).error === undefined,
+);
 let jobDir: string;
 const inp = (name: string) => path.join(jobDir, "input", name);
 const LIMITS: MediaLimits = { maxEdge: 8192, maxPixels: 268_402_689, timeoutMs: 120_000 };
@@ -133,6 +139,104 @@ describe("prepareImage", () => {
     const out = await prep("x.bmp");
     expect(out).toMatchObject({ width: 64, height: 64 });
     expect(near(await topLeft(out.file), [255, 0, 0], 12)).toBe(true);
+  });
+
+  it.skipIf(!heifTool)("reads a tiled HEIC whole", async () => {
+    // Named as a JPEG: what a file is shows in its content, not in its name.
+    await copyFile(path.join(FIXTURES, "tiled.heic"), inp("IMG_0001.jpg"));
+    const out = await prep("IMG_0001.jpg");
+    expect([out.width, out.height]).toEqual([512, 512]);
+    const { data, info } = await sharp(out.file).raw().toBuffer({ resolveWithObject: true });
+    const at = (x: number, y: number): number[] => {
+      const start = (y * info.width + x) * info.channels;
+      return [...data.subarray(start, start + 3)];
+    };
+    expect(near(at(128, 128), [220, 40, 40], 12)).toBe(true);
+    expect(near(at(384, 128), [40, 180, 60], 12)).toBe(true);
+    expect(near(at(128, 384), [40, 70, 220], 12)).toBe(true);
+    expect(near(at(384, 384), [240, 210, 40], 12)).toBe(true);
+  });
+
+  it.skipIf(!heifTool)("turns a sideways HEIC upright once, not twice", async () => {
+    await copyFile(path.join(FIXTURES, "sideways.heic"), inp("portrait.heic"));
+    const out = await prep("portrait.heic");
+    expect([out.width, out.height]).toEqual([200, 400]);
+    expect(near(await topLeft(out.file), [0, 0, 255], 12)).toBe(true);
+    expect((await sharp(out.file).metadata()).orientation).toBeUndefined();
+  });
+
+  it.skipIf(!heifTool)(
+    "takes the first picture of a HEIC that holds several, and leaves none behind",
+    async () => {
+      await copyFile(path.join(FIXTURES, "two.heic"), inp("two.heic"));
+      const out = await prep("two.heic", {}, "pair");
+      expect([out.width, out.height]).toEqual([512, 512]);
+      const left = (await readdir(path.join(jobDir, "work"))).filter((name) => name.startsWith("pair."));
+      expect(left).toEqual([path.basename(out.file)]);
+    },
+  );
+
+  it("says that the decoder is missing when libheif cannot read the picture's kind", async () => {
+    await copyFile(path.join(FIXTURES, "tiled.heic"), inp("no-codec.heic"));
+    // A decoder that answers as libheif does when the plugin for HEVC is not installed.
+    const bin = path.join(jobDir, "bin");
+    await mkdir(bin, { recursive: true });
+    const script =
+      "#!/bin/sh\necho 'Could not decode image: 0: Unsupported feature: Unsupported codec' >&2\nexit 1\n";
+    await writeFile(path.join(bin, "heif-dec"), script);
+    await chmod(path.join(bin, "heif-dec"), 0o755);
+    const before = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      const error = await prep("no-codec.heic").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MediaError);
+      expect((error as MediaError).code).toBe("unsupported");
+      expect((error as MediaError).message).toContain("libheif-plugin-libde265");
+    } finally {
+      process.env.PATH = before;
+    }
+  });
+
+  it.skipIf(!heifTool)("names a damaged HEIC", async () => {
+    const whole = await readFile(path.join(FIXTURES, "tiled.heic"));
+    await writeFile(inp("cut.heic"), whole.subarray(0, 700));
+    expect(await code("cut.heic")).toBe("corrupt");
+  });
+
+  it.skipIf(!heifTool)("gives up on a HEIC after the time it is set to take", async () => {
+    await copyFile(path.join(FIXTURES, "tiled.heic"), inp("slow.heic"));
+    const error = await prep("slow.heic", { timeoutMs: 1 }).catch((e: unknown) => e);
+    expect((error as MediaError).code).toBe("timeout");
+  });
+
+  it("names the missing tool when no HEIF decoder is installed", async () => {
+    await copyFile(path.join(FIXTURES, "tiled.heic"), inp("no-tool.heic"));
+    const before = process.env.PATH;
+    // A folder with no programs in it: neither name of the decoder is found.
+    process.env.PATH = path.join(jobDir, "input");
+    try {
+      const error = await prep("no-tool.heic").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MediaError);
+      expect((error as MediaError).code).toBe("unsupported");
+      expect((error as MediaError).message).toContain("heif-dec");
+      expect((error as MediaError).message).toContain("heif-convert");
+    } finally {
+      process.env.PATH = before;
+    }
+  });
+
+  it("still reads an AVIF picture without the HEIF decoder", async () => {
+    await sharp({ create: { width: 64, height: 48, channels: 3, background: "#0000ff" } })
+      .avif()
+      .toFile(inp("blue.avif"));
+    const before = process.env.PATH;
+    process.env.PATH = path.join(jobDir, "input");
+    try {
+      const out = await prep("blue.avif");
+      expect([out.width, out.height]).toEqual([64, 48]);
+    } finally {
+      process.env.PATH = before;
+    }
   });
 
   it("gives up converting an input after the time it is set to take, and says so", async () => {

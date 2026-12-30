@@ -29,8 +29,9 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
 
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      # libheif reads iPhone pictures; its decoder for them is a package of its own.
+      - name: Install ffmpeg and libheif
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libheif-examples libheif-plugin-libde265
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium

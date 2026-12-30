@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { MediaItem } from "@relspot/core";
@@ -109,6 +109,67 @@ async function locate(item: MediaItem, jobDir: string): Promise<string> {
   return real;
 }
 
+// What an iPhone writes. A file is one of these by the brand in its first box, whatever
+// its name says. AVIF shares the container and is read by sharp itself.
+const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "mif1", "msf1"]);
+
+async function isHeif(file: string): Promise<boolean> {
+  const handle = await open(file, "r");
+  try {
+    const head = Buffer.alloc(64);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    if (bytesRead < 12 || head.toString("latin1", 4, 8) !== "ftyp") return false;
+    if (!HEIF_BRANDS.has(head.toString("latin1", 8, 12))) return false;
+    // Some AVIF files lead with the general brand and name AVIF among the compatible ones.
+    const end = Math.min(head.readUInt32BE(0), bytesRead);
+    for (let at = 16; at + 4 <= end; at += 4) {
+      const brand = head.toString("latin1", at, at + 4);
+      if (brand === "avif" || brand === "avis") return false;
+    }
+    return true;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** libheif's decoder, under the name it has had since 1.19 and the one it had before. */
+const HEIF_TOOLS = ["heif-dec", "heif-convert"] as const;
+
+/** Why libheif's tool did not give a picture: `missing` is the tool, `codec` the decoder for this kind of picture. */
+class HeifToolError extends Error {
+  lacks: "tool" | "codec";
+  constructor(lacks: "tool" | "codec") {
+    super(lacks);
+    this.lacks = lacks;
+  }
+}
+
+/**
+ * Decodes a HEIF picture into the PNG `target` with libheif's own tool. Unlike ffmpeg it
+ * puts the tiles of an iPhone photo together and turns the picture upright. Of a file
+ * that holds several pictures the first is kept.
+ */
+async function convertWithLibheif(source: string, target: string, timeoutMs: number): Promise<void> {
+  let ran = false;
+  for (const tool of HEIF_TOOLS) {
+    try {
+      await run(tool, [source, target], { timeout: timeoutMs });
+      ran = true;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      if (/unsupported (codec|feature)/i.test(String((error as { stderr?: unknown }).stderr ?? ""))) {
+        throw new HeifToolError("codec");
+      }
+      throw error;
+    }
+  }
+  if (!ran) throw new HeifToolError("tool");
+  // For a file with several pictures the tool writes "<name>-1.png", "<name>-2.png", …
+  const first = `${target.slice(0, -path.extname(target).length)}-1${path.extname(target)}`;
+  if (!(await stat(target).catch(() => undefined))) await rename(first, target);
+}
+
 /** Converts the first frame of a picture sharp cannot read into a PNG it can. */
 async function convertWithFfmpeg(source: string, target: string, timeoutMs: number): Promise<void> {
   await run(
@@ -190,7 +251,9 @@ export async function prepareImage(
     return true;
   };
 
-  if (await sized(source)) {
+  // The image library reads the size of a HEIF picture but not the picture itself.
+  const heif = await isHeif(source);
+  if ((await sized(source)) && !heif) {
     try {
       return done(await writePrepared(source, workDir, item.id, limits));
     } catch (error) {
@@ -204,7 +267,17 @@ export async function prepareImage(
 
   const converted = path.join(workDir, `${item.id}.converted.png`);
   try {
-    await convertWithFfmpeg(source, converted, limits.timeoutMs).catch((error: unknown) => {
+    const convert = heif ? convertWithLibheif : convertWithFfmpeg;
+    await convert(source, converted, limits.timeoutMs).catch((error: unknown) => {
+      if (error instanceof HeifToolError) {
+        throw new MediaError(
+          "unsupported",
+          item.id,
+          error.lacks === "tool"
+            ? `"${item.file}" is an iPhone picture (HEIF), and neither ${HEIF_TOOLS.join(" nor ")} is installed to read it (package libheif-examples)`
+            : `"${item.file}" is an iPhone picture (HEIF), and libheif has no decoder for it (package libheif-plugin-libde265)`,
+        );
+      }
       if ((error as { killed?: boolean }).killed) {
         throw new MediaError(
           "timeout",
@@ -218,12 +291,18 @@ export async function prepareImage(
     return done(await writePrepared(converted, workDir, item.id, limits));
   } catch (error) {
     if (error instanceof MediaError) throw error;
-    if (PICTURE_EXTENSIONS.has(path.extname(item.file).toLowerCase())) {
+    if (heif || PICTURE_EXTENSIONS.has(path.extname(item.file).toLowerCase())) {
       throw new MediaError("corrupt", item.id, `"${item.file}" could not be read as a picture`);
     }
     throw new MediaError("unsupported", item.id, `"${item.file}" is not a kind of picture that can be read`);
   } finally {
-    await rm(converted, { force: true });
+    // The converted copy, and the numbered ones of a file that holds several pictures.
+    const stem = `${item.id}.converted`;
+    for (const name of await readdir(workDir).catch(() => [])) {
+      if (name === `${stem}.png` || (name.startsWith(`${stem}-`) && name.endsWith(".png"))) {
+        await rm(path.join(workDir, name), { force: true });
+      }
+    }
   }
 }
 
