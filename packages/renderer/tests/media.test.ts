@@ -4,15 +4,16 @@ import path from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
-import { MediaError, prepareImage } from "../src/media.ts";
+import { MediaError, type MediaLimits, prepareImage } from "../src/media.ts";
 import { makeImage } from "./helpers/images.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const run = promisify(execFile);
 let jobDir: string;
 const inp = (name: string) => path.join(jobDir, "input", name);
-const prep = (file: string, maxEdge = 8192, id = "m1") =>
-  prepareImage({ id, kind: "image", file }, jobDir, maxEdge);
+const LIMITS: MediaLimits = { maxEdge: 8192, maxPixels: 268_402_689, timeoutMs: 120_000 };
+const prep = (file: string, limits: Partial<MediaLimits> = {}, id = "m1") =>
+  prepareImage({ id, kind: "image", file }, jobDir, { ...LIMITS, ...limits });
 const code = (file: string) =>
   prep(file).then(
     () => "ok",
@@ -94,7 +95,7 @@ describe("prepareImage", () => {
   it("reduces an oversize picture to the largest edge allowed and keeps its shape", async () => {
     await makeImage(inp("huge.jpg"), 10000, 5000);
     expect(await prep("huge.jpg")).toMatchObject({ width: 8192, height: 4096 });
-    expect(await prep("huge.jpg", 1000)).toMatchObject({ width: 1000, height: 500 });
+    expect(await prep("huge.jpg", { maxEdge: 1000 })).toMatchObject({ width: 1000, height: 500 });
   });
 
   it("never enlarges a small picture", async () => {
@@ -111,7 +112,7 @@ describe("prepareImage", () => {
 
   it("writes into work/, named after the media id, and leaves the input alone", async () => {
     await makeImage(inp("small2.jpg"), 300, 200);
-    const out = await prep("small2.jpg", 8192, "photo-2");
+    const out = await prep("small2.jpg", {}, "photo-2");
     expect(out.file).toBe(path.join(jobDir, "work", "photo-2.jpg"));
     expect((await sharp(inp("small2.jpg")).metadata()).width).toBe(300);
   });
@@ -133,6 +134,36 @@ describe("prepareImage", () => {
     expect(out).toMatchObject({ width: 64, height: 64 });
     expect(near(await topLeft(out.file), [255, 0, 0], 12)).toBe(true);
   });
+
+  it("gives up converting an input after the time it is set to take, and says so", async () => {
+    // x.bmp, written by the test above, is converted by ffmpeg: it cannot even start in a millisecond.
+    const error = await prep("x.bmp", { timeoutMs: 1 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MediaError);
+    expect((error as MediaError).code).toBe("timeout");
+    expect((error as MediaError).message).toContain("RELSPOT_MEDIA_TIMEOUT_MS");
+  });
+
+  it("names a picture with more pixels than the machine is set to read", async () => {
+    await makeImage(inp("wide.jpg"), 400, 300);
+    const error = await prep("wide.jpg", { maxPixels: 100_000 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MediaError);
+    expect((error as MediaError).code).toBe("too_large");
+    expect((error as MediaError).message).toContain("400x300");
+    expect((error as MediaError).message).toContain("RELSPOT_MAX_INPUT_PIXELS");
+  });
+
+  it("reads a picture beyond the image library's own limit when the setting allows it", async () => {
+    // 16500x16500 is more than the 268 million pixels the library reads when left to itself.
+    await sharp({
+      create: { width: 16500, height: 16500, channels: 3, background: "#204080" },
+      limitInputPixels: false,
+    })
+      .jpeg()
+      .toFile(inp("vast.jpg"));
+    const out = await prep("vast.jpg", { maxPixels: 300_000_000 });
+    expect(out).toMatchObject({ width: 8192, height: 8192 });
+    expect(near(await topLeft(out.file), [0x20, 0x40, 0x80], 6)).toBe(true);
+  }, 90_000);
 
   it("refuses a file that points ffmpeg at another file", async () => {
     await makeImage(inp("other.jpg"), 32, 32);
@@ -171,7 +202,7 @@ describe("prepareImage", () => {
   });
 
   it("carries the media id and a readable reason on the error", async () => {
-    const error = await prep("nope.jpg", 8192, "cover-photo").catch((e: unknown) => e);
+    const error = await prep("nope.jpg", {}, "cover-photo").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MediaError);
     expect((error as MediaError).mediaId).toBe("cover-photo");
     expect((error as MediaError).message).toMatch(/cover-photo/);

@@ -140,6 +140,19 @@ describe("renderJob failures", () => {
     });
   });
 
+  it("names a picture with more pixels than the machine is set to read", async () => {
+    const tight = { ...deps, config: { ...deps.config, maxInputPixels: 1_000_000 } };
+    const dir = await makeJob(withPieces([goodPiece]));
+    const { failures } = await renderJob(tight, dir, { quality: "final" });
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({
+      pieceId: "p1",
+      code: "media_error",
+      details: { mediaId: "m1", code: "too_large" },
+    });
+    expect(failures[0]?.message).toContain("2400x4000");
+  });
+
   it("reports text that cannot fit, for the size where it does not", async () => {
     const long = { ...goodPiece, fields: { headline: "كلمة ".repeat(300) } };
     const failure = await firstFailure(withPieces([long]));

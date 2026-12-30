@@ -39,11 +39,18 @@ const ALLOWED_EXTENSIONS = new Set([
   ".webp",
   ".woff2",
 ]);
-const MAX_FILES = 40;
-const MAX_BYTES = 5 * 1024 * 1024;
+
+/** How much a template folder may hold. Both are settings: see loadRendererConfig. */
+export interface TemplateLimits {
+  maxFiles: number;
+  maxBytes: number;
+}
+
+const MB = 1024 * 1024;
+export const DEFAULT_TEMPLATE_LIMITS: TemplateLimits = { maxFiles: 40, maxBytes: 5 * MB };
 
 /** Lists a template's files, refusing links, unexpected file types and oversized folders. */
-async function scanFiles(dir: string): Promise<string[]> {
+async function scanFiles(dir: string, limits: TemplateLimits): Promise<string[]> {
   const files: string[] = [];
   let bytes = 0;
   const fail = (code: TemplateProblemCode, message: string): never => {
@@ -70,8 +77,12 @@ async function scanFiles(dir: string): Promise<string[]> {
       }
       files.push(rel);
       bytes += info.size;
-      if (files.length > MAX_FILES) fail("too_large", `more than ${MAX_FILES} files`);
-      if (bytes > MAX_BYTES) fail("too_large", `larger than ${MAX_BYTES / 1024 / 1024} MB`);
+      if (files.length > limits.maxFiles) {
+        fail("too_large", `more than ${limits.maxFiles} files (RELSPOT_TEMPLATE_MAX_FILES)`);
+      }
+      if (bytes > limits.maxBytes) {
+        fail("too_large", `larger than ${limits.maxBytes / MB} MB (RELSPOT_TEMPLATE_MAX_MB)`);
+      }
     }
   };
   await walk(dir);
@@ -79,8 +90,12 @@ async function scanFiles(dir: string): Promise<string[]> {
 }
 
 /** Loads one template folder. Throws TemplateError naming what is wrong with it. */
-export async function loadTemplate(dir: string, builtin: boolean): Promise<LoadedTemplate> {
-  const files = await scanFiles(dir);
+export async function loadTemplate(
+  dir: string,
+  builtin: boolean,
+  limits: TemplateLimits = DEFAULT_TEMPLATE_LIMITS,
+): Promise<LoadedTemplate> {
+  const files = await scanFiles(dir, limits);
 
   let manifest: TemplateManifest;
   try {
@@ -113,6 +128,7 @@ export async function loadTemplate(dir: string, builtin: boolean): Promise<Loade
  */
 export async function loadCatalog(
   roots: { dir: string; builtin: boolean }[],
+  limits: TemplateLimits = DEFAULT_TEMPLATE_LIMITS,
 ): Promise<{ templates: Map<string, LoadedTemplate>; problems: TemplateProblem[] }> {
   const templates = new Map<string, LoadedTemplate>();
   const problems: TemplateProblem[] = [];
@@ -132,7 +148,7 @@ export async function loadCatalog(
     for (const name of names) {
       const dir = path.join(root.dir, name);
       try {
-        const template = await loadTemplate(dir, root.builtin);
+        const template = await loadTemplate(dir, root.builtin, limits);
         const existing = templates.get(template.manifest.id);
         if (existing) {
           problems.push({

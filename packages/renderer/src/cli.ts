@@ -70,7 +70,7 @@ async function jobCommand(args: string[]): Promise<number> {
 async function checkTemplatesCommand(args: string[]): Promise<number> {
   parse({ args, options: {} });
   const config = loadRendererConfig(process.env);
-  const { templates, problems } = await loadCatalog(config.templateRoots);
+  const { templates, problems } = await loadCatalog(config.templateRoots, config.templateLimits);
   for (const [id, template] of templates) console.log(`ok       ${id}  ${template.dir}`);
   for (const problem of problems)
     console.log(`PROBLEM  ${problem.dir}: ${problem.code} — ${problem.message}`);

@@ -33,6 +33,38 @@ describe("loadRendererConfig", () => {
     });
   });
 
+  it("derives the largest picture it reads from the machine's memory", () => {
+    // Once read, a picture's pixels take four bytes each: at most a quarter of the memory.
+    expect(cfg().maxInputPixels).toBe((64 * GiB) / 16);
+    expect(cfg({}, { cores: 2, memoryBytes: 4 * GiB }).maxInputPixels).toBe(268_435_456);
+    expect(cfg({ RELSPOT_MAX_INPUT_PIXELS: "1000000" }).maxInputPixels).toBe(1_000_000);
+    expect(() => cfg({ RELSPOT_MAX_INPUT_PIXELS: "0" })).toThrow(/RELSPOT_MAX_INPUT_PIXELS/);
+  });
+
+  it("keeps enough of an input picture for the scale of the output", () => {
+    expect(cfg({ RELSPOT_IMAGE_SCALE: "1" }).maxInputEdge).toBe(4096);
+    expect(cfg().maxInputEdge).toBe(8192);
+    expect(cfg({ RELSPOT_IMAGE_SCALE: "4" }).maxInputEdge).toBe(16384);
+    expect(cfg({ RELSPOT_IMAGE_SCALE: "4", RELSPOT_MAX_INPUT_EDGE: "6000" }).maxInputEdge).toBe(6000);
+  });
+
+  it("takes the time for converting an input and the limits on a template's folder from settings", () => {
+    expect(cfg()).toMatchObject({
+      mediaTimeoutMs: 120000,
+      templateLimits: { maxFiles: 40, maxBytes: 5 * 1024 * 1024 },
+    });
+    const roomy = cfg({
+      RELSPOT_MEDIA_TIMEOUT_MS: "600000",
+      RELSPOT_TEMPLATE_MAX_FILES: "500",
+      RELSPOT_TEMPLATE_MAX_MB: "200",
+    });
+    expect(roomy).toMatchObject({
+      mediaTimeoutMs: 600000,
+      templateLimits: { maxFiles: 500, maxBytes: 200 * 1024 * 1024 },
+    });
+    expect(() => cfg({ RELSPOT_TEMPLATE_MAX_MB: "0" })).toThrow(/RELSPOT_TEMPLATE_MAX_MB/);
+  });
+
   it("accepts an image scale from 1 to 4 only", () => {
     expect(cfg({ RELSPOT_IMAGE_SCALE: "4" }).imageScale).toBe(4);
     expect(() => cfg({ RELSPOT_IMAGE_SCALE: "5" })).toThrow(ConfigError);

@@ -78,7 +78,10 @@ export class JobError extends Error {
 export async function createRenderDeps(
   config: RendererConfig,
 ): Promise<RenderDeps & { problems: TemplateProblem[] }> {
-  const [catalog, brand] = await Promise.all([loadCatalog(config.templateRoots), loadBrand(config.brandDir)]);
+  const [catalog, brand] = await Promise.all([
+    loadCatalog(config.templateRoots, config.templateLimits),
+    loadBrand(config.brandDir),
+  ]);
   const pool = new BrowserPool({
     concurrency: config.concurrency,
     ...(config.chromiumPath ? { chromiumPath: config.chromiumPath } : {}),
@@ -151,6 +154,11 @@ export async function renderJob(
   await rm(path.join(jobDir, outputRel), { recursive: true, force: true });
   await mkdir(path.join(jobDir, outputRel), { recursive: true });
 
+  const limits = {
+    maxEdge: deps.config.maxInputEdge,
+    maxPixels: deps.config.maxInputPixels,
+    timeoutMs: deps.config.mediaTimeoutMs,
+  };
   const mediaById = new Map(spec.media.map((item) => [item.id, item]));
   const preparing = new Map<string, Promise<PreparedMedia | MediaError>>();
   const prepared = (id: string): Promise<PreparedMedia | MediaError> => {
@@ -158,7 +166,7 @@ export async function renderJob(
     if (!pending) {
       const item = mediaById.get(id);
       if (!item) throw new Error(`media "${id}" is not part of the job`);
-      pending = prepareImage(item, jobDir, deps.config.maxInputEdge).catch((error: unknown) => {
+      pending = prepareImage(item, jobDir, limits).catch((error: unknown) => {
         if (error instanceof MediaError) return error;
         throw error;
       });

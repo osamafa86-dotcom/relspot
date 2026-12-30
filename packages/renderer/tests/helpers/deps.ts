@@ -26,7 +26,7 @@ export async function makeDeps(
     RELSPOT_BRAND_DIR: repoBrand,
     RELSPOT_RENDER_CONCURRENCY: String(opts.concurrency ?? 2),
   });
-  const { templates } = await loadCatalog(config.templateRoots);
+  const { templates } = await loadCatalog(config.templateRoots, config.templateLimits);
   const pool = new BrowserPool({
     concurrency: config.concurrency,
     ...(config.chromiumPath ? { chromiumPath: config.chromiumPath } : {}),

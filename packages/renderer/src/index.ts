@@ -19,7 +19,13 @@ export {
   type Quality,
   renderJob,
 } from "./job-runner.ts";
-export { MediaError, type MediaErrorCode, type PreparedMedia, prepareImage } from "./media.ts";
+export {
+  MediaError,
+  type MediaErrorCode,
+  type MediaLimits,
+  type PreparedMedia,
+  prepareImage,
+} from "./media.ts";
 export {
   type OverflowIssue,
   type PageData,

@@ -16,11 +16,22 @@ export interface PreparedMedia {
   height: number;
 }
 
+/** How large an input may be and how long reading it may take. All three are settings. */
+export interface MediaLimits {
+  /** The prepared copy's longer edge is at most this many pixels. */
+  maxEdge: number;
+  /** The most pixels an input picture may have. */
+  maxPixels: number;
+  /** The time converting one input may take. */
+  timeoutMs: number;
+}
+
 /**
  * outside: the path leaves the job's input folder. missing: no such file.
  * corrupt: a picture that cannot be read. unsupported: not a picture we can read.
+ * too_large: more pixels than the machine is set to read. timeout: converting it took too long.
  */
-export type MediaErrorCode = "outside" | "missing" | "corrupt" | "unsupported";
+export type MediaErrorCode = "outside" | "missing" | "corrupt" | "unsupported" | "too_large" | "timeout";
 
 export class MediaError extends Error {
   code: MediaErrorCode;
@@ -99,7 +110,7 @@ async function locate(item: MediaItem, jobDir: string): Promise<string> {
 }
 
 /** Converts the first frame of a picture sharp cannot read into a PNG it can. */
-async function convertWithFfmpeg(source: string, target: string): Promise<void> {
+async function convertWithFfmpeg(source: string, target: string, timeoutMs: number): Promise<void> {
   await run(
     "ffmpeg",
     [
@@ -124,7 +135,7 @@ async function convertWithFfmpeg(source: string, target: string): Promise<void> 
       "image2",
       target,
     ],
-    { timeout: 120_000 },
+    { timeout: timeoutMs },
   );
 }
 
@@ -132,13 +143,13 @@ async function writePrepared(
   source: string,
   workDir: string,
   id: string,
-  maxEdge: number,
+  limits: MediaLimits,
 ): Promise<{ file: string; width: number; height: number }> {
-  const { hasAlpha } = await sharp(source).metadata();
-  const pipeline = sharp(source)
+  const { hasAlpha } = await sharp(source, { limitInputPixels: false }).metadata();
+  const pipeline = sharp(source, { limitInputPixels: limits.maxPixels })
     .autoOrient()
     .toColourspace("srgb")
-    .resize({ width: maxEdge, height: maxEdge, fit: "inside", withoutEnlargement: true });
+    .resize({ width: limits.maxEdge, height: limits.maxEdge, fit: "inside", withoutEnlargement: true });
   const file = path.join(workDir, hasAlpha ? `${id}.png` : `${id}.jpg`);
   const info = hasAlpha
     ? await pipeline.png().toFile(file)
@@ -148,9 +159,13 @@ async function writePrepared(
 
 /**
  * Makes a copy of an input picture that a template can draw as it stands: upright,
- * in sRGB, and no larger than `maxEdge` on its longer side. The input is left alone.
+ * in sRGB, and no larger than `limits.maxEdge` on its longer side. The input is left alone.
  */
-export async function prepareImage(item: MediaItem, jobDir: string, maxEdge: number): Promise<PreparedMedia> {
+export async function prepareImage(
+  item: MediaItem,
+  jobDir: string,
+  limits: MediaLimits,
+): Promise<PreparedMedia> {
   const source = await locate(item, jobDir);
   const workDir = path.join(jobDir, "work");
   await mkdir(workDir, { recursive: true });
@@ -159,16 +174,25 @@ export async function prepareImage(item: MediaItem, jobDir: string, maxEdge: num
     kind: "image",
     ...out,
   });
+  /** Reads the picture's size from its header, and refuses one with too many pixels by name. */
+  const sized = async (file: string): Promise<boolean> => {
+    const meta = await sharp(file, { limitInputPixels: false })
+      .metadata()
+      .catch(() => undefined);
+    if (!meta) return false;
+    if (meta.width * meta.height > limits.maxPixels) {
+      throw new MediaError(
+        "too_large",
+        item.id,
+        `"${item.file}" is ${meta.width}x${meta.height} pixels, more than the ${limits.maxPixels} this machine is set to read (RELSPOT_MAX_INPUT_PIXELS)`,
+      );
+    }
+    return true;
+  };
 
-  const known = await sharp(source)
-    .metadata()
-    .then(
-      () => true,
-      () => false,
-    );
-  if (known) {
+  if (await sized(source)) {
     try {
-      return done(await writePrepared(source, workDir, item.id, maxEdge));
+      return done(await writePrepared(source, workDir, item.id, limits));
     } catch (error) {
       throw new MediaError(
         "corrupt",
@@ -180,9 +204,20 @@ export async function prepareImage(item: MediaItem, jobDir: string, maxEdge: num
 
   const converted = path.join(workDir, `${item.id}.converted.png`);
   try {
-    await convertWithFfmpeg(source, converted);
-    return done(await writePrepared(converted, workDir, item.id, maxEdge));
-  } catch {
+    await convertWithFfmpeg(source, converted, limits.timeoutMs).catch((error: unknown) => {
+      if ((error as { killed?: boolean }).killed) {
+        throw new MediaError(
+          "timeout",
+          item.id,
+          `"${item.file}" took longer than ${limits.timeoutMs} ms to convert (RELSPOT_MEDIA_TIMEOUT_MS)`,
+        );
+      }
+      throw error;
+    });
+    await sized(converted);
+    return done(await writePrepared(converted, workDir, item.id, limits));
+  } catch (error) {
+    if (error instanceof MediaError) throw error;
     if (PICTURE_EXTENSIONS.has(path.extname(item.file).toLowerCase())) {
       throw new MediaError("corrupt", item.id, `"${item.file}" could not be read as a picture`);
     }

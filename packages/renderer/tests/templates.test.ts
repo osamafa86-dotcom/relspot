@@ -78,6 +78,30 @@ describe("loadTemplate", () => {
     expect(await problemOf(dir)).toBe("too_large");
   });
 
+  it("takes the limits on a template's folder from the caller, and names the setting", async () => {
+    const { dir } = await copyOfOkBasic();
+    for (let i = 0; i < 40; i++) await writeFile(path.join(dir, `a${i}.css`), "");
+    await writeFile(path.join(dir, "big.png"), Buffer.alloc(6 * 1024 * 1024));
+    const MB = 1024 * 1024;
+    expect((await loadTemplate(dir, true, { maxFiles: 100, maxBytes: 10 * MB })).manifest.id).toBe(
+      "ok-basic",
+    );
+
+    const heavy = await loadTemplate(dir, true, { maxFiles: 100, maxBytes: MB }).catch((e: unknown) => e);
+    expect((heavy as TemplateError).problem.code).toBe("too_large");
+    expect((heavy as TemplateError).message).toContain("RELSPOT_TEMPLATE_MAX_MB");
+    const many = await loadTemplate(dir, true, { maxFiles: 3, maxBytes: 10 * MB }).catch((e: unknown) => e);
+    expect((many as TemplateError).problem.code).toBe("too_large");
+    expect((many as TemplateError).message).toContain("RELSPOT_TEMPLATE_MAX_FILES");
+  });
+
+  it("applies the same limits to every template of a catalog", async () => {
+    const { root, dir } = await copyOfOkBasic();
+    const tight = await loadCatalog([{ dir: root, builtin: false }], { maxFiles: 1, maxBytes: 1024 });
+    expect(tight.templates.size).toBe(0);
+    expect(tight.problems).toEqual([expect.objectContaining({ dir, code: "too_large" })]);
+  });
+
   it("accepts assets in subfolders", async () => {
     const { dir } = await copyOfOkBasic();
     await cp(path.join(dir, "index.html"), path.join(dir, "assets", "part.html"));
