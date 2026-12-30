@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { BackupError, Backups, verifyBackup } from "../src/backups.ts";
+import { BackupError, Backups, restoreDatabase, verifyBackup } from "../src/backups.ts";
 import { createLogger } from "../src/log.ts";
 import { Store } from "../src/store/store.ts";
 import { makeApp } from "./helpers/app.ts";
@@ -186,6 +186,127 @@ describe("backup-now.ts", () => {
     expect(empty.code).toBe(1);
     expect(empty.stderr).toContain("relspot.db");
     expect(existsSync(path.join(dataDir, "x.db"))).toBe(false);
+  });
+});
+
+/**
+ * A data folder as a bot that was stopped hard leaves it: the database with its last
+ * writes still in the file beside it. `backup` holds user 5 only; user 6 came after it.
+ */
+async function stoppedHard(): Promise<{ dataDir: string; dbFile: string; backup: string }> {
+  const live = await tempDir();
+  const running = new Store(path.join(live, "relspot.db"));
+  onTestFinished(() => running.close());
+  running.upsertUser({ telegramId: 5, name: "سلمى", username: null });
+  const dataDir = await tempDir();
+  const backup = path.join(dataDir, "backups", "pre-deploy-abc1234.db");
+  mkdirSync(path.dirname(backup));
+  await running.backup(backup);
+  running.upsertUser({ telegramId: 6, name: "خالد", username: null });
+  for (const side of ["", "-wal", "-shm"]) {
+    copyFileSync(path.join(live, `relspot.db${side}`), path.join(dataDir, `relspot.db${side}`));
+  }
+  return { dataDir, dbFile: path.join(dataDir, "relspot.db"), backup };
+}
+
+describe("restoreDatabase", () => {
+  it("puts the backup in place and keeps the database it replaces, whole, beside it", async () => {
+    const t = await stoppedHard();
+    const kept = await restoreDatabase(t.dbFile, t.backup, "20261230T220000Z");
+    expect(kept).toBe(`${t.dbFile}.replaced-20261230T220000Z`);
+    // Nothing of the old database is left where the new one would read it.
+    expect(readdirSync(t.dataDir).sort()).toEqual([
+      "backups",
+      "relspot.db",
+      "relspot.db.replaced-20261230T220000Z",
+      "relspot.db.replaced-20261230T220000Z-shm",
+      "relspot.db.replaced-20261230T220000Z-wal",
+    ]);
+    expect(() => verifyBackup(t.dbFile)).not.toThrow();
+    const restored = new Store(t.dbFile);
+    onTestFinished(() => restored.close());
+    expect(restored.getUser(5)?.name).toBe("سلمى");
+    expect(restored.getUser(6)).toBeUndefined();
+    // The one it replaced still opens, with what was written after the backup.
+    const old = new Store(kept as string);
+    onTestFinished(() => old.close());
+    expect(old.getUser(6)?.name).toBe("خالد");
+    // The backup is still where it was.
+    expect(() => verifyBackup(t.backup)).not.toThrow();
+  });
+
+  it("refuses a file that is not a database of this bot and leaves the database as it was", async () => {
+    const t = await stoppedHard();
+    const before = readdirSync(t.dataDir).sort();
+    const notOne = path.join(t.dataDir, "backups", "notes.db");
+    writeFileSync(notOne, "not a database");
+    await expect(restoreDatabase(t.dbFile, notOne, "20261230T220000Z")).rejects.toThrow(BackupError);
+    await expect(
+      restoreDatabase(t.dbFile, path.join(t.dataDir, "backups", "missing.db"), "20261230T220000Z"),
+    ).rejects.toThrow(BackupError);
+    expect(readdirSync(t.dataDir).sort()).toEqual(before);
+    const still = new Store(t.dbFile);
+    onTestFinished(() => still.close());
+    expect(still.getUser(6)?.name).toBe("خالد");
+  });
+
+  it("puts the backup in place when there is no database to replace", async () => {
+    const t = await stoppedHard();
+    const empty = await tempDir();
+    const kept = await restoreDatabase(path.join(empty, "relspot.db"), t.backup, "20261230T220000Z");
+    expect(kept).toBeUndefined();
+    expect(readdirSync(empty)).toEqual(["relspot.db"]);
+    expect(() => verifyBackup(path.join(empty, "relspot.db"))).not.toThrow();
+  });
+});
+
+describe("restore-now.ts", () => {
+  const SCRIPT = path.join(repoRoot, "packages/bot/src/restore-now.ts");
+  function restoreNow(args: string[], env: Record<string, string>) {
+    const child = spawn(process.execPath, ["--import", "tsx", SCRIPT, ...args], {
+      cwd: repoRoot,
+      env: { ...process.env, RELSPOT_DATA_DIR: "", ...env },
+    });
+    const out = { stdout: "", stderr: "" };
+    child.stdout.on("data", (chunk: Buffer) => {
+      out.stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      out.stderr += chunk.toString("utf8");
+    });
+    return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) =>
+      child.on("exit", (code) => resolve({ code, ...out })),
+    );
+  }
+
+  it("restore-now puts a backup in place and names the file the old database is kept in", async () => {
+    const t = await stoppedHard();
+    const result = await restoreNow([t.backup], { RELSPOT_DATA_DIR: t.dataDir });
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/relspot\.db\.replaced-\d{8}T\d{6}Z/);
+    const restored = new Store(t.dbFile);
+    onTestFinished(() => restored.close());
+    expect(restored.getUser(5)?.name).toBe("سلمى");
+    expect(restored.getUser(6)).toBeUndefined();
+  });
+
+  it("ends with 1 and says why: no file named, no data folder, not a backup", async () => {
+    const t = await stoppedHard();
+    const none = await restoreNow([], { RELSPOT_DATA_DIR: t.dataDir });
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain("restore-now.ts <file>");
+
+    const unset = await restoreNow([t.backup], {});
+    expect(unset.code).toBe(1);
+    expect(unset.stderr).toContain("RELSPOT_DATA_DIR");
+
+    const notOne = path.join(t.dataDir, "backups", "notes.db");
+    writeFileSync(notOne, "not a database");
+    const refused = await restoreNow([notOne], { RELSPOT_DATA_DIR: t.dataDir });
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("notes.db");
+    expect(readdirSync(t.dataDir).filter((name) => name.includes("replaced"))).toEqual([]);
   });
 });
 

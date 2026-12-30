@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { heartbeatAge, startHeartbeat } from "../src/heartbeat.ts";
+import { Store } from "../src/store/store.ts";
 import { makeApp } from "./helpers/app.ts";
 import { FakeClock } from "./helpers/fake-clock.ts";
 import { repoRoot } from "./helpers/paths.ts";
@@ -98,6 +99,54 @@ describe("health.ts", () => {
     const result = await health(["--version"], { RELSPOT_BUILD: "abc1234" });
     expect(result.code).toBe(0);
     expect(result.stdout.trim()).toBe(`${VERSION}+abc1234`);
+  });
+});
+
+describe("health.ts --status", () => {
+  it("says what it runs and that there is nothing yet: no heartbeat, no database, no backup", async () => {
+    const dataDir = await tempDir();
+    const result = await health(["--status"], {
+      RELSPOT_HEARTBEAT_FILE: path.join(dataDir, "bot.heartbeat"),
+      RELSPOT_DATA_DIR: dataDir,
+      RELSPOT_BUILD: "abc1234",
+    });
+    expect(result.stdout.split("\n").filter((line) => line !== "")).toEqual([
+      `version    ${VERSION}+abc1234`,
+      "heartbeat  none",
+      "database   none yet",
+      "backup     none yet",
+    ]);
+    // A report, not a check: it ends with 0 whatever it has to say.
+    expect(result.code).toBe(0);
+  });
+
+  it("gives the heartbeat's age, the database's version and the newest backup", async () => {
+    const dataDir = await tempDir();
+    const file = path.join(dataDir, "bot.heartbeat");
+    const store = new Store(path.join(dataDir, "relspot.db"));
+    mkdirSync(path.join(dataDir, "backups"), { recursive: true });
+    await store.backup(path.join(dataDir, "backups", "relspot-2026-12-29.db"));
+    await store.backup(path.join(dataDir, "backups", "relspot-2026-12-30.db"));
+    utimesSync(
+      path.join(dataDir, "backups", "relspot-2026-12-29.db"),
+      new Date(),
+      new Date(Date.now() - 86_400_000),
+    );
+    writeFileSync(path.join(dataDir, "backups", "notes.txt"), "not a backup");
+    store.close();
+    writeFileSync(file, JSON.stringify({ at: Date.now() - 4000 }));
+
+    const result = await health(["--status"], {
+      RELSPOT_HEARTBEAT_FILE: file,
+      RELSPOT_DATA_DIR: dataDir,
+      RELSPOT_BUILD: "abc1234",
+    });
+    expect(result.stderr).toBe("");
+    const lines = result.stdout.split("\n");
+    expect(lines[1]).toMatch(/^heartbeat {2}[4-9] seconds ago$/);
+    expect(lines[2]).toMatch(/^database {3}schema version \d+$/);
+    expect(lines[3]).toMatch(/^backup {5}relspot-2026-12-30\.db, \d+ seconds ago$/);
+    expect(result.code).toBe(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { existsSync, rmSync } from "node:fs";
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { Clock } from "./clock.ts";
@@ -100,6 +100,41 @@ export async function backupDatabase(dbFile: string, target: string): Promise<vo
   } finally {
     db.close();
   }
+}
+
+/**
+ * Makes the backup `backup` the database `dbFile`, for a bot that is not running. The
+ * database it replaces is kept beside it, with what SQLite left beside that one, as
+ * `<dbFile>.replaced-<stamp>`: it still opens under that name, and nothing of it stays
+ * where the restored database would read it. Returns that name, or undefined when there
+ * was no database to replace. A file that is not a backup of this bot changes nothing.
+ */
+export async function restoreDatabase(
+  dbFile: string,
+  backup: string,
+  stamp: string,
+): Promise<string | undefined> {
+  if (!existsSync(backup)) throw new BackupError(`there is no file "${backup}"`);
+  verifyBackup(backup);
+  // The copy is finished and checked before anything is moved.
+  const incoming = `${dbFile}.restoring`;
+  try {
+    for (const side of SIDE_FILES) await rm(incoming + side, { force: true });
+    await copyFile(backup, incoming);
+    verifyBackup(incoming);
+  } catch (error) {
+    for (const side of SIDE_FILES) await rm(incoming + side, { force: true });
+    throw error instanceof BackupError
+      ? error
+      : new BackupError(`"${backup}" could not be copied to "${dbFile}" (${reason(error)})`);
+  }
+  const kept = `${dbFile}.replaced-${stamp}`;
+  const replaced = existsSync(dbFile);
+  for (const side of SIDE_FILES) {
+    if (existsSync(dbFile + side)) await rename(dbFile + side, kept + side);
+  }
+  await rename(incoming, dbFile);
+  return replaced ? kept : undefined;
 }
 
 /** The calendar date at `now` in `timeZone`, as YYYY-MM-DD. */
