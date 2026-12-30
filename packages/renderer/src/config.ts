@@ -1,5 +1,5 @@
-import os from "node:os";
 import path from "node:path";
+import { machineLimits } from "./machine.ts";
 import { DEFAULT_TEMPLATE_LIMITS, type TemplateLimits } from "./templates.ts";
 
 export interface RendererConfig {
@@ -71,8 +71,8 @@ export function loadRendererConfig(
   env: Env,
   machine?: { cores: number; memoryBytes: number },
 ): RendererConfig {
-  const cores = machine?.cores ?? os.availableParallelism();
-  const memoryBytes = machine?.memoryBytes ?? os.totalmem();
+  // In a container these are the container's limits, not the machine's.
+  const { cores, memoryBytes } = machine ?? machineLimits();
   // One render is one browser page plus image encoding: about two cores and 2 GiB at peak.
   const derived = Math.max(1, Math.floor(Math.min(cores / 2, memoryBytes / (2 * GiB))));
 

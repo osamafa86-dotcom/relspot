@@ -22,6 +22,7 @@ export {
   type RenderProgress,
   renderJob,
 } from "./job-runner.ts";
+export { limitsFrom, machineLimits } from "./machine.ts";
 export {
   inspectImage,
   MediaError,

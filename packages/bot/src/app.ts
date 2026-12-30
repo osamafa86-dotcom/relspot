@@ -10,6 +10,7 @@ import type { Clock } from "./clock.ts";
 import { publishCommands, registerCommands } from "./commands.ts";
 import type { BotConfig } from "./config.ts";
 import { JobEngine } from "./engine.ts";
+import { startHeartbeat } from "./heartbeat.ts";
 import { registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
@@ -250,6 +251,7 @@ export function createApp(deps: AppDeps): App {
   bot.on("callback_query", (ctx) => ctx.answerCallbackQuery({ text: M.stale }));
 
   // ----- the disk: a sweep at start and every hour after
+  let stopHeartbeat: (() => void) | undefined;
   let sweeping = false;
   let cancelSweep: (() => void) | undefined;
   async function sweep(): Promise<void> {
@@ -317,6 +319,13 @@ export function createApp(deps: AppDeps): App {
           lost(error);
         },
       );
+      if (config.heartbeatFile !== undefined) {
+        stopHeartbeat = startHeartbeat({
+          file: config.heartbeatFile,
+          clock,
+          onError: (error) => log.warn("the heartbeat could not be written", { error }),
+        });
+      }
       log.info("the bot is listening", {
         username: bot.botInfo.username,
         version: VERSION,
@@ -333,6 +342,8 @@ export function createApp(deps: AppDeps): App {
     },
     stop() {
       stopping ??= (async () => {
+        stopHeartbeat?.();
+        stopHeartbeat = undefined;
         cancelSweep?.();
         cancelSweep = undefined;
         intake.stop();

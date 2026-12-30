@@ -30,6 +30,8 @@ export interface BotConfig {
   };
   /** Where the renderer service answers. Unset means the renderer runs inside this process. */
   rendererUrl?: string;
+  /** A file the bot writes the time into while it listens, for a health check. Unset means none. */
+  heartbeatFile?: string;
   /** The platforms a delivery carries a post text for, in order. */
   platforms: Platform[];
   /** Sizes proposed when the editor names none. */
@@ -194,6 +196,8 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     }
     config.rendererUrl = rendererUrl;
   }
+  const heartbeatFile = text(env, "RELSPOT_HEARTBEAT_FILE");
+  if (heartbeatFile !== undefined) config.heartbeatFile = path.resolve(heartbeatFile);
   const filesDir = text(env, "RELSPOT_TG_FILES_DIR");
   if (filesDir !== undefined) config.telegram.filesDir = path.resolve(filesDir);
   const minFreeMb = text(env, "RELSPOT_MIN_FREE_MB");
