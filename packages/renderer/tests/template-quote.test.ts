@@ -1,7 +1,14 @@
-import type { SizeId } from "@relspot/core";
+import { SIZES, type SizeId } from "@relspot/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
-import { expectTemplateFits, type FitCase, fill, TEXT, templateHarness } from "./helpers/matrix.ts";
+import {
+  expectIdentityOnly,
+  expectTemplateFits,
+  type FitCase,
+  fill,
+  TEXT,
+  templateHarness,
+} from "./helpers/matrix.ts";
 
 const QUOTE = "Bu şehirde herkesin evine yürüyerek on dakikada ulaşabileceği bir park olacak.";
 
@@ -51,6 +58,18 @@ expectTemplateFits("quote", [
     fields: { quote: "Birinci satır.\nİkinci satır.\nÜçüncü satır.", speaker: "Ayşe Yılmaz" },
   },
 ]);
+
+expectIdentityOnly("quote", "portrait", async (o, size) => {
+  // The photo takes the whole frame; the mark, the words and the name are gone.
+  const { width, height } = SIZES[size];
+  expect(await o.page.locator('[data-slot="portrait"]').boundingBox()).toEqual({ x: 0, y: 0, width, height });
+  for (const part of [".mark", ".quote", ".who"]) {
+    expect(await o.page.locator(part).isVisible(), part).toBe(false);
+  }
+  // The logo lies on the photo: it has the dark edge that keeps it readable there.
+  const filter = await o.page.locator("img[data-logo]").evaluate((e) => getComputedStyle(e).filter);
+  expect(filter).toContain("drop-shadow");
+});
 
 describe('template "quote"', () => {
   const harness = templateHarness("quote");

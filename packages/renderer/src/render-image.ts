@@ -136,6 +136,7 @@ export function buildPageData(
     lang: piece.lang ?? brand.language,
     size: { id: size, ...SIZES[size] },
     outputScale: opts.outputScale ?? 1,
+    identityOnly: piece.identityOnly === true,
     fields,
     media: placed,
     brand: {

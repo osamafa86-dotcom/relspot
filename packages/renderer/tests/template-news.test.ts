@@ -1,7 +1,14 @@
-import type { SizeId } from "@relspot/core";
+import { SIZES, type SizeId } from "@relspot/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
-import { expectTemplateFits, type FitCase, fill, TEXT, templateHarness } from "./helpers/matrix.ts";
+import {
+  expectIdentityOnly,
+  expectTemplateFits,
+  type FitCase,
+  fill,
+  TEXT,
+  templateHarness,
+} from "./helpers/matrix.ts";
 
 // The owner's reference card, word for word.
 const REFERENCE = {
@@ -90,6 +97,14 @@ expectTemplateFits("news", [
     fit: "contain-blur",
   },
 ]);
+
+expectIdentityOnly("news", "main", async (o, size) => {
+  // The card and its darkening are gone; the photo has the whole frame.
+  expect(await o.page.locator(".card").isVisible()).toBe(false);
+  expect(await o.page.locator(".mark").isVisible()).toBe(false);
+  const { width, height } = SIZES[size];
+  expect(await o.page.locator('[data-slot="main"]').boundingBox()).toEqual({ x: 0, y: 0, width, height });
+});
 
 describe('template "news"', () => {
   const harness = templateHarness("news");

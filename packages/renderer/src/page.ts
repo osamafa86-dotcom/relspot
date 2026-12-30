@@ -31,6 +31,8 @@ export interface PageData {
    * counts as low resolution when it has fewer pixels than its place in that picture.
    */
   outputScale: number;
+  /** The page shows its picture and the brand, and no text: every field counts as absent. */
+  identityOnly: boolean;
   fields: Record<string, FieldValue>;
   media: Record<string, PageMedia[]>;
   brand: { name: string; logoUrl: string; logoOnDarkUrl: string };

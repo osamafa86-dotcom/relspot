@@ -36,6 +36,7 @@ async function open(
     lang: brand.language,
     size: { id, ...SIZES[id] },
     outputScale: 1,
+    identityOnly: false,
     fields: { headline: "Headline" },
     media: {},
     brand: {
@@ -310,6 +311,26 @@ describe("fonts and fitting", () => {
       ratio: expect.any(Number),
     });
     expect(o.report.overflow[0]?.ratio).toBeGreaterThan(1);
+  });
+});
+
+describe("identity-only pages", () => {
+  it("are marked on <html>, and every field counts as absent", async () => {
+    const o = await open({
+      identityOnly: true,
+      fields: { headline: "Headline", source: "AA" },
+      media: { main: [await media("id-only", 600, 800)] },
+    });
+    expect(await o.page.locator("html").getAttribute("data-identity-only")).toBe("");
+    expect(await o.page.locator("[data-if]").count()).toBe(0);
+    expect(await headline(o).textContent()).toBe("");
+    expect(await o.page.locator('[data-slot="main"] img').first().isVisible()).toBe(true);
+    expect(o.report).toEqual({ overflow: [], lowRes: ["id-only"] });
+  });
+
+  it("an ordinary page is not marked", async () => {
+    const o = await open();
+    expect(await o.page.locator("html").getAttribute("data-identity-only")).toBeNull();
   });
 });
 

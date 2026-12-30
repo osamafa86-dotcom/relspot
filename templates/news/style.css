@@ -227,3 +227,8 @@ html[data-mode="overlay"] .chip .play {
   line-height: 1.3;
   text-shadow: var(--halo);
 }
+
+/* A slide that carries the brand only: the photo and the logo, with no card and no darkening. */
+html[data-identity-only] .card {
+  display: none;
+}

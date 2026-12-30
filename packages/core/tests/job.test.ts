@@ -93,6 +93,59 @@ describe("validatePiece", () => {
   });
 });
 
+describe("validatePiece: identity-only pieces", () => {
+  const optionalPicture = parseManifest({
+    id: "quote",
+    name: "اقتباس",
+    description: "قول منسوب إلى شخص",
+    version: 1,
+    kinds: ["image"],
+    sizes: ["9:16", "1:1"],
+    fields: [{ key: "quote", label: "الاقتباس", type: "text", required: true, maxChars: 280 }],
+    media: [{ slot: "portrait", accepts: ["image"], min: 0, max: 1, fits: ["cover"], defaultFit: "cover" }],
+    example: { fields: { quote: "قول" } },
+  });
+  const bare = piece({ identityOnly: true, fields: {} });
+
+  it("need none of the template's required fields", () => {
+    expect(validatePiece(bare, m, media)).toEqual([]);
+  });
+
+  it("may carry no field at all, and say which they carry", () => {
+    const issues = validatePiece(
+      piece({ identityOnly: true, fields: { headline: "x", source: "y" } }),
+      m,
+      media,
+    );
+    expect(issues.map((i) => i.code)).toEqual(["identity_only"]);
+    expect(issues[0]).toMatchObject({ path: "fields" });
+    expect(issues[0]?.message).toMatch(/headline.*source/);
+  });
+
+  it("must place a picture", () => {
+    const empty = piece({ identityOnly: true, fields: {}, media: {} });
+    const issues = validatePiece(empty, optionalPicture, media);
+    expect(issues.map((i) => i.code)).toEqual(["identity_only"]);
+    expect(issues[0]).toMatchObject({ path: "media" });
+    const withPicture = piece({ identityOnly: true, fields: {}, media: { portrait: [{ mediaId: "m1" }] } });
+    expect(validatePiece(withPicture, optionalPicture, media)).toEqual([]);
+  });
+
+  it("are still checked for slots, media and sizes", () => {
+    const wrong = piece({
+      identityOnly: true,
+      fields: {},
+      media: { main: [{ mediaId: "nope" }] },
+      sizes: ["16:9"],
+    });
+    expect(codes(wrong)).toEqual(["unknown_media", "size_unsupported"]);
+  });
+
+  it("are ordinary pieces when the flag is false", () => {
+    expect(codes(piece({ identityOnly: false, fields: {} }))).toEqual(["missing_field"]);
+  });
+});
+
 describe("countGraphemes", () => {
   it("counts what a reader sees as one character", () => {
     expect(countGraphemes("مَرْحَبًا")).toBe(5);
@@ -106,6 +159,15 @@ describe("parseJobSpec", () => {
 
   it("accepts a well-formed job", () => {
     expect(parseJobSpec(spec).pieces[0]?.id).toBe("p1");
+  });
+
+  it("keeps the flag of an identity-only piece and refuses one that is not true or false", () => {
+    const flagged = { ...piece({ fields: {} }), identityOnly: true };
+    expect(parseJobSpec({ version: 1, media, pieces: [flagged] }).pieces[0]?.identityOnly).toBe(true);
+    expect(parseJobSpec({ version: 1, media, pieces: [piece({})] }).pieces[0]?.identityOnly).toBeUndefined();
+    expect(() =>
+      parseJobSpec({ version: 1, media, pieces: [{ ...piece({}), identityOnly: "yes" }] }),
+    ).toThrow(JobSpecError);
   });
 
   it("rejects an unknown version", () => {

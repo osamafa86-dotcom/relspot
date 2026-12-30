@@ -22,6 +22,8 @@
     root.dir = RTL.test(data.lang) ? "rtl" : "ltr";
     root.dataset.size = data.size.slug;
     root.dataset.mode = data.mode;
+    // A slide that carries the brand only: the template hides its text parts by this mark.
+    if (data.identityOnly) root.dataset.identityOnly = "";
     for (const [key, value] of Object.entries(data.fields)) {
       const type = data.fieldTypes[key];
       if (type === "enum" || type === "boolean") root.setAttribute(`data-f-${kebab(key)}`, String(value));
@@ -33,6 +35,7 @@
   function present(name) {
     const items = data.media[name];
     if (items) return items.length > 0;
+    if (data.identityOnly) return false;
     const value = data.fields[name];
     if (value === undefined || value === null || value === false) return false;
     return typeof value !== "string" || value.trim() !== "";
@@ -85,7 +88,7 @@
 
   function fillFields() {
     for (const el of document.querySelectorAll("[data-field]")) {
-      const value = data.fields[el.dataset.field];
+      const value = data.identityOnly ? "" : data.fields[el.dataset.field];
       el.replaceChildren(...directed(value === undefined || value === null ? "" : String(value)));
     }
   }

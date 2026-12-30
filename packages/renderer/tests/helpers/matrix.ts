@@ -61,6 +61,8 @@ export interface FitCase {
   /** The language of the text; the brand's language when left out. */
   lang?: string;
   fit?: MediaPlacement["fit"];
+  /** The piece carries its picture and the brand, and no text. */
+  identityOnly?: boolean;
 }
 
 export interface TemplateHarness {
@@ -108,6 +110,7 @@ export function templateHarness(templateId: string): TemplateHarness {
         id: "case",
         templateId,
         ...(c.lang ? { lang: c.lang } : {}),
+        ...(c.identityOnly ? { identityOnly: true } : {}),
         fields: c.fields,
         media: placed,
         sizes: [size],
@@ -163,6 +166,65 @@ export function expectTemplateFits(templateId: string, cases: FitCase[]): void {
           }
         });
       }
+    }
+  });
+}
+
+/**
+ * Registers one test for every size the template lists: a piece that carries the brand only
+ * draws its picture and the logo, shows no text at all, and leaves no empty box behind.
+ * `check` adds what is particular to the template.
+ */
+export function expectIdentityOnly(
+  templateId: string,
+  slot: string,
+  check: (opened: OpenedPage, size: SizeId) => Promise<void>,
+): void {
+  const file = path.join(repoTemplates, templateId, "template.json");
+  const manifest = parseManifest(JSON.parse(readFileSync(file, "utf8")));
+  describe(`template "${templateId}" as a slide that carries the brand only`, () => {
+    const harness = templateHarness(templateId);
+    for (const size of manifest.sizes) {
+      it(`at ${size}`, async () => {
+        const opened = await harness.open(
+          { fields: {}, media: { [slot]: "landscape" }, identityOnly: true },
+          size,
+        );
+        try {
+          expect(opened.report.overflow).toEqual([]);
+          expect(opened.blocked).toEqual([]);
+          expect(opened.missing).toEqual([]);
+          expect(opened.missingGlyphs).toEqual([]);
+          expect(await opened.page.locator("html").getAttribute("data-identity-only")).toBe("");
+
+          // No text is drawn: nothing written in the template either.
+          // biome-ignore lint/performance/useDomNodeTextContent: only what is drawn counts
+          expect(await opened.page.evaluate(() => document.body.innerText.trim())).toBe("");
+          const textBoxes = await opened.page
+            .locator("[data-field]")
+            .evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).length);
+          expect(textBoxes).toBe(0);
+
+          // The logo and the picture are both drawn, inside the frame.
+          const frame = opened.page.viewportSize() ?? { width: 0, height: 0 };
+          const logo = await opened.page.locator("img[data-logo]").first().boundingBox();
+          expect(logo, "the logo is drawn").not.toBeNull();
+          if (logo) {
+            expect(logo.width).toBeGreaterThan(40);
+            expect(logo.x).toBeGreaterThanOrEqual(0);
+            expect(logo.y).toBeGreaterThanOrEqual(0);
+            expect(logo.x + logo.width).toBeLessThanOrEqual(frame.width);
+            expect(logo.y + logo.height).toBeLessThanOrEqual(frame.height);
+          }
+          const picture = opened.page.locator(`[data-slot="${slot}"] img`).last();
+          expect(await picture.isVisible()).toBe(true);
+          expect(await picture.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+
+          await check(opened, size);
+        } finally {
+          await opened.close();
+        }
+      });
     }
   });
 }

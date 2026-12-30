@@ -177,8 +177,30 @@ html[data-size="16x9"] body:has(.portrait) .stage {
   margin-inline-start: calc(var(--panel) + var(--edge));
 }
 
-/* There the logo lies on the photo: a soft dark edge keeps it readable on a bright one. */
-html[data-size="16x9"] body:has(.portrait) .logo {
-  filter: drop-shadow(0 0 26px color-mix(in srgb, var(--ground) 55%, transparent))
-    drop-shadow(0 1px 5px color-mix(in srgb, var(--ground) 38%, transparent));
+/* Where the logo lies on the photo, a soft dark edge keeps it readable on a bright one. */
+html[data-size="16x9"] body:has(.portrait) .logo,
+/* A slide that carries the brand only: the photo takes the whole frame under the logo,
+   and the mark, the words and the name are not drawn. */
+html[data-identity-only] .mark,
+html[data-identity-only] .quote,
+html[data-identity-only] .who {
+  display: none;
+}
+
+html[data-identity-only] .portrait,
+html[data-identity-only][data-size="16x9"] .portrait {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+}
+
+/* The logo lies on the photo at every size: shade the top. (The logo's dark edge is set above.) */
+html[data-identity-only] .portrait::after {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--logo-top) + 240px);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent);
+  content: "";
 }

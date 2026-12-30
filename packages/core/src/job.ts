@@ -32,6 +32,12 @@ export interface Piece {
   templateId: string;
   /** BCP-47 tag of the text's language. Defaults to the brand's language. */
   lang?: string | undefined;
+  /**
+   * The piece shows its picture and the brand, and no text: a slide of an album after the
+   * first. It carries no field values, needs none of the template's required fields, and
+   * must place at least one picture.
+   */
+  identityOnly?: boolean | undefined;
   fields: Record<string, FieldValue>;
   media: Record<string, MediaPlacement[]>;
   sizes: SizeId[];
@@ -67,6 +73,7 @@ const pieceSchema = z.strictObject({
     .string()
     .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/, "must be a language tag like tr or ar-SA")
     .optional(),
+  identityOnly: z.boolean().optional(),
   fields: z.record(z.string(), fieldValueSchema),
   media: z.record(z.string(), z.array(placementSchema)),
   sizes: z.array(z.enum(SIZE_IDS)).min(1),
@@ -114,7 +121,8 @@ export type PieceIssueCode =
   | "media_kind"
   | "unknown_media"
   | "bad_fit"
-  | "size_unsupported";
+  | "size_unsupported"
+  | "identity_only";
 
 export interface PieceIssue {
   code: PieceIssueCode;
@@ -124,11 +132,32 @@ export interface PieceIssue {
 
 /** Checks one piece against its template and the job's media. Returns every problem found. */
 export function validatePiece(piece: Piece, manifest: TemplateManifest, media: MediaItem[]): PieceIssue[] {
-  const issues: PieceIssue[] = checkFields(piece.fields, manifest.fields).map((issue) => ({
-    code: issue.code,
-    path: `fields.${issue.key}`,
-    message: `${issue.key} ${issue.message}`,
-  }));
+  const issues: PieceIssue[] = [];
+  if (piece.identityOnly === true) {
+    const carried = Object.keys(piece.fields);
+    if (carried.length > 0) {
+      issues.push({
+        code: "identity_only",
+        path: "fields",
+        message: `a piece that carries the brand only has no text, got ${carried.join(", ")}`,
+      });
+    }
+    if (!Object.values(piece.media).some((placements) => placements.length > 0)) {
+      issues.push({
+        code: "identity_only",
+        path: "media",
+        message: "a piece that carries the brand only needs a picture",
+      });
+    }
+  } else {
+    for (const issue of checkFields(piece.fields, manifest.fields)) {
+      issues.push({
+        code: issue.code,
+        path: `fields.${issue.key}`,
+        message: `${issue.key} ${issue.message}`,
+      });
+    }
+  }
 
   const slots = new Map(manifest.media.map((s) => [s.slot, s]));
   for (const name of Object.keys(piece.media)) {

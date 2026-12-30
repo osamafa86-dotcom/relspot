@@ -1,7 +1,14 @@
 import { SIZE_IDS, type SizeId } from "@relspot/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
-import { expectTemplateFits, type FitCase, fill, TEXT, templateHarness } from "./helpers/matrix.ts";
+import {
+  expectIdentityOnly,
+  expectTemplateFits,
+  type FitCase,
+  fill,
+  TEXT,
+  templateHarness,
+} from "./helpers/matrix.ts";
 
 const CAPTION = "Yeni metro hattının açılış töreninden bir kare";
 
@@ -26,6 +33,14 @@ expectTemplateFits("frame", [
     fit: "contain",
   },
 ]);
+
+expectIdentityOnly("frame", "main", async (o) => {
+  // The strip carries the logo and nothing else; the picture stays whole above it.
+  expect(await o.page.locator(".caption").count()).toBe(0);
+  expect(await o.page.locator(".strip img[data-logo]").isVisible()).toBe(true);
+  const shown = o.page.locator('[data-slot="main"] img').last();
+  expect(await shown.evaluate((e) => getComputedStyle(e).objectFit)).toBe("contain");
+});
 
 describe('template "frame"', () => {
   const harness = templateHarness("frame");
