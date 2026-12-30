@@ -1,0 +1,604 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import type { MediaKind } from "@relspot/core";
+import Database from "better-sqlite3";
+import type { ClaudeStep } from "../config.ts";
+import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
+import { SCHEMA, SCHEMA_VERSION } from "./schema.ts";
+
+export interface UserRow {
+  telegramId: number;
+  name: string;
+  username: string | null;
+  role: "admin" | "editor";
+  status: "pending" | "allowed" | "denied" | "removed";
+}
+
+export interface JobFailure {
+  stage: Stage;
+  code: string;
+  detail: string;
+}
+
+export interface JobRow {
+  /** The request number the editor sees. */
+  id: number;
+  ownerId: number;
+  chatId: number;
+  state: JobState;
+  editorText: string;
+  /** What Claude proposed, as stored JSON. Null until the request is understood. */
+  draft: unknown | null;
+  /** Grows by one each time the draft changes. A preview belongs to one revision. */
+  specRev: number;
+  /** Grows by one each time a finished job is opened again. */
+  round: number;
+  mediaGroupId: string | null;
+  /** What the job is waiting for: a question, an edit instruction, where an edit came from. */
+  pending: unknown | null;
+  failure: JobFailure | null;
+  receiptMessageId: number | null;
+  statusMessageId: number | null;
+  queuedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+  mediaDeletedAt: number | null;
+  /** Disk space the job's folder takes. */
+  bytes: number;
+}
+
+export interface JobMediaRow {
+  jobId: number;
+  /** m1, m2… in message order. Stable once the job has left `collecting`. */
+  mediaId: string;
+  kind: MediaKind;
+  fileId: string;
+  messageId: number;
+  /** Name of the downloaded file inside the job's input folder. Null until downloaded. */
+  file: string | null;
+  fileName: string | null;
+  mime: string | null;
+  /** Sent as a document, so Telegram did not compress it. */
+  sentAsFile: boolean;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+}
+
+export interface JobEvent {
+  id: number;
+  jobId: number;
+  at: number;
+  from: JobState | null;
+  to: JobState;
+  actor: string;
+  note: string | null;
+  data: unknown;
+}
+
+export type JobPatch = Partial<
+  Pick<
+    JobRow,
+    | "editorText"
+    | "draft"
+    | "specRev"
+    | "round"
+    | "pending"
+    | "failure"
+    | "receiptMessageId"
+    | "statusMessageId"
+    | "queuedAt"
+    | "finishedAt"
+    | "mediaDeletedAt"
+    | "bytes"
+  >
+>;
+
+export type MessageRole = "receipt" | "question" | "preview" | "status" | "final";
+
+/** What one request to Claude used. Stored with the job it was made for. */
+export interface StepUsage {
+  step: ClaudeStep;
+  /** The model asked for. */
+  model: string;
+  /** The model that answered: it differs when a fallback served the request. */
+  servedModel: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  stopReason: string;
+}
+
+export interface Awaiting {
+  kind: "edit" | "answer";
+  jobId: number;
+}
+
+type Row = Record<string, unknown>;
+
+const PATCH_COLUMNS: Record<keyof JobPatch, { column: string; json: boolean }> = {
+  editorText: { column: "editor_text", json: false },
+  draft: { column: "draft", json: true },
+  specRev: { column: "spec_rev", json: false },
+  round: { column: "round", json: false },
+  pending: { column: "pending", json: true },
+  failure: { column: "failure", json: true },
+  receiptMessageId: { column: "receipt_message_id", json: false },
+  statusMessageId: { column: "status_message_id", json: false },
+  queuedAt: { column: "queued_at", json: false },
+  finishedAt: { column: "finished_at", json: false },
+  mediaDeletedAt: { column: "media_deleted_at", json: false },
+  bytes: { column: "bytes", json: false },
+};
+
+const json = (value: unknown): string | null =>
+  value === null || value === undefined ? null : JSON.stringify(value);
+const parsed = (value: unknown): unknown => (typeof value === "string" ? JSON.parse(value) : null);
+const marks = (count: number): string => Array.from({ length: count }, () => "?").join(", ");
+
+function toJob(row: Row): JobRow {
+  return {
+    id: row.id as number,
+    ownerId: row.owner_id as number,
+    chatId: row.chat_id as number,
+    state: row.state as JobState,
+    editorText: row.editor_text as string,
+    draft: parsed(row.draft),
+    specRev: row.spec_rev as number,
+    round: row.round as number,
+    mediaGroupId: row.media_group_id as string | null,
+    pending: parsed(row.pending),
+    failure: parsed(row.failure) as JobFailure | null,
+    receiptMessageId: row.receipt_message_id as number | null,
+    statusMessageId: row.status_message_id as number | null,
+    queuedAt: row.queued_at as number | null,
+    createdAt: row.created_at as number,
+    updatedAt: row.updated_at as number,
+    finishedAt: row.finished_at as number | null,
+    mediaDeletedAt: row.media_deleted_at as number | null,
+    bytes: row.bytes as number,
+  };
+}
+
+function toUser(row: Row): UserRow {
+  return {
+    telegramId: row.telegram_id as number,
+    name: row.name as string,
+    username: row.username as string | null,
+    role: row.role as UserRow["role"],
+    status: row.status as UserRow["status"],
+  };
+}
+
+/** Previews first, then the longest wait, then the lowest number. */
+const QUEUE_ORDER = "(state = 'preview_queued') DESC, queued_at ASC, id ASC";
+
+/**
+ * Everything the bot must not forget: who may use it, every job and each of its moves,
+ * what was sent and what Claude used. One SQLite file; every write is a single statement
+ * or one transaction, so a crash leaves a job in exactly one state.
+ */
+export class Store {
+  readonly #db: Database.Database;
+
+  /** Opens the database file, creating it and its folder if needed. `":memory:"` keeps it in memory. */
+  constructor(file: string) {
+    if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
+    this.#db = new Database(file);
+    this.#db.pragma("journal_mode = WAL");
+    this.#db.pragma("synchronous = NORMAL");
+    this.#db.pragma("foreign_keys = ON");
+    this.#db.exec(SCHEMA);
+    if (this.getMeta("schema_version") === undefined) this.setMeta("schema_version", String(SCHEMA_VERSION));
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  // ----- users
+
+  getUser(id: number): UserRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM users WHERE telegram_id = ?").get(id) as Row | undefined;
+    return row === undefined ? undefined : toUser(row);
+  }
+
+  /**
+   * Records a user on first contact and keeps the name current after that. A new user is a
+   * pending editor; `role: "admin"` (an id from the settings) is allowed at once.
+   */
+  upsertUser(u: { telegramId: number; name: string; username: string | null; role?: "admin" }): {
+    user: UserRow;
+    created: boolean;
+  } {
+    const admin = u.role === "admin";
+    const created =
+      this.#db
+        .prepare(
+          `INSERT INTO users (telegram_id, name, username, role, status)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT (telegram_id) DO NOTHING`,
+        )
+        .run(u.telegramId, u.name, u.username, admin ? "admin" : "editor", admin ? "allowed" : "pending")
+        .changes === 1;
+    if (!created) {
+      this.#db
+        .prepare("UPDATE users SET name = ?, username = ? WHERE telegram_id = ?")
+        .run(u.name, u.username, u.telegramId);
+      if (admin) {
+        this.#db
+          .prepare("UPDATE users SET role = 'admin', status = 'allowed' WHERE telegram_id = ?")
+          .run(u.telegramId);
+      }
+    }
+    return { user: this.getUser(u.telegramId) as UserRow, created };
+  }
+
+  /** Changes a user's status. False when the user is unknown or already has that status. */
+  setUserStatus(id: number, status: UserRow["status"], by: number, now: number): boolean {
+    const result = this.#db
+      .prepare(
+        "UPDATE users SET status = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND status <> ?",
+      )
+      .run(status, by, now, id, status);
+    return result.changes === 1;
+  }
+
+  listUsers(status?: UserRow["status"]): UserRow[] {
+    const rows =
+      status === undefined
+        ? this.#db.prepare("SELECT * FROM users ORDER BY telegram_id").all()
+        : this.#db.prepare("SELECT * FROM users WHERE status = ? ORDER BY telegram_id").all(status);
+    return (rows as Row[]).map(toUser);
+  }
+
+  // ----- jobs
+
+  /** Opens a job in `collecting` and logs its first event. */
+  createJob(j: { ownerId: number; chatId: number; mediaGroupId?: string; now: number }): JobRow {
+    const create = this.#db.transaction((): number => {
+      const id = this.#db
+        .prepare(
+          `INSERT INTO jobs (owner_id, chat_id, state, media_group_id, created_at, updated_at)
+           VALUES (?, ?, 'collecting', ?, ?, ?)`,
+        )
+        .run(j.ownerId, j.chatId, j.mediaGroupId ?? null, j.now, j.now).lastInsertRowid as number;
+      this.#db
+        .prepare(
+          "INSERT INTO job_events (job_id, at, from_state, to_state, actor) VALUES (?, ?, NULL, 'collecting', ?)",
+        )
+        .run(id, j.now, `user:${j.ownerId}`);
+      return id;
+    });
+    return this.getJob(create()) as JobRow;
+  }
+
+  getJob(id: number): JobRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Row | undefined;
+    return row === undefined ? undefined : toJob(row);
+  }
+
+  /**
+   * Moves the job to `to` only if it is now in one of `from`, and logs the move in the same
+   * transaction. Returns false when the job was somewhere else: someone got there first.
+   * Entering a finished state stamps the finish time, leaving one clears it, and entering
+   * the queue stamps the queue time unless the patch carries one.
+   */
+  moveJob(
+    id: number,
+    from: JobState | readonly JobState[],
+    to: JobState,
+    e: { actor: string; note?: string; data?: unknown; now: number },
+    patch: JobPatch = {},
+  ): boolean {
+    const sources = typeof from === "string" ? [from] : [...from];
+    for (const source of sources) {
+      if (!MOVES[source].includes(to)) throw new Error(`A job cannot move from ${source} to ${to}`);
+    }
+    const full: JobPatch = { ...patch };
+    if (full.finishedAt === undefined) full.finishedAt = FINISHED.includes(to) ? e.now : null;
+    if (QUEUED.includes(to) && full.queuedAt === undefined) full.queuedAt = e.now;
+
+    const move = this.#db.transaction((): boolean => {
+      const current = this.#db.prepare("SELECT state FROM jobs WHERE id = ?").get(id) as Row | undefined;
+      if (current === undefined || !sources.includes(current.state as JobState)) return false;
+      const { assignments, values } = this.#assignments(full);
+      this.#db
+        .prepare(`UPDATE jobs SET state = ?, updated_at = ?${assignments} WHERE id = ?`)
+        .run(to, e.now, ...values, id);
+      this.#db
+        .prepare(
+          "INSERT INTO job_events (job_id, at, from_state, to_state, actor, note, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(id, e.now, current.state, to, e.actor, e.note ?? null, json(e.data));
+      return true;
+    });
+    return move.immediate();
+  }
+
+  /** Changes fields of a job without moving it. */
+  patchJob(id: number, patch: JobPatch, now: number): void {
+    const { assignments, values } = this.#assignments(patch);
+    this.#db.prepare(`UPDATE jobs SET updated_at = ?${assignments} WHERE id = ?`).run(now, ...values, id);
+  }
+
+  #assignments(patch: JobPatch): { assignments: string; values: unknown[] } {
+    let assignments = "";
+    const values: unknown[] = [];
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      const target = PATCH_COLUMNS[key as keyof JobPatch];
+      assignments += `, ${target.column} = ?`;
+      values.push(target.json ? json(value) : value);
+    }
+    return { assignments, values };
+  }
+
+  /** The newest job of the chat that is still collecting its media or text. */
+  findCollecting(chatId: number): JobRow | undefined {
+    const row = this.#db
+      .prepare("SELECT * FROM jobs WHERE chat_id = ? AND state = 'collecting' ORDER BY id DESC LIMIT 1")
+      .get(chatId) as Row | undefined;
+    return row === undefined ? undefined : toJob(row);
+  }
+
+  /** The job an album belongs to, whatever state it is in. */
+  findByMediaGroup(chatId: number, groupId: string): JobRow | undefined {
+    const row = this.#db
+      .prepare("SELECT * FROM jobs WHERE chat_id = ? AND media_group_id = ? ORDER BY id DESC LIMIT 1")
+      .get(chatId, groupId) as Row | undefined;
+    return row === undefined ? undefined : toJob(row);
+  }
+
+  /** Jobs, newest first. */
+  listJobs(f: { ownerId?: number; states?: readonly JobState[]; limit?: number }): JobRow[] {
+    if (f.states !== undefined && f.states.length === 0) return [];
+    const where: string[] = [];
+    const values: unknown[] = [];
+    if (f.ownerId !== undefined) {
+      where.push("owner_id = ?");
+      values.push(f.ownerId);
+    }
+    if (f.states !== undefined) {
+      where.push(`state IN (${marks(f.states.length)})`);
+      values.push(...f.states);
+    }
+    const sql = `SELECT * FROM jobs${where.length > 0 ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC${
+      f.limit === undefined ? "" : " LIMIT ?"
+    }`;
+    if (f.limit !== undefined) values.push(f.limit);
+    return (this.#db.prepare(sql).all(...values) as Row[]).map(toJob);
+  }
+
+  // ----- the render queue: derived from the jobs' states, so it survives a restart
+
+  /** The job to render next: previews before finals, the longest wait first within each. */
+  nextQueued(): JobRow | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT * FROM jobs WHERE state IN ('preview_queued', 'final_queued') ORDER BY ${QUEUE_ORDER} LIMIT 1`,
+      )
+      .get() as Row | undefined;
+    return row === undefined ? undefined : toJob(row);
+  }
+
+  /** How many queued jobs will be taken before this one. */
+  queuedAhead(id: number): number {
+    const order = (
+      this.#db
+        .prepare(
+          `SELECT id FROM jobs WHERE state IN ('preview_queued', 'final_queued') ORDER BY ${QUEUE_ORDER}`,
+        )
+        .all() as Row[]
+    ).map((row) => row.id as number);
+    const place = order.indexOf(id);
+    return place === -1 ? order.length : place;
+  }
+
+  events(jobId: number): JobEvent[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM job_events WHERE job_id = ? ORDER BY id")
+      .all(jobId) as Row[];
+    return rows.map((row) => ({
+      id: row.id as number,
+      jobId: row.job_id as number,
+      at: row.at as number,
+      from: row.from_state as JobState | null,
+      to: row.to_state as JobState,
+      actor: row.actor as string,
+      note: row.note as string | null,
+      data: parsed(row.data),
+    }));
+  }
+
+  // ----- media
+
+  /** Records one media of a job. False when that Telegram message is already recorded. */
+  addMedia(m: Omit<JobMediaRow, "mediaId"> & { chatId: number }): boolean {
+    const result = this.#db
+      .prepare(
+        `INSERT INTO job_media
+           (chat_id, message_id, job_id, kind, file_id, file, file_name, mime, sent_as_file, width, height, bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+      )
+      .run(
+        m.chatId,
+        m.messageId,
+        m.jobId,
+        m.kind,
+        m.fileId,
+        m.file,
+        m.fileName,
+        m.mime,
+        m.sentAsFile ? 1 : 0,
+        m.width,
+        m.height,
+        m.bytes,
+      );
+    return result.changes === 1;
+  }
+
+  /** Records where a media's file landed, and its size when the caller learned it. */
+  setMediaFile(
+    jobId: number,
+    mediaId: string,
+    f: { file: string; width?: number; height?: number; bytes?: number },
+  ): void {
+    const target = this.listMedia(jobId).find((m) => m.mediaId === mediaId);
+    if (target === undefined) throw new Error(`Job ${jobId} has no media ${mediaId}`);
+    this.#db
+      .prepare(
+        `UPDATE job_media SET file = ?, width = COALESCE(?, width), height = COALESCE(?, height),
+           bytes = COALESCE(?, bytes) WHERE job_id = ? AND message_id = ?`,
+      )
+      .run(f.file, f.width ?? null, f.height ?? null, f.bytes ?? null, jobId, target.messageId);
+  }
+
+  /** A job's media in message order, which is the order the editor sent them in. */
+  listMedia(jobId: number): JobMediaRow[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM job_media WHERE job_id = ? ORDER BY message_id")
+      .all(jobId) as Row[];
+    return rows.map((row, index) => ({
+      jobId: row.job_id as number,
+      mediaId: `m${index + 1}`,
+      kind: row.kind as MediaKind,
+      fileId: row.file_id as string,
+      messageId: row.message_id as number,
+      file: row.file as string | null,
+      fileName: row.file_name as string | null,
+      mime: row.mime as string | null,
+      sentAsFile: row.sent_as_file === 1,
+      width: row.width as number | null,
+      height: row.height as number | null,
+      bytes: row.bytes as number | null,
+    }));
+  }
+
+  // ----- messages the bot sent for a job
+
+  /** Remembers which job a message belongs to, so a reply or a button on it finds the job. */
+  linkMessage(chatId: number, messageId: number, jobId: number, role: MessageRole, rev: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO job_messages (chat_id, message_id, job_id, role, rev) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id, message_id) DO UPDATE SET job_id = excluded.job_id, role = excluded.role, rev = excluded.rev`,
+      )
+      .run(chatId, messageId, jobId, role, rev);
+  }
+
+  jobOfMessage(
+    chatId: number,
+    messageId: number,
+  ): { jobId: number; role: MessageRole; rev: number } | undefined {
+    const row = this.#db
+      .prepare("SELECT job_id, role, rev FROM job_messages WHERE chat_id = ? AND message_id = ?")
+      .get(chatId, messageId) as Row | undefined;
+    if (row === undefined) return undefined;
+    return { jobId: row.job_id as number, role: row.role as MessageRole, rev: row.rev as number };
+  }
+
+  messagesOf(jobId: number, role: MessageRole): { messageId: number; rev: number }[] {
+    const rows = this.#db
+      .prepare("SELECT message_id, rev FROM job_messages WHERE job_id = ? AND role = ? ORDER BY message_id")
+      .all(jobId, role) as Row[];
+    return rows.map((row) => ({ messageId: row.message_id as number, rev: row.rev as number }));
+  }
+
+  // ----- Claude usage
+
+  addUsage(jobId: number, u: StepUsage, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO claude_usage (job_id, at, step, model, served_model, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_tokens, stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        jobId,
+        now,
+        u.step,
+        u.model,
+        u.servedModel,
+        u.inputTokens,
+        u.outputTokens,
+        u.cacheReadTokens,
+        u.cacheWriteTokens,
+        u.stopReason,
+      );
+  }
+
+  usageOf(jobId: number): StepUsage[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM claude_usage WHERE job_id = ? ORDER BY id")
+      .all(jobId) as Row[];
+    return rows.map((row) => ({
+      step: row.step as ClaudeStep,
+      model: row.model as string,
+      servedModel: row.served_model as string,
+      inputTokens: row.input_tokens as number,
+      outputTokens: row.output_tokens as number,
+      cacheReadTokens: row.cache_read_tokens as number,
+      cacheWriteTokens: row.cache_write_tokens as number,
+      stopReason: row.stop_reason as string,
+    }));
+  }
+
+  // ----- deliveries
+
+  /** Remembers that one piece of a delivery arrived. Marking the same key again changes nothing. */
+  markDelivered(jobId: number, round: number, key: string, messageId: number, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO deliveries (job_id, round, key, message_id, at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (job_id, round, key) DO NOTHING`,
+      )
+      .run(jobId, round, key, messageId, now);
+  }
+
+  deliveredKeys(jobId: number, round: number): string[] {
+    const rows = this.#db
+      .prepare("SELECT key FROM deliveries WHERE job_id = ? AND round = ? ORDER BY rowid")
+      .all(jobId, round) as Row[];
+    return rows.map((row) => row.key as string);
+  }
+
+  // ----- what a chat's next text is for
+
+  setAwaiting(chatId: number, a: Awaiting | null): void {
+    if (a === null) {
+      this.#db.prepare("DELETE FROM chat_state WHERE chat_id = ?").run(chatId);
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO chat_state (chat_id, kind, job_id) VALUES (?, ?, ?)
+         ON CONFLICT (chat_id) DO UPDATE SET kind = excluded.kind, job_id = excluded.job_id`,
+      )
+      .run(chatId, a.kind, a.jobId);
+  }
+
+  awaiting(chatId: number): Awaiting | undefined {
+    const row = this.#db.prepare("SELECT kind, job_id FROM chat_state WHERE chat_id = ?").get(chatId) as
+      | Row
+      | undefined;
+    return row === undefined
+      ? undefined
+      : { kind: row.kind as Awaiting["kind"], jobId: row.job_id as number };
+  }
+
+  // ----- small named values
+
+  getMeta(key: string): string | undefined {
+    const row = this.#db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as Row | undefined;
+    return row?.value as string | undefined;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.#db
+      .prepare(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value);
+  }
+}
