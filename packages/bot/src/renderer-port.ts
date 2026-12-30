@@ -45,6 +45,8 @@ export interface RendererPort {
   render(jobDir: string, quality: Quality, opts?: RenderOptions): Promise<JobResult>;
   /** Finals are this multiple of the base size. */
   readonly imageScale: number;
+  /** The folder of the brand: its colours and fonts, and the team's style guide (voice.md). */
+  readonly brandDir: string;
   close(): Promise<void>;
 }
 
@@ -88,6 +90,7 @@ export async function createLocalRenderer(
   return {
     problems: deps.problems,
     imageScale: config.imageScale,
+    brandDir: config.brandDir,
     templates: () => templates,
     inspect: (jobDir, media) =>
       mapLimited(media, config.concurrency, async (item): Promise<Inspection> => {

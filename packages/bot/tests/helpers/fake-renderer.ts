@@ -18,7 +18,7 @@ import {
 } from "@relspot/renderer";
 import type { Inspection, RendererPort, RenderOptions, TemplateInfo } from "../../src/renderer-port.ts";
 import { repositoryTemplates } from "./catalog.ts";
-import { tiny } from "./paths.ts";
+import { repoRoot, tiny } from "./paths.ts";
 
 export type RendererCall =
   | { method: "inspect"; jobDir: string; media: string[] }
@@ -49,6 +49,7 @@ async function looksLikePicture(file: string): Promise<boolean> {
  */
 export class FakeRenderer implements RendererPort {
   readonly imageScale = 2;
+  readonly brandDir = path.join(repoRoot, "brand");
   readonly calls: RendererCall[] = [];
   /** Every render asked for, with the job description it was given. */
   readonly renders: { jobDir: string; quality: Quality; spec: JobSpec }[] = [];

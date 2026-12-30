@@ -1,9 +1,12 @@
 import path from "node:path";
-import type { JobResult } from "@relspot/renderer";
-import { type Api, InputFile, InputMediaBuilder } from "grammy";
+import { SIZES, type SizeId } from "@relspot/core";
+import type { JobOutput, JobResult } from "@relspot/renderer";
+import { type Api, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import { previewButtons } from "./cards.ts";
+import type { Clock } from "./clock.ts";
 import { M } from "./messages.ts";
-import type { JobRow } from "./store/store.ts";
+import type { Platform } from "./platforms.ts";
+import type { JobRow, Store } from "./store/store.ts";
 
 /** Telegram takes at most this many pictures in one album. */
 const ALBUM = 10;
@@ -64,4 +67,137 @@ export async function sendPreview(
   const closing = await api.sendMessage(job.chatId, text, { reply_markup: buttons });
   ids.push(closing.message_id);
   return ids;
+}
+
+/** The name a delivered file carries: the job, the piece and the size, so that a folder of them sorts itself. */
+export function finalFileName(jobId: number, pieceId: string, size: SizeId, ext: string): string {
+  return `relspot-${jobId}-${pieceId}-${SIZES[size].slug}.${ext}`;
+}
+
+/**
+ * Sends one finished picture as a file: Telegram compresses what is sent as a photo.
+ * `slide` counts from one and is given for albums only. Gives the message's id.
+ */
+export async function sendFinal(
+  api: Api,
+  job: JobRow,
+  output: JobOutput,
+  opts: { dir: string; slide?: number },
+): Promise<number> {
+  const ext = path.extname(output.file).slice(1) || "jpg";
+  const name = finalFileName(job.id, output.pieceId, output.size, ext);
+  const sent = await api.sendDocument(job.chatId, new InputFile(path.join(opts.dir, output.file), name), {
+    caption: M.fileCaption(job.id, output.size, opts.slide),
+    // Telegram must not look into the file and decide that it is a picture to compress.
+    disable_content_type_detection: true,
+  });
+  return sent.message_id;
+}
+
+/**
+ * Sends one platform's text: the message is the post and nothing else, ready to copy. The
+ * one button under it does nothing; it says where the text goes and how long it is there.
+ */
+export async function sendPost(api: Api, job: JobRow, platform: Platform, text: string): Promise<number> {
+  const label = M.platformButton(platform.name, platform.count(text), platform.maxChars);
+  const sent = await api.sendMessage(job.chatId, text, {
+    reply_markup: new InlineKeyboard().text(label, "n"),
+    link_preview_options: { is_disabled: true },
+  });
+  return sent.message_id;
+}
+
+/** Telegram lets a bot edit one message about this often before it starts refusing. */
+const STATUS_INTERVAL_MS = 1000;
+
+/**
+ * A job's one status message, for progress that comes faster than Telegram lets a message
+ * change: it is edited at most once a second, and of the texts that came in between only
+ * the newest is shown. Progress is worth no failure: an edit Telegram refuses is reported
+ * to `onError` and the work goes on.
+ */
+export class StatusMessage {
+  #api: Api;
+  #store: Store;
+  #clock: Clock;
+  #job: JobRow;
+  #messageId: number | null;
+  #buttons: InlineKeyboard | undefined;
+  #onError: ((error: unknown) => void) | undefined;
+  #lastAt: number;
+  #waiting: string | null = null;
+  #cancelTimer: (() => void) | null = null;
+  #work: Promise<void> = Promise.resolve();
+  #stopped = false;
+
+  constructor(
+    api: Api,
+    store: Store,
+    clock: Clock,
+    job: JobRow,
+    opts: { buttons?: InlineKeyboard; onError?: (error: unknown) => void } = {},
+  ) {
+    this.#api = api;
+    this.#store = store;
+    this.#clock = clock;
+    this.#job = job;
+    this.#messageId = job.statusMessageId;
+    this.#buttons = opts.buttons;
+    this.#onError = opts.onError;
+    // Whoever made the message has only just written it.
+    this.#lastAt = clock.now();
+  }
+
+  /** Shows this text now, or when a second has passed since the last change if no newer text came by then. */
+  async set(text: string): Promise<void> {
+    if (this.#stopped) return;
+    const wait = this.#lastAt + STATUS_INTERVAL_MS - this.#clock.now();
+    if (wait <= 0) {
+      this.#waiting = null;
+      await this.#write(text);
+      return;
+    }
+    this.#waiting = text;
+    this.#cancelTimer ??= this.#clock.after(wait, () => {
+      this.#cancelTimer = null;
+      const newest = this.#waiting;
+      this.#waiting = null;
+      if (newest !== null) void this.#write(newest);
+    });
+  }
+
+  /** Drops what was waiting to be shown, and waits for a change that is on its way. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    this.#cancelTimer?.();
+    this.#cancelTimer = null;
+    this.#waiting = null;
+    await this.#work;
+  }
+
+  #write(text: string): Promise<void> {
+    this.#lastAt = this.#clock.now();
+    this.#work = this.#work.then(async () => {
+      if (this.#stopped) return;
+      try {
+        await this.#send(text);
+      } catch (error) {
+        const same = error instanceof GrammyError && /message is not modified/i.test(error.description);
+        if (!same) this.#onError?.(error);
+      }
+    });
+    return this.#work;
+  }
+
+  async #send(text: string): Promise<void> {
+    const extra = this.#buttons === undefined ? {} : { reply_markup: this.#buttons };
+    if (this.#messageId !== null) {
+      await this.#api.editMessageText(this.#job.chatId, this.#messageId, text, extra);
+      return;
+    }
+    const sent = await this.#api.sendMessage(this.#job.chatId, text, extra);
+    this.#messageId = sent.message_id;
+    this.#store.patchJob(this.#job.id, { statusMessageId: sent.message_id }, this.#clock.now());
+    this.#store.linkMessage(this.#job.chatId, sent.message_id, this.#job.id, "status", this.#job.specRev);
+  }
 }

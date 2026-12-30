@@ -89,7 +89,7 @@ export class FakeTelegram {
   #bot: Bot | undefined;
   #sent: Sent[] = [];
   #calls: { method: string; payload: Payload }[] = [];
-  #failures = new Map<string, Failure[]>();
+  #failures = new Map<string, (Failure | null)[]>();
   #answers = new Map<string, { text?: string }[]>();
   #files = new Map<string, StoredFile>();
   #reachable = new Set<number>();
@@ -333,9 +333,10 @@ export class FakeTelegram {
     return this.#calls.filter((call) => call.method === method).map((call) => call.payload);
   }
 
-  /** The next `times` calls to this method are refused with this error. */
-  failNext(method: string, error: Failure, times = 1): void {
+  /** The next `times` calls to this method are refused with this error; with `after`, that many calls go through first. */
+  failNext(method: string, error: Failure, times = 1, opts: { after?: number } = {}): void {
     const queue = this.#failures.get(method) ?? [];
+    for (let i = 0; i < (opts.after ?? 0); i++) queue.push(null);
     for (let i = 0; i < times; i++) queue.push(error);
     this.#failures.set(method, queue);
   }

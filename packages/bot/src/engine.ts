@@ -9,7 +9,7 @@ import {
   type Quality,
   type JobFailure as RenderFailure,
 } from "@relspot/renderer";
-import { type Api, GrammyError } from "grammy";
+import { type Api, GrammyError, HttpError, InlineKeyboard } from "grammy";
 import type { AppDeps } from "./app.ts";
 import {
   type Card,
@@ -22,13 +22,13 @@ import {
   withNote,
 } from "./cards.ts";
 import { ClaudeError, type StepResult } from "./claude/client.ts";
-import type { EditInput, MediaBrief, Picture, UnderstandInput } from "./claude/prompts.ts";
+import type { EditInput, MediaBrief, Picture, TextsInput, UnderstandInput } from "./claude/prompts.ts";
 import { type Draft, draftSchema } from "./claude/schemas.ts";
-import { sendPreview } from "./delivery.ts";
+import { StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
 import { buildJobSpec } from "./draft.ts";
-import { inputName, jobDir, writeJobSpec } from "./job-files.ts";
+import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { type JobState, MOVES, type Stage } from "./job-states.ts";
-import { M } from "./messages.ts";
+import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
 import { DownloadError, type TelegramFiles } from "./telegram-files.ts";
@@ -38,6 +38,8 @@ export type EngineDeps = AppDeps & {
   files: TelegramFiles;
   /** Runs work outside the update that started it. */
   track(work: Promise<unknown>): void;
+  /** The team's style guide, which the platform texts follow. */
+  voice: string;
 };
 
 /** Where an edit found the job, which is where the job returns when the edit changes nothing. */
@@ -107,6 +109,15 @@ export type Said =
   /** There is no such job. */
   | "none";
 
+/** The texts that go with a delivery: one for each platform that got one. */
+interface Texts {
+  byPlatform: Map<string, string>;
+  /** Every platform of the setting has its text. */
+  complete: boolean;
+}
+
+/** One Telegram message carries this many UTF-16 units. */
+const MESSAGE_LIMIT = 4096;
 /** Claude is shown this many of a preview's pictures. */
 const PREVIEWS_SHOWN = 4;
 /** While a job is here, its design can still be changed in words. */
@@ -186,6 +197,10 @@ export class JobEngine {
   #queue: RenderQueue;
   /** Jobs whose card says that they wait for a free slot. */
   #saidToWait = new Set<number>();
+  /** The platform texts being written, or written, for a job's delivery. */
+  #texts = new Map<number, Promise<Texts>>();
+  /** Jobs whose texts are being written again on their own. */
+  #rewriting = new Set<number>();
   /** The admins were told that Claude's key is refused, and it has not worked since. */
   #authTold = false;
 
@@ -308,7 +323,73 @@ export class JobEngine {
     if (!store.moveJob(jobId, "proposed", "preview_queued", { actor: `user:${by}`, now: clock.now() })) {
       return false;
     }
-    await this.#enqueued(jobId);
+    await this.#enqueued(jobId, "preview");
+    return true;
+  }
+
+  /**
+   * [اعتماد]: the preview of this revision is approved, and the finals take a place in the
+   * queue. "stale" when a newer preview has arrived since; "not_ready" when the job is not
+   * at a preview.
+   */
+  async approve(jobId: number, rev: number, by: number): Promise<"queued" | "stale" | "not_ready"> {
+    const { store, clock, api, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined) return "not_ready";
+    if (rev !== job.specRev) return "stale";
+    // The run reports in a message of its own, below the preview.
+    const moved = store.moveJob(
+      jobId,
+      "preview_ready",
+      "final_queued",
+      { actor: `user:${by}`, now: clock.now(), data: { specRev: rev } },
+      { pending: null, receiptMessageId: null, statusMessageId: null },
+    );
+    if (!moved) return "not_ready";
+    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    // A template menu left open below the preview goes, and the preview has done its part.
+    if (job.receiptMessageId !== null) {
+      await api
+        .deleteMessage(job.chatId, job.receiptMessageId)
+        .catch((error: unknown) => log.warn("the template menu could not be removed", { jobId, error }));
+    }
+    await this.#disarmPreviews(jobId);
+    // The texts are written while the files render.
+    this.#writeTexts(job);
+    await this.#enqueued(jobId, "final");
+    return "queued";
+  }
+
+  /**
+   * Writes the platform texts of a delivered job again and sends those that are missing.
+   * `noticeId` is the message that said they failed. False when there is nothing to do.
+   */
+  async retryTexts(jobId: number, noticeId?: number): Promise<boolean> {
+    const { store, api, config, log, track } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "delivered" || this.#rewriting.has(jobId)) return false;
+    const sent = new Set(store.deliveredKeys(jobId, job.round));
+    if (config.platforms.every((platform) => sent.has(`text:${platform.id}`))) return false;
+    this.#rewriting.add(jobId);
+    if (noticeId !== undefined) {
+      await api
+        .editMessageText(job.chatId, noticeId, M.textsWorking(jobId))
+        .catch((error: unknown) => log.warn("a notice could not be updated", { jobId, error }));
+    }
+    track(
+      this.exclusive(jobId, async () => {
+        try {
+          this.#writeTexts(job);
+          await this.#deliverTexts(job, noticeId);
+        } catch (error) {
+          log.error("the platform texts could not be sent", { jobId, error });
+          await this.#textsNotice(job, noticeId).catch(() => undefined);
+        } finally {
+          this.#rewriting.delete(jobId);
+          this.#texts.delete(jobId);
+        }
+      }),
+    );
     return true;
   }
 
@@ -385,6 +466,7 @@ export class JobEngine {
     }
     this.#queue.abort(jobId);
     this.#saidToWait.delete(jobId);
+    this.#texts.delete(jobId);
     if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
     await this.#disarmPreviews(jobId);
     await this.#show(jobId, { text: M.cancelled(jobId) });
@@ -406,7 +488,17 @@ export class JobEngine {
         return true;
       case "preview":
         if (!store.moveJob(jobId, "failed", "preview_queued", event, { failure: null })) return false;
-        await this.#enqueued(jobId);
+        await this.#enqueued(jobId, "preview");
+        return true;
+      case "final":
+        if (!store.moveJob(jobId, "failed", "final_queued", event, { failure: null })) return false;
+        await this.#enqueued(jobId, "final");
+        return true;
+      case "delivery":
+        // What already arrived is not sent again.
+        if (!store.moveJob(jobId, "failed", "delivering", event, { failure: null })) return false;
+        await this.#show(jobId, { text: M.delivering(jobId) });
+        this.#deps.track(this.exclusive(jobId, () => this.#deliver(jobId)));
         return true;
       default:
         return false;
@@ -663,13 +755,25 @@ export class JobEngine {
   // ----- the preview
 
   /** A render was asked for: the card says where the job stands, and the queue is told. */
-  async #enqueued(jobId: number): Promise<void> {
-    const { store, config } = this.#deps;
+  async #enqueued(jobId: number, quality: Quality): Promise<void> {
+    const { store, clock, config } = this.#deps;
+    const say =
+      quality === "preview"
+        ? { queued: M.previewQueued, working: M.previewWorking }
+        : { queued: M.finalQueued, working: M.finalWorking };
     try {
       const waits = this.#queue.running().length >= config.queueSlots;
       if (waits) this.#saidToWait.add(jobId);
-      const text = waits ? M.previewQueued(jobId, store.queuedAhead(jobId)) : M.previewWorking(jobId);
+      const text = waits ? say.queued(jobId, store.queuedAhead(jobId)) : say.working(jobId);
       await this.#show(jobId, renderingCard(jobId, text));
+      // While its finals are made and sent, the job's card is its status message.
+      if (quality === "final") {
+        store.patchJob(
+          jobId,
+          { statusMessageId: store.getJob(jobId)?.receiptMessageId ?? null },
+          clock.now(),
+        );
+      }
     } finally {
       this.#queue.wake();
     }
@@ -678,6 +782,7 @@ export class JobEngine {
   /** The queue's turn for this job has come. */
   async #render(job: JobRow, quality: Quality, signal: AbortSignal): Promise<void> {
     if (quality === "preview") await this.#preview(job, signal);
+    else await this.#final(job, signal);
   }
 
   async #preview(job: JobRow, signal: AbortSignal): Promise<void> {
@@ -1022,7 +1127,7 @@ export class JobEngine {
       // While text is being shortened, the next render says whether this round was enough.
       const pending = notes.shortening === undefined ? null : { shortening: notes.shortening };
       if (store.moveJob(jobId, "editing", "preview_queued", event, { ...patch, pending })) {
-        await this.#enqueued(jobId);
+        await this.#enqueued(jobId, "preview");
       }
       return;
     }
@@ -1042,7 +1147,7 @@ export class JobEngine {
         store.patchJob(jobId, { receiptMessageId: null }, clock.now());
         const to = origin === "preview" ? "preview_ready" : "preview_queued";
         const moved = store.moveJob(jobId, "editing", to, event, { pending: null });
-        if (moved && to === "preview_queued") await this.#enqueued(jobId);
+        if (moved && to === "preview_queued") await this.#enqueued(jobId, "preview");
         return;
       }
       case "shorten": {
@@ -1052,6 +1157,216 @@ export class JobEngine {
         return;
       }
     }
+  }
+
+  // ----- the finals
+
+  async #final(job: JobRow, signal: AbortSignal): Promise<void> {
+    const { store, clock, api, renderer, config, log } = this.#deps;
+    if (job.state !== "rendering_final") return;
+    const failed = (code: string, detail: string): Failed => ({
+      kind: "failed",
+      failure: { stage: "final", code, detail },
+      text: M.failed.final(job.id),
+      retry: true,
+    });
+    const quiet = (error: unknown): void =>
+      log.warn("the status could not be updated", { jobId: job.id, error });
+    const working = renderingCard(job.id, M.finalWorking(job.id));
+    if (this.#saidToWait.delete(job.id)) await this.#show(job.id, working).catch(quiet);
+
+    const status = new StatusMessage(api, store, clock, store.getJob(job.id) ?? job, {
+      onError: quiet,
+      ...(working.buttons === undefined ? {} : { buttons: working.buttons }),
+    });
+    let result: JobResult;
+    try {
+      result = await renderer.render(jobDir(config.dataDir, job.id), "final", {
+        signal,
+        onProgress: ({ done, total }) => void status.set(M.finalProgress(job.id, done, total)),
+      });
+    } catch (error) {
+      await status.stop();
+      // Called off by a cancellation, which has already said so.
+      if (error instanceof JobCancelledError || signal.aborted) return;
+      log.error("a job failed", { jobId: job.id, stage: "final", code: "internal", error });
+      await this.#fail(
+        job.id,
+        "rendering_final",
+        failed("internal", error instanceof Error ? error.message : String(error)),
+      );
+      return;
+    }
+    await status.stop();
+    if (signal.aborted) return;
+    if (!result.ok) {
+      log.warn("the finals could not be rendered", { jobId: job.id, failures: result.failures });
+      const [first] = result.failures;
+      await this.#fail(job.id, "rendering_final", failed(first?.code ?? "internal", first?.message ?? ""));
+      return;
+    }
+    await this.#show(job.id, { text: M.delivering(job.id) }).catch(quiet);
+    const moved = store.moveJob(job.id, "rendering_final", "delivering", {
+      actor: "bot",
+      now: clock.now(),
+      data: { files: result.outputs.length },
+    });
+    if (!moved) {
+      await this.#redraw(job.id);
+      return;
+    }
+    // Sending is work of its own: the render slot is free for the next job meanwhile.
+    this.#deps.track(this.exclusive(job.id, () => this.#deliver(job.id)));
+  }
+
+  /**
+   * Sends the files, then the platform texts. Whatever arrives is recorded under its key,
+   * so that a second try (a retry, a restart) sends only what is still missing.
+   */
+  async #deliver(jobId: number): Promise<void> {
+    const { store, clock, api, config, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "delivering") return;
+    const dir = jobDir(config.dataDir, jobId);
+    let files = 0;
+    try {
+      const listed = await readFile(path.join(dir, "output", "final", "result.json"), "utf8");
+      const { outputs } = JSON.parse(listed) as JobResult;
+      files = outputs.length;
+      const sent = new Set(store.deliveredKeys(jobId, job.round));
+      const pieces = [...new Set(outputs.map((output) => output.pieceId))];
+      for (const output of outputs) {
+        const key = `file:${output.pieceId}:${output.size}`;
+        if (sent.has(key)) continue;
+        const slide = pieces.length > 1 ? pieces.indexOf(output.pieceId) + 1 : undefined;
+        const messageId = await sendFinal(api, job, output, {
+          dir,
+          ...(slide === undefined ? {} : { slide }),
+        });
+        store.markDelivered(jobId, job.round, key, messageId, clock.now());
+        store.linkMessage(job.chatId, messageId, jobId, "final", job.specRev);
+      }
+      // The texts never hold the files back: if they could not be written, the editor is told after the files.
+      await this.#deliverTexts(job);
+    } catch (error) {
+      const code = error instanceof GrammyError || error instanceof HttpError ? "telegram" : "internal";
+      log.error("a job failed", { jobId, stage: "delivery", code, error });
+      await this.#fail(jobId, "delivering", {
+        kind: "failed",
+        failure: { stage: "delivery", code, detail: error instanceof Error ? error.message : String(error) },
+        text: M.failed.delivery(jobId),
+        retry: true,
+      });
+      return;
+    }
+    // The files are out: they and what they were made from are kept, the working copies are not.
+    await removeJobMedia(dir, "work");
+    const bytes = await folderBytes(dir);
+    await this.#show(jobId, { text: M.delivered(jobId, files) }).catch((error: unknown) =>
+      log.warn("the status could not be updated", { jobId, error }),
+    );
+    store.moveJob(
+      jobId,
+      "delivering",
+      "delivered",
+      { actor: "bot", now: clock.now(), data: { files, round: job.round } },
+      { bytes, pending: null, receiptMessageId: null },
+    );
+    this.#texts.delete(jobId);
+  }
+
+  /** Starts writing the job's platform texts. The work never rejects: a failure is texts that are not complete. */
+  #writeTexts(job: JobRow): Promise<Texts> {
+    const work = this.#composeTexts(job).catch((error: unknown): Texts => {
+      this.#deps.log.error("the platform texts could not be written", { jobId: job.id, error });
+      return { byPlatform: new Map(), complete: false };
+    });
+    this.#texts.set(job.id, work);
+    this.#deps.track(work);
+    return work;
+  }
+
+  /** Asks Claude for the texts, and once more with what was wrong: a platform left out, a text over its limit. */
+  async #composeTexts(job: JobRow): Promise<Texts> {
+    const { claude, config, voice } = this.#deps;
+    const input: TextsInput = { editorText: job.editorText, voice, platforms: config.platforms };
+    let byPlatform = new Map<string, string>();
+    let problems: string[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const entries = await this.#ask(job.id, () =>
+        claude.platformTexts(problems.length === 0 ? input : { ...input, problems }),
+      );
+      byPlatform = new Map();
+      problems = [];
+      for (const platform of config.platforms) {
+        const text = entries.find((entry) => entry.platform === platform.id)?.text.trim() ?? "";
+        if (text === "") {
+          problems.push(`there is no text for "${platform.id}"`);
+          continue;
+        }
+        if (text.length > MESSAGE_LIMIT) {
+          problems.push(
+            `the text for "${platform.id}" is ${text.length} characters long; at most ${MESSAGE_LIMIT} can be delivered`,
+          );
+          continue;
+        }
+        // A text over its platform's limit is still delivered, marked as such, if a second try does not mend it.
+        byPlatform.set(platform.id, text);
+        const count = platform.count(text);
+        if (count > platform.maxChars) {
+          problems.push(
+            `the text for "${platform.id}" counts ${count} characters there; the limit is ${platform.maxChars}`,
+          );
+        }
+      }
+      if (problems.length === 0) break;
+    }
+    return { byPlatform, complete: config.platforms.every((platform) => byPlatform.has(platform.id)) };
+  }
+
+  /**
+   * Sends each platform's text that has not arrived yet, in the order of the setting. When
+   * some are still missing, a notice with [إعادة المحاولة] says so; `noticeId` is that
+   * notice when this is such a second try.
+   */
+  async #deliverTexts(job: JobRow, noticeId?: number): Promise<void> {
+    const { store, clock, api, config, log } = this.#deps;
+    const texts = await (this.#texts.get(job.id) ?? this.#writeTexts(job));
+    const sent = new Set(store.deliveredKeys(job.id, job.round));
+    for (const platform of config.platforms) {
+      const key = `text:${platform.id}`;
+      const text = texts.byPlatform.get(platform.id);
+      if (sent.has(key) || text === undefined) continue;
+      const messageId = await sendPost(api, job, platform, text);
+      store.markDelivered(job.id, job.round, key, messageId, clock.now());
+      store.linkMessage(job.chatId, messageId, job.id, "final", job.specRev);
+      sent.add(key);
+    }
+    if (!config.platforms.every((platform) => sent.has(`text:${platform.id}`))) {
+      await this.#textsNotice(job, noticeId);
+    } else if (noticeId !== undefined) {
+      await api
+        .deleteMessage(job.chatId, noticeId)
+        .catch((error: unknown) => log.warn("a notice could not be removed", { jobId: job.id, error }));
+    }
+  }
+
+  /** Says that the texts are not all there, in the notice that said so before when there is one. */
+  async #textsNotice(job: JobRow, noticeId?: number): Promise<void> {
+    const { store, api } = this.#deps;
+    const text = M.textsFailed(job.id);
+    const extra = { reply_markup: new InlineKeyboard().text(B.retry, `j:${job.id}:texts`) };
+    if (noticeId !== undefined) {
+      try {
+        await api.editMessageText(job.chatId, noticeId, text, extra);
+        return;
+      } catch (error) {
+        if (unchanged(error)) return;
+        if (!gone(error)) throw error;
+      }
+    }
+    const sent = await api.sendMessage(job.chatId, text, extra);
+    store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
   }
 
   // ----- the card
@@ -1121,7 +1436,13 @@ export class JobEngine {
       }
     }
     const sent = await api.sendMessage(job.chatId, card.text, extra);
-    store.patchJob(jobId, { receiptMessageId: sent.message_id }, clock.now());
+    // A status message that had to be made anew is still the status message.
+    const wasStatus = job.receiptMessageId !== null && job.receiptMessageId === job.statusMessageId;
+    store.patchJob(
+      jobId,
+      { receiptMessageId: sent.message_id, ...(wasStatus ? { statusMessageId: sent.message_id } : {}) },
+      clock.now(),
+    );
     store.linkMessage(job.chatId, sent.message_id, jobId, "receipt", rev ?? job.specRev);
   }
 }

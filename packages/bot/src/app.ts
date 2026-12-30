@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { autoRetry } from "@grammyjs/auto-retry";
 import { Bot } from "grammy";
 import type { BotFullInfo } from "grammy/types";
@@ -122,7 +124,14 @@ export function createApp(deps: AppDeps): App {
     ...(config.telegram.filesDir === undefined ? {} : { filesDir: config.telegram.filesDir }),
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
   });
-  const engine = new JobEngine({ ...deps, api: bot.api, files, track });
+  // The team's style guide is read once: a change to it takes effect at the next start.
+  let voice = "";
+  try {
+    voice = readFileSync(path.join(deps.renderer.brandDir, "voice.md"), "utf8");
+  } catch (error) {
+    log.warn("the style guide could not be read: the platform texts are written without it", { error });
+  }
+  const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice });
   registerJobActions(bot, deps, engine);
 
   // After the commands and the buttons: it takes every message nothing above answered.

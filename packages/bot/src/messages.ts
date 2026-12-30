@@ -48,6 +48,10 @@ const described = (head: string[], design: Design): string => {
   return [first.join(" · "), ...lines].join("\n");
 };
 
+/** A number of files, as Arabic counts them. */
+const fileCount = (n: number): string =>
+  n === 1 ? "ملف واحد" : n === 2 ? "ملفان" : n <= 10 ? `${n} ملفات` : `${n} ملفاً`;
+
 const person = (p: Person): string =>
   [short(p.name, 64), p.username ? `@${p.username}` : null, String(p.telegramId)].filter(Boolean).join(" · ");
 
@@ -136,7 +140,30 @@ export const M = {
     preview: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز المعاينة.`,
     edit: (jobId: number): string =>
       `الطلب #${jobId}: تعذّر تطبيق التعديل، والتصميم باقٍ كما هو. أعد صياغة التعديل وأرسله.`,
+    final: (jobId: number): string => `الطلب #${jobId}: تعذّر الإخراج النهائي.`,
+    delivery: (jobId: number): string =>
+      `الطلب #${jobId}: تعذّر إكمال إرسال الملفات. ما وصل منها سليم، والزر يرسل الباقي.`,
   },
+
+  // ----- the finals
+  finalWorking: (jobId: number): string => `الطلب #${jobId} · اعتُمد · أجهّز الملفات النهائية…`,
+  /** `ahead` counts the jobs that will be rendered before this one. */
+  finalQueued: (jobId: number, ahead: number): string =>
+    ahead > 0
+      ? `الطلب #${jobId} · اعتُمد · في قائمة الانتظار · قبله ${ahead}`
+      : `الطلب #${jobId} · اعتُمد · في قائمة الانتظار · دوره التالي`,
+  finalProgress: (jobId: number, done: number, total: number): string =>
+    `الطلب #${jobId} · الإخراج النهائي ${done}/${total}`,
+  delivering: (jobId: number): string => `الطلب #${jobId} · أرسل الملفات…`,
+  delivered: (jobId: number, files: number): string => `✅ الطلب #${jobId} · سُلّم: ${fileCount(files)}`,
+  /** Under one delivered file. `slide` counts from one, and is given for albums only. */
+  fileCaption: (jobId: number, size: string, slide?: number): string =>
+    slide === undefined ? `#${jobId} · ${size}` : `#${jobId} · ${size} · شريحة ${slide}`,
+  /** The button under a platform's text: where it goes and how long it is there. */
+  platformButton: (name: string, count: number, max: number): string =>
+    `${name} · ${count > max ? "⚠️ " : ""}${count}/${max}`,
+  textsWorking: (jobId: number): string => `الطلب #${jobId} · أكتب نصوص المنصات…`,
+  textsFailed: (jobId: number): string => `الطلب #${jobId}: الملفات وصلت، لكن تعذّرت كتابة نصوص المنصات كلها.`,
 
   // ----- the preview and edits
   previewWorking: (jobId: number): string => `الطلب #${jobId} · أجهّز المعاينة…`,

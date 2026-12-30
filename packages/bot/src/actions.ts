@@ -12,6 +12,9 @@ import { M } from "./messages.ts";
 export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): void {
   const { store, config } = deps;
 
+  // The button under a platform's text only carries its label.
+  bot.callbackQuery("n", (ctx) => ctx.answerCallbackQuery());
+
   bot.callbackQuery(/^j:(\d+):([a-z]+)(?::(.+))?$/, async (ctx) => {
     const [, rawId, action, arg] = ctx.match;
     const jobId = Number(rawId);
@@ -34,12 +37,18 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
       case "edit":
         done = await engine.askEdit(jobId);
         break;
-      case "ok":
+      case "ok": {
         // A preview can be approved only while it is the newest: its button names its revision.
-        if (Number(arg) !== job.specRev) {
+        const outcome = await engine.approve(jobId, Number(arg), by);
+        if (outcome === "stale") {
           await ctx.answerCallbackQuery({ text: M.stalePreview });
           return;
         }
+        done = outcome === "queued";
+        break;
+      }
+      case "texts":
+        done = await engine.retryTexts(jobId, ctx.callbackQuery.message?.message_id);
         break;
       case "tpl":
         done = await engine.showTemplates(jobId);

@@ -76,5 +76,20 @@ export async function previewed(opts: FlowOptions = {}): Promise<TestApp & { car
   return { ...t, preview: last(t) };
 }
 
+/** A request whose preview was approved, worked on until the bot has nothing more to do. */
+export async function delivered(opts: FlowOptions = {}): Promise<TestApp & { card: Sent; preview: Sent }> {
+  const t = await previewed(opts);
+  await t.tg.press(t.editor, t.preview, B.approve);
+  await t.app.settled();
+  return t;
+}
+
+/** The files the bot sent, in the order it sent them. */
+export const documents = (t: TestApp, user: FakeUser = t.editor): Sent[] =>
+  t.tg.to(user.id).filter((message) => message.method === "sendDocument");
+/** The platform texts the bot sent: each is a message with the one button that does nothing. */
+export const posts = (t: TestApp, user: FakeUser = t.editor): Sent[] =>
+  t.tg.to(user.id).filter((message) => message.buttons.flat().some((button) => button.data === "n"));
+
 /** One picture in one size: the preview is a single photo message. */
 export const ONE_SIZE = { RELSPOT_DEFAULT_SIZES: "1:1" };
