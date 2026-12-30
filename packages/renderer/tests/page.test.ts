@@ -93,13 +93,16 @@ const shownText = (o: Opened, selector: string) =>
 /** Where the given part of the headline's text is drawn: its left edge. */
 const xOf = (o: Opened, part: string) =>
   headline(o).evaluate((el, needle) => {
-    const node = el.firstChild as Text;
-    const at = node.data.indexOf(needle);
-    if (at < 0) throw new Error(`"${needle}" is not in the headline`);
-    const range = document.createRange();
-    range.setStart(node, at);
-    range.setEnd(node, at + needle.length);
-    return range.getBoundingClientRect().x;
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+      const at = node.data.indexOf(needle);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + needle.length);
+      return range.getBoundingClientRect().x;
+    }
+    throw new Error(`"${needle}" is not in the headline`);
   }, part);
 /** The left and right edges of the headline's text and of its box. */
 const edges = (o: Opened) =>
@@ -154,10 +157,20 @@ describe("fields", () => {
     expect(Math.abs(onLatin.text.left - onLatin.box.left)).toBeLessThan(2);
   });
 
-  it("decides the direction of each line of a field on its own", async () => {
-    const o = await open({ lang: "ar", fields: { headline: "السطر الأول\nSecond line.\n2026" } });
-    // The Latin line is set apart by an isolate; the Arabic line and the digits follow the page.
-    expect(await headline(o).textContent()).toBe("السطر الأول\n\u2066Second line.\u2069\n2026");
+  it("decides the direction of each line of a field on its own, adding no characters", async () => {
+    const TYPED = "السطر الأول\nSecond line.\n2026";
+    const o = await open({ lang: "ar", fields: { headline: TYPED } });
+    // The Latin line is set apart in an element of its own direction; the Arabic line and
+    // the digits follow the page. The text itself stays as typed.
+    expect(await headline(o).textContent()).toBe(TYPED);
+    const parts = await headline(o).evaluate((el) =>
+      [...el.childNodes].map((node) =>
+        node instanceof HTMLElement
+          ? `<${node.localName} dir=${node.dir}>${node.textContent}`
+          : node.textContent,
+      ),
+    );
+    expect(parts).toEqual(["السطر الأول\n", "<span dir=ltr>Second line.", "\n2026"]);
   });
 
   it("treats field text as text, never as markup", async () => {
@@ -276,6 +289,45 @@ describe("fonts and fitting", () => {
   it("reports one unbreakable word that is wider than its box", async () => {
     const o = await open({ fields: { headline: "W".repeat(80) } });
     expect(o.report.overflow).toContainEqual({ field: "headline", kind: "clipped" });
+  });
+});
+
+describe("the brand's fonts", () => {
+  it("draw Turkish, Arabic and emoji without a font of the machine", async () => {
+    const o = await open({ fields: { headline: "Şehirde yeni dönem — عاجل ۱۲۳ ✅ 🇹🇷", source: "İğne" } });
+    expect(o.missingGlyphs).toEqual([]);
+  });
+
+  it("are the only ones used: characters they lack are named, with the font that drew them", async () => {
+    const o = await open({ fields: { headline: "Привет ★ yıldız ★", source: "Kaynak ✓" } });
+    expect(o.missingGlyphs).toEqual([
+      { field: "headline", characters: ["П", "р", "и", "в", "е", "т", "★"], drawnWith: expect.any(Array) },
+      { field: "source", characters: ["✓"], drawnWith: expect.any(Array) },
+    ]);
+    for (const issue of o.missingGlyphs) expect(issue.drawnWith.join()).toMatch(/\w/);
+    // The check leaves the page as it found it.
+    expect(await o.page.locator("[data-rs-glyph-probe]").count()).toBe(0);
+    expect(await headline(o).textContent()).toBe("Привет ★ yıldız ★");
+  });
+
+  it("names a character by the letter typed when the page draws its capital", async () => {
+    // rt-basic sets the source in capitals: what is drawn is the capital of what was typed.
+    const o = await open({ fields: { headline: "x", source: "жук" } });
+    expect(o.missingGlyphs).toEqual([
+      { field: "source", characters: ["ж", "у", "к"], drawnWith: expect.any(Array) },
+    ]);
+  });
+
+  it("need no font of the machine for a line set apart for its direction", async () => {
+    const latin = await open({ lang: "ar", fields: { headline: "Reuters (AA).", source: "AFP" } });
+    expect(latin.missingGlyphs).toEqual([]);
+    const arabic = await open({ fields: { headline: "مرحبا بكم!" } });
+    expect(arabic.missingGlyphs).toEqual([]);
+  });
+
+  it("are checked for the template's own text too, where it is drawn", async () => {
+    const o = await open({}, { template: "rt-own-text" });
+    expect(o.missingGlyphs).toEqual([{ characters: ["★"], drawnWith: expect.any(Array) }]);
   });
 });
 

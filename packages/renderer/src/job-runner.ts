@@ -16,6 +16,7 @@ import { MediaError, type PreparedMedia, prepareImage } from "./media.ts";
 import { TemplatePageError, TemplateTimeoutError } from "./page.ts";
 import {
   BlockedRequestError,
+  MissingGlyphsError,
   OverflowError,
   type RenderDeps,
   renderImage,
@@ -42,6 +43,7 @@ export type JobFailureCode =
   | "unsupported_media_kind"
   | "media_error"
   | "overflow"
+  | "missing_glyphs"
   | "blocked_request"
   | "template_timeout"
   | "template_error"
@@ -117,6 +119,7 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
     return { code: "media_error", message, details: { mediaId: error.mediaId, code: error.code } };
   }
   if (error instanceof OverflowError) return { code: "overflow", message, details: error.issues };
+  if (error instanceof MissingGlyphsError) return { code: "missing_glyphs", message, details: error.issues };
   if (error instanceof BlockedRequestError) return { code: "blocked_request", message, details: error.urls };
   if (error instanceof TemplateTimeoutError) return { code: "template_timeout", message };
   if (error instanceof TemplatePageError) return { code: "template_error", message };

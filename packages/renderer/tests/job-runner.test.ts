@@ -151,6 +151,18 @@ describe("renderJob failures", () => {
     });
   });
 
+  it("reports the characters the brand's fonts cannot draw", async () => {
+    const foreign = { ...goodPiece, fields: { headline: "Саммит ★" } };
+    const failure = await firstFailure(withPieces([foreign]));
+    expect(failure).toMatchObject({
+      pieceId: "p1",
+      size: "9:16",
+      code: "missing_glyphs",
+      details: [{ field: "headline", characters: ["С", "а", "м", "и", "т", "★"] }],
+    });
+    expect(failure?.message).toContain('headline: "С", "а", "м", "и", "т", "★"');
+  });
+
   it("reports a template that reaches outside, or that is broken", async () => {
     expect(await firstFailure(withPieces([{ ...goodPiece, templateId: "rt-network" }]))).toMatchObject({
       code: "blocked_request",

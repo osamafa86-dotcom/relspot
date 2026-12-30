@@ -1,6 +1,7 @@
 import type { FieldDef, FieldValue, MediaFit, MediaKind, SizeId } from "@relspot/core";
 import type { Browser, Page } from "playwright";
 import { type Brand, brandCss } from "./brand.ts";
+import { findMissingGlyphs, type GlyphIssue } from "./glyphs.ts";
 import { attachRouter, ORIGIN } from "./resources.ts";
 import type { LoadedTemplate } from "./templates.ts";
 
@@ -70,6 +71,8 @@ export interface OpenedPage {
   blocked: string[];
   /** Files the page asked for that do not exist. */
   missing: string[];
+  /** Text that a font of the machine drew, because the brand's fonts lack its characters. */
+  missingGlyphs: GlyphIssue[];
   /** Takes the page's picture as PNG, within what is left of the page's time. */
   capture(): Promise<Buffer>;
   close(): Promise<void>;
@@ -178,11 +181,13 @@ export async function openTemplatePage(
     const failure = await within(page.evaluate("window.RELSPOT_ERROR"));
     if (typeof failure === "string") throw new TemplatePageError(`template "${id}": ${failure}`);
     const report = (await within(page.evaluate("window.RELSPOT_REPORT()"))) as PageReport;
+    const missingGlyphs = await within(findMissingGlyphs(page));
     return {
       page,
       report,
       blocked: router.blocked,
       missing: router.missing,
+      missingGlyphs,
       capture: () =>
         within(page.screenshot({ type: "png", animations: "disabled", caret: "hide", timeout: 0 })),
       close: () => context.close(),

@@ -5,6 +5,7 @@ import sharp from "sharp";
 import type { Brand } from "./brand.ts";
 import type { BrowserPool } from "./browser.ts";
 import type { RendererConfig } from "./config.ts";
+import { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 import type { PreparedMedia } from "./media.ts";
 import {
   type OverflowIssue,
@@ -57,6 +58,16 @@ export class OverflowError extends Error {
   constructor(issues: OverflowIssue[]) {
     super(`text does not fit: ${issues.map((i) => `${i.field} (${i.kind})`).join(", ")}`);
     this.name = "OverflowError";
+    this.issues = issues;
+  }
+}
+
+/** The brand's fonts lack characters of the text, so a font of the machine drew them. Nothing was written. */
+export class MissingGlyphsError extends Error {
+  issues: GlyphIssue[];
+  constructor(issues: GlyphIssue[]) {
+    super(`the brand's fonts cannot draw every character: ${describeGlyphIssues(issues)}`);
+    this.name = "MissingGlyphsError";
     this.issues = issues;
   }
 }
@@ -161,6 +172,7 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
           `template "${id}" asks for files it does not have: ${opened.missing.join(", ")}`,
         );
       }
+      if (opened.missingGlyphs.length > 0) throw new MissingGlyphsError(opened.missingGlyphs);
       if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
 
       const png = await opened.capture();

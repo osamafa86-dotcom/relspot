@@ -133,7 +133,8 @@ export function templateHarness(templateId: string): TemplateHarness {
 /**
  * Registers one test for every case at every size the template lists. Each
  * checks that the content is valid for the template, that all text fits, that
- * the page loaded only its own files, and that no text element was left empty.
+ * the page loaded only its own files, that the brand's fonts drew every character,
+ * and that no text element was left empty.
  */
 export function expectTemplateFits(templateId: string, cases: FitCase[]): void {
   const file = path.join(repoTemplates, templateId, "template.json");
@@ -148,6 +149,7 @@ export function expectTemplateFits(templateId: string, cases: FitCase[]): void {
             expect(opened.report.overflow).toEqual([]);
             expect(opened.blocked).toEqual([]);
             expect(opened.missing).toEqual([]);
+            expect(opened.missingGlyphs).toEqual([]);
             const empty = await opened.page
               .locator("[data-field]")
               .evaluateAll((els) =>

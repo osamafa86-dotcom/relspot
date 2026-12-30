@@ -223,13 +223,16 @@ describe('template "news"', () => {
     });
     const xOf = (selector: string, part: string) =>
       o.page.locator(selector).evaluate((el, needle) => {
-        const node = el.firstChild as Text;
-        const at = node.data.indexOf(needle);
-        if (at < 0) throw new Error(`"${needle}" is not there`);
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + needle.length);
-        return range.getBoundingClientRect().x;
+        const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+          const at = node.data.indexOf(needle);
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + needle.length);
+          return range.getBoundingClientRect().x;
+        }
+        throw new Error(`"${needle}" is not there`);
       }, part);
     // Arabic sentences start at the right even when their first word is Latin.
     expect(await xOf('[data-field="headline"]', "Apple")).toBeGreaterThan(

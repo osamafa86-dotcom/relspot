@@ -9,6 +9,7 @@ import { TemplatePageError, TemplateTimeoutError } from "../src/page.ts";
 import {
   BlockedRequestError,
   buildPageData,
+  MissingGlyphsError,
   OverflowError,
   type RenderDeps,
   type RenderImageRequest,
@@ -138,6 +139,17 @@ describe("renderImage", () => {
     const after = await renderImage(quick, req());
     expect(existsSync(after.outFile)).toBe(true);
   }, 20000);
+
+  it("refuses text the brand's fonts cannot draw, and writes nothing", async () => {
+    const foreign = req({ piece: withHeadline("Саммит ★ 2026"), outFile: tmp("g.png"), format: "png" });
+    const error = await renderImage(deps, foreign).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MissingGlyphsError);
+    expect((error as MissingGlyphsError).issues).toEqual([
+      { field: "headline", characters: ["С", "а", "м", "и", "т", "★"], drawnWith: expect.any(Array) },
+    ]);
+    expect((error as Error).message).toContain('headline: "С", "а", "м", "и", "т", "★"');
+    expect(existsSync(tmp("g.png"))).toBe(false);
+  });
 
   it("refuses a template it does not know", async () => {
     await expect(renderImage(deps, req({ piece: forTemplate("nope") }))).rejects.toThrow(
