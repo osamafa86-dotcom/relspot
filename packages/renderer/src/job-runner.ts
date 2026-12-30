@@ -66,6 +66,20 @@ export interface JobResult {
   failures: JobFailure[];
 }
 
+/** How far a render has come: one step for each picture, whether it was drawn or failed. */
+export interface RenderProgress {
+  done: number;
+  total: number;
+}
+
+/** The render was cancelled through its signal. No result was written. */
+export class JobCancelledError extends Error {
+  constructor() {
+    super("the render was cancelled");
+    this.name = "JobCancelledError";
+  }
+}
+
 /** The job folder holds no job that can be read. */
 export class JobError extends Error {
   constructor(message: string) {
@@ -133,13 +147,38 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
 /**
  * Renders the job in `jobDir` (job.json plus input/) into output/<quality>/ and
  * writes result.json there. One piece failing does not stop the others.
+ *
+ * A preview takes its place in the browser pool ahead of finals. `onProgress` hears of each
+ * finished picture. Once `signal` is aborted no further picture is started; those being drawn
+ * finish, and the call rejects with JobCancelledError without writing a result.
  */
 export async function renderJob(
   deps: RenderDeps,
   jobDir: string,
-  opts: { quality: Quality; scale?: number; format?: "jpeg" | "png" },
+  opts: {
+    quality: Quality;
+    scale?: number;
+    format?: "jpeg" | "png";
+    onProgress?: (progress: RenderProgress) => void;
+    signal?: AbortSignal;
+  },
 ): Promise<JobResult> {
+  const stopIfCancelled = (): void => {
+    if (opts.signal?.aborted) throw new JobCancelledError();
+  };
+  stopIfCancelled();
   const spec = await readJob(jobDir);
+  const progress: RenderProgress = { done: 0, total: spec.pieces.reduce((n, p) => n + p.sizes.length, 0) };
+  const step = (count = 1): void => {
+    for (let i = 0; i < count; i++) {
+      progress.done++;
+      try {
+        opts.onProgress?.({ ...progress });
+      } catch {
+        // A listener's own failure is not the render's.
+      }
+    }
+  };
   const final = opts.quality === "final";
   const scale = opts.scale ?? (final ? deps.config.imageScale : 1);
   const format = opts.format ?? (final ? deps.config.imageFormat : "jpeg");
@@ -176,10 +215,11 @@ export async function renderJob(
   };
 
   const renderPiece = async (piece: Piece): Promise<{ outputs: JobOutput[]; failures: JobFailure[] }> => {
-    const failed = (failure: Omit<JobFailure, "pieceId">) => ({
-      outputs: [],
-      failures: [{ pieceId: piece.id, ...failure }],
-    });
+    const failed = (failure: Omit<JobFailure, "pieceId">) => {
+      // None of the piece's pictures will be drawn: they are all done.
+      step(piece.sizes.length);
+      return { outputs: [], failures: [{ pieceId: piece.id, ...failure }] };
+    };
     try {
       const template = deps.catalog.get(piece.templateId);
       if (!template) return failed(describeFailure(new UnknownTemplateError(piece.templateId)));
@@ -201,6 +241,7 @@ export async function renderJob(
         });
       }
 
+      stopIfCancelled();
       const media: PreparedMedia[] = [];
       for (const item of await Promise.all(ids.map(prepared))) {
         if (item instanceof MediaError) return failed(describeFailure(item));
@@ -223,6 +264,8 @@ export async function renderJob(
               deliveredScale,
               format,
               jpegQuality,
+              urgent: !final,
+              beforeStart: stopIfCancelled,
             });
             const output: JobOutput = {
               pieceId: piece.id,
@@ -232,23 +275,29 @@ export async function renderJob(
               height: done.height,
               lowResolution: done.lowResolution,
             };
+            step();
             return { output };
           } catch (error) {
+            if (error instanceof JobCancelledError) return { cancelled: true as const };
+            step();
             return { failure: { pieceId: piece.id, size, ...describeFailure(error) } };
           }
         }),
       );
       for (const one of perSize) {
         if (one.output) outputs.push(one.output);
-        else failures.push(one.failure);
+        else if (one.failure) failures.push(one.failure);
       }
       return { outputs, failures };
     } catch (error) {
+      if (error instanceof JobCancelledError) return { outputs: [], failures: [] };
       return failed(describeFailure(error));
     }
   };
 
   const pieces = await Promise.all(spec.pieces.map(renderPiece));
+  // Every picture that had started has finished by now, so nothing is still writing.
+  stopIfCancelled();
   const failures = pieces.flatMap((p) => p.failures);
   const result: JobResult = {
     ok: failures.length === 0,

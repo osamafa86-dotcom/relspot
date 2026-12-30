@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
-import { MediaError, type MediaLimits, prepareImage } from "../src/media.ts";
+import { inspectImage, MediaError, type MediaLimits, prepareImage } from "../src/media.ts";
 import { makeImage } from "./helpers/images.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -206,5 +206,48 @@ describe("prepareImage", () => {
     expect(error).toBeInstanceOf(MediaError);
     expect((error as MediaError).mediaId).toBe("cover-photo");
     expect((error as MediaError).message).toMatch(/cover-photo/);
+  });
+});
+
+describe("inspectImage", () => {
+  const look = (file: string, edge = 1568, id = "m1") =>
+    inspectImage({ id, kind: "image", file }, jobDir, LIMITS, edge);
+
+  it("tells the upright size of a picture and makes a snapshot of it", async () => {
+    await makeImage(inp("big-sideways.jpg"), 4000, 3000, { orientation: 6 });
+    const info = await look("big-sideways.jpg", 1568, "snap1");
+    expect(info).toEqual({ id: "snap1", width: 3000, height: 4000, snapshot: "work/snap-snap1.jpg" });
+    const meta = await sharp(path.join(jobDir, info.snapshot)).metadata();
+    expect(meta).toMatchObject({ width: 1176, height: 1568, format: "jpeg" });
+    // Upright: the red quarter is at the top left of the snapshot, as in the prepared copy.
+    expect(await topLeft(path.join(jobDir, info.snapshot))).toEqual(
+      await topLeft(path.join(jobDir, "work/snap1.jpg")),
+    );
+  });
+
+  it("does not enlarge a small picture", async () => {
+    await makeImage(inp("small.png"), 300, 200);
+    const info = await look("small.png", 1568, "snap2");
+    expect(info).toMatchObject({ width: 300, height: 200 });
+    expect(await sharp(path.join(jobDir, info.snapshot)).metadata()).toMatchObject({
+      width: 300,
+      height: 200,
+    });
+  });
+
+  it("flattens a see-through picture onto white for its snapshot", async () => {
+    await makeImage(inp("alpha.png"), 400, 400, { alpha: true });
+    const info = await look("alpha.png", 200, "snap3");
+    const meta = await sharp(path.join(jobDir, info.snapshot)).metadata();
+    expect(meta).toMatchObject({ width: 200, height: 200, format: "jpeg", hasAlpha: false });
+  });
+
+  it("fails the way prepareImage does for a file that is not a picture", async () => {
+    await writeFile(inp("noise.jpg"), Buffer.from("this is not a picture at all"));
+    await expect(look("noise.jpg", 1568, "snap4")).rejects.toMatchObject({
+      name: "MediaError",
+      code: "corrupt",
+    });
+    await expect(look("absent.jpg", 1568, "snap5")).rejects.toMatchObject({ code: "missing" });
   });
 });

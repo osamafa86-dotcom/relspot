@@ -40,6 +40,11 @@ export interface OverflowIssue {
   field: string;
   /** "clipped": the text does not fit its box. "outside": the box leaves the picture. */
   kind: "clipped" | "outside";
+  /**
+   * How many times its box the text needs: 1.5 means half as much again as fits.
+   * Present for "clipped" only, so that whoever shortens the text knows by how much.
+   */
+  ratio?: number;
 }
 
 export interface PageReport {

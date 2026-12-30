@@ -226,3 +226,42 @@ export async function prepareImage(
     await rm(converted, { force: true });
   }
 }
+
+/** What is known of an input picture before anything is drawn with it. */
+export interface MediaInfo {
+  id: string;
+  /** Size of the upright picture, as a template will draw it. */
+  width: number;
+  height: number;
+  /** A small copy for Claude to look at. Path relative to the job folder, with forward slashes. */
+  snapshot: string;
+}
+
+/**
+ * Reads an input picture, and writes a snapshot of it whose longer edge is at most
+ * `snapshotEdge` pixels (a small picture is not enlarged). It fails with the same
+ * MediaError as `prepareImage`, so a picture that cannot be read is known before any render.
+ */
+export async function inspectImage(
+  item: MediaItem,
+  jobDir: string,
+  limits: MediaLimits,
+  snapshotEdge: number,
+): Promise<MediaInfo> {
+  const prepared = await prepareImage(item, jobDir, limits);
+  const snapshot = `work/snap-${item.id}.jpg`;
+  try {
+    await sharp(prepared.file)
+      .resize({ width: snapshotEdge, height: snapshotEdge, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 80 })
+      .toFile(path.join(jobDir, snapshot));
+  } catch (error) {
+    throw new MediaError(
+      "corrupt",
+      item.id,
+      `"${item.file}" could not be reduced (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  return { id: item.id, width: prepared.width, height: prepared.height, snapshot };
+}

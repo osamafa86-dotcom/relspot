@@ -283,12 +283,33 @@ describe("fonts and fitting", () => {
   it("reports text that cannot fit even at the smallest size", async () => {
     const o = await open({ fields: { headline: "كلمة ".repeat(300) } });
     expect(await fontSize(o)).toBe(40);
-    expect(o.report.overflow).toEqual([{ field: "headline", kind: "clipped" }]);
+    expect(o.report.overflow).toEqual([{ field: "headline", kind: "clipped", ratio: expect.any(Number) }]);
+  });
+
+  it("says how many times its box the clipped text needs", async () => {
+    const o = await open({ fields: { headline: "كلمة ".repeat(300) } });
+    const ratio = o.report.overflow[0]?.ratio ?? 0;
+    // 300 words at the smallest size need several boxes of this height.
+    expect(ratio).toBeGreaterThan(1.5);
+    expect(ratio).toBeLessThan(50);
+    expect(Number(ratio.toFixed(2))).toBe(ratio);
+    const measured = await headline(o).evaluate((e) => e.scrollHeight / e.clientHeight);
+    expect(ratio).toBeCloseTo(measured, 1);
+  });
+
+  it("gives no ratio for text whose box leaves the picture", async () => {
+    const o = await open({ fields: { headline: "Kelime kelime" } }, { template: "rt-outside" });
+    expect(o.report.overflow).toEqual([{ field: "headline", kind: "outside" }]);
   });
 
   it("reports one unbreakable word that is wider than its box", async () => {
     const o = await open({ fields: { headline: "W".repeat(80) } });
-    expect(o.report.overflow).toContainEqual({ field: "headline", kind: "clipped" });
+    expect(o.report.overflow).toContainEqual({
+      field: "headline",
+      kind: "clipped",
+      ratio: expect.any(Number),
+    });
+    expect(o.report.overflow[0]?.ratio).toBeGreaterThan(1);
   });
 });
 

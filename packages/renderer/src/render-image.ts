@@ -1,6 +1,7 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type FieldValue, type Piece, SIZES, type SizeId } from "@relspot/core";
+import type { Browser } from "playwright";
 import sharp from "sharp";
 import type { Brand } from "./brand.ts";
 import type { BrowserPool } from "./browser.ts";
@@ -39,6 +40,10 @@ export interface RenderImageRequest {
   deliveredScale?: number;
   format: "jpeg" | "png";
   jpegQuality: number;
+  /** Takes the next free place in the browser pool ahead of renders that are not urgent. */
+  urgent?: boolean;
+  /** Called once the render has its place, before any work. What it throws ends the render. */
+  beforeStart?: () => void;
 }
 
 export interface RenderImageResult {
@@ -146,15 +151,24 @@ export function buildPageData(
  * written or, on any failure, nothing is.
  */
 export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Promise<RenderImageResult> {
-  const template = deps.catalog.get(req.piece.templateId);
-  if (!template) throw new UnknownTemplateError(req.piece.templateId);
+  const found = deps.catalog.get(req.piece.templateId);
+  if (!found) throw new UnknownTemplateError(req.piece.templateId);
+  const template: LoadedTemplate = found;
   const id = template.manifest.id;
   const data = buildPageData(template, deps.brand, req.piece, req.size, req.media, {
     outputScale: req.deliveredScale ?? req.scale,
   });
   const mediaFiles = Object.fromEntries(req.media.map((item) => [item.id, item.file]));
 
-  return deps.pool.run(async (browser) => {
+  return deps.pool.run(
+    async (browser) => {
+      req.beforeStart?.();
+      return draw(browser);
+    },
+    { urgent: req.urgent === true },
+  );
+
+  async function draw(browser: Browser): Promise<RenderImageResult> {
     const opened = await openTemplatePage(browser, {
       template,
       brand: deps.brand,
@@ -197,5 +211,5 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
     } finally {
       await opened.close();
     }
-  });
+  }
 }

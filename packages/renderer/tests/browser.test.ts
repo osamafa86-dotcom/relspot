@@ -48,6 +48,34 @@ describe("BrowserPool", () => {
     expect(await pool.run(async (browser) => browser.isConnected())).toBe(true);
   });
 
+  it("lets an urgent job go ahead of jobs that were already waiting", async () => {
+    const single = new BrowserPool({
+      concurrency: 1,
+      ...(process.env.RELSPOT_CHROMIUM_PATH ? { chromiumPath: process.env.RELSPOT_CHROMIUM_PATH } : {}),
+    });
+    try {
+      const order: string[] = [];
+      let open: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const first = single.run(async () => {
+        await gate;
+      });
+      const waiting = [
+        single.run(async () => void order.push("normal 1")),
+        single.run(async () => void order.push("normal 2")),
+        single.run(async () => void order.push("urgent 1"), { urgent: true }),
+        single.run(async () => void order.push("urgent 2"), { urgent: true }),
+      ];
+      open();
+      await Promise.all([first, ...waiting]);
+      expect(order).toEqual(["urgent 1", "urgent 2", "normal 1", "normal 2"]);
+    } finally {
+      await single.close();
+    }
+  });
+
   it("refuses work after it is closed", async () => {
     const closing = new BrowserPool({ concurrency: 1 });
     await closing.run(async () => {});

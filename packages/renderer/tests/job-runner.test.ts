@@ -1,10 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { JobSpec, MediaItem, Piece } from "@relspot/core";
 import sharp from "sharp";
-import { beforeAll, describe, expect, it } from "vitest";
-import { JobError, type JobResult, renderJob } from "../src/job-runner.ts";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  JobCancelledError,
+  JobError,
+  type JobResult,
+  type RenderProgress,
+  renderJob,
+} from "../src/job-runner.ts";
 import type { RenderDeps } from "../src/render-image.ts";
 import { makeDeps } from "./helpers/deps.ts";
 import { makeJob } from "./helpers/jobs.ts";
@@ -160,8 +166,10 @@ describe("renderJob failures", () => {
       pieceId: "p1",
       size: "9:16",
       code: "overflow",
-      details: [{ field: "headline", kind: "clipped" }],
+      details: [{ field: "headline", kind: "clipped", ratio: expect.any(Number) }],
     });
+    const [issue] = (failure?.details ?? []) as { ratio: number }[];
+    expect(issue?.ratio).toBeGreaterThan(1.5);
   });
 
   it("reports the characters the brand's fonts cannot draw", async () => {
@@ -201,5 +209,105 @@ describe("renderJob failures", () => {
     const invalid = await tempDir();
     await writeFile(path.join(invalid, "job.json"), JSON.stringify({ version: 1, media: [], pieces: [] }));
     await expect(final(invalid)).rejects.toThrow(/pieces/);
+  });
+});
+
+describe("renderJob: progress, urgency and cancellation", () => {
+  const twoByTwo = (): JobSpec => ({
+    version: 1,
+    media: [img("m1")],
+    pieces: [
+      { ...goodPiece, sizes: ["9:16", "1:1"] },
+      { ...goodPiece, id: "p2", sizes: ["4:5", "16:9"] },
+    ],
+  });
+  const pictures = (dir: string, quality: string) =>
+    existsSync(path.join(dir, "output", quality))
+      ? readdirSync(path.join(dir, "output", quality)).filter((name) => name.endsWith(".jpg"))
+      : [];
+
+  it("reports each finished picture, counting up to the total", async () => {
+    const seen: RenderProgress[] = [];
+    const dir = await makeJob(twoByTwo());
+    const result = await renderJob(deps, dir, { quality: "preview", onProgress: (p) => seen.push({ ...p }) });
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([
+      { done: 1, total: 4 },
+      { done: 2, total: 4 },
+      { done: 3, total: 4 },
+      { done: 4, total: 4 },
+    ]);
+  });
+
+  it("counts the pictures of a piece that fails as done", async () => {
+    const seen: RenderProgress[] = [];
+    const spec = twoByTwo();
+    (spec.pieces[1] as Piece).templateId = "nowhere";
+    const result = await renderJob(deps, await makeJob(spec), {
+      quality: "preview",
+      onProgress: (p) => seen.push({ ...p }),
+    });
+    expect(result.ok).toBe(false);
+    expect(seen.map((p) => p.done).sort()).toEqual([1, 2, 3, 4]);
+    expect(seen.every((p) => p.total === 4)).toBe(true);
+  });
+
+  it("is not stopped by a progress listener that throws", async () => {
+    const result = await renderJob(deps, await makeJob(withPieces([goodPiece])), {
+      quality: "preview",
+      onProgress: () => {
+        throw new Error("listener broke");
+      },
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("asks for an urgent place for a preview and an ordinary one for a final", async () => {
+    const dir = await makeJob(withPieces([goodPiece]));
+    const run = vi.spyOn(deps.pool, "run");
+    try {
+      await renderJob(deps, dir, { quality: "preview" });
+      expect(run.mock.calls.map((call) => call[1]?.urgent)).toEqual([true]);
+      run.mockClear();
+      await renderJob(deps, dir, { quality: "final" });
+      expect(run.mock.calls.map((call) => call[1]?.urgent ?? false)).toEqual([false]);
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it("renders nothing and writes no result when cancelled before it starts", async () => {
+    const dir = await makeJob(twoByTwo());
+    const gone = new AbortController();
+    gone.abort();
+    await expect(renderJob(deps, dir, { quality: "final", signal: gone.signal })).rejects.toBeInstanceOf(
+      JobCancelledError,
+    );
+    expect(pictures(dir, "final")).toEqual([]);
+    expect(existsSync(path.join(dir, "output/final/result.json"))).toBe(false);
+    expect(existsSync(path.join(dir, "work"))).toBe(false);
+  });
+
+  it("starts no further picture once cancelled, and writes no result", async () => {
+    const single = await makeDeps({ concurrency: 1 });
+    const dir = await makeJob(twoByTwo());
+    const stop = new AbortController();
+    const seen: number[] = [];
+    await expect(
+      renderJob(single, dir, {
+        quality: "preview",
+        signal: stop.signal,
+        onProgress: (p) => {
+          seen.push(p.done);
+          stop.abort();
+        },
+      }),
+    ).rejects.toBeInstanceOf(JobCancelledError);
+    expect(pictures(dir, "preview").length).toBeGreaterThanOrEqual(1);
+    expect(pictures(dir, "preview").length).toBeLessThan(4);
+    expect(existsSync(path.join(dir, "output/preview/result.json"))).toBe(false);
+    // The same folder renders in full afterwards.
+    const again = await renderJob(single, dir, { quality: "preview" });
+    expect(again.outputs).toHaveLength(4);
   });
 });

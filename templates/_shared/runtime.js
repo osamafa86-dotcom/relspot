@@ -169,6 +169,28 @@
     }
   }
 
+  /** How many times its own box the element's content needs. 1 when it fits or has no box. */
+  function excess(el) {
+    if (!el || el.clientHeight <= 0 || el.clientWidth <= 0) return 1;
+    return Math.max(el.scrollHeight / el.clientHeight, el.scrollWidth / el.clientWidth);
+  }
+
+  /** How many times the part an ancestor leaves visible the element's box is. 1 when nothing is cut. */
+  function cutExcess(el) {
+    const box = el.getBoundingClientRect();
+    let worst = 1;
+    for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const frame = parent.getBoundingClientRect();
+      const seenAcross = Math.min(box.right, frame.right) - Math.max(box.left, frame.left);
+      const seenDown = Math.min(box.bottom, frame.bottom) - Math.max(box.top, frame.top);
+      if (seenAcross > 0 && box.width > 0) worst = Math.max(worst, box.width / seenAcross);
+      if (seenDown > 0 && box.height > 0) worst = Math.max(worst, box.height / seenDown);
+    }
+    return worst;
+  }
+
   /** True when an ancestor that hides its overflow cuts into the element's box. */
   function cutByAncestor(el) {
     const box = el.getBoundingClientRect();
@@ -189,17 +211,26 @@
   }
 
   function findOverflow() {
-    const seen = new Set();
-    const add = (field, kind) => {
-      if (seen.has(`${field}|${kind}`)) return;
-      seen.add(`${field}|${kind}`);
-      report.overflow.push({ field, kind });
+    const seen = new Map();
+    const add = (field, kind, ratio) => {
+      const known = seen.get(`${field}|${kind}`);
+      if (known) {
+        // The same field in two places: the worse of the two is what must be shortened.
+        if (ratio !== undefined && ratio > known.ratio) known.ratio = ratio;
+        return;
+      }
+      const issue = ratio === undefined ? { field, kind } : { field, kind, ratio };
+      seen.set(`${field}|${kind}`, issue);
+      report.overflow.push(issue);
     };
     for (const el of document.querySelectorAll("[data-field]")) {
       if (el.textContent.trim() === "") continue;
       const fitted = el.closest("[data-fit]");
-      if (overflows(el) || (fitted && overflows(fitted)) || cutByAncestor(el))
-        add(el.dataset.field, "clipped");
+      if (overflows(el) || (fitted && overflows(fitted)) || cutByAncestor(el)) {
+        // By how much: what a shorter text must make up. Never less than a hundredth over.
+        const ratio = Math.max(1.01, excess(el), excess(fitted), cutExcess(el));
+        add(el.dataset.field, "clipped", Math.round(ratio * 100) / 100);
+      }
       const box = el.getBoundingClientRect();
       if (
         box.left < -TOLERANCE ||

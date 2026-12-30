@@ -9,19 +9,24 @@ export {
 } from "./brand.ts";
 export { BrowserPool, launchChromium } from "./browser.ts";
 export { ConfigError, loadRendererConfig, type RendererConfig } from "./config.ts";
+export { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 export {
   createRenderDeps,
+  JobCancelledError,
   JobError,
   type JobFailure,
   type JobFailureCode,
   type JobOutput,
   type JobResult,
   type Quality,
+  type RenderProgress,
   renderJob,
 } from "./job-runner.ts";
 export {
+  inspectImage,
   MediaError,
   type MediaErrorCode,
+  type MediaInfo,
   type MediaLimits,
   type PreparedMedia,
   prepareImage,
@@ -38,6 +43,7 @@ export {
 export {
   BlockedRequestError,
   buildPageData,
+  MissingGlyphsError,
   OverflowError,
   type RenderDeps,
   type RenderImageRequest,
@@ -46,10 +52,12 @@ export {
   UnknownTemplateError,
 } from "./render-image.ts";
 export {
+  DEFAULT_TEMPLATE_LIMITS,
   type LoadedTemplate,
   loadCatalog,
   loadTemplate,
   TemplateError,
+  type TemplateLimits,
   type TemplateProblem,
   type TemplateProblemCode,
 } from "./templates.ts";

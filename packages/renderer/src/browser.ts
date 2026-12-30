@@ -31,6 +31,8 @@ export class BrowserPool {
   #active = 0;
   #closed = false;
   readonly #waiting: (() => void)[] = [];
+  /** Jobs that go ahead of the others: previews, which an editor is watching for. */
+  readonly #urgent: (() => void)[] = [];
 
   constructor(opts: { chromiumPath?: string; concurrency: number }) {
     if (!Number.isInteger(opts.concurrency) || opts.concurrency < 1) {
@@ -40,12 +42,16 @@ export class BrowserPool {
     this.#concurrency = opts.concurrency;
   }
 
-  /** Runs `fn` with the browser once a place is free. */
-  async run<T>(fn: (browser: Browser) => Promise<T>): Promise<T> {
+  /**
+   * Runs `fn` with the browser once a place is free. An urgent job takes the next free
+   * place ahead of every job that is not urgent; within each kind, first come first served.
+   */
+  async run<T>(fn: (browser: Browser) => Promise<T>, opts: { urgent?: boolean } = {}): Promise<T> {
     if (this.#closed) throw new Error("the browser pool is closed");
     if (this.#active >= this.#concurrency) {
       // The job that finishes hands its place straight to this one.
-      await new Promise<void>((resolve) => this.#waiting.push(resolve));
+      const line = opts.urgent ? this.#urgent : this.#waiting;
+      await new Promise<void>((resolve) => line.push(resolve));
     } else {
       this.#active++;
     }
@@ -53,7 +59,7 @@ export class BrowserPool {
       if (this.#closed) throw new Error("the browser pool is closed");
       return await fn(await this.#connected());
     } finally {
-      const next = this.#waiting.shift();
+      const next = this.#urgent.shift() ?? this.#waiting.shift();
       if (next) next();
       else this.#active--;
     }
