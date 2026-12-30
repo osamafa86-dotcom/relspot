@@ -1,0 +1,87 @@
+# Reference: the owner's video template
+
+Measured from a reference video the owner supplied on 2026-12-30 (29.03 s,
+kept outside this repository). It is the model for the «خبر» (`news`)
+template: the still version follows the intro card, the video version
+follows the whole timeline. All coordinates are on a 1080×1920 canvas.
+
+## Identity
+
+- Brand: `saf_ post`. White wordmark `saf_` with `post` letter-spaced beneath.
+- One accent colour: red `#F64B30` (sampled from compressed frames).
+- Text is white. Content language is Turkish, left to right.
+- Chip, headline and strip are set in capitals.
+- Headline, chip and strip: a heavy condensed grotesque. Description and
+  source: a regular-width sans at normal weight.
+- A small red square is the recurring motif: it grows into every red bar,
+  shrinks back, and travels between states.
+
+## State 1: intro card
+
+| Element | Position and size |
+|---|---|
+| Logo | left 72, top 300. Wordmark about 172 wide, block about 78 high |
+| Dim | gradient over the video: clear at the top, about 15% black at 35% height, 55% at 55%, about 92% from 72% down |
+| Category chip | left 72, top 760, height 48, width fits the text, radius about 4. Red, with a small white play triangle, then text about 26 px |
+| Headline line 1 | left 72, cap top 855, cap height about 70 (font size about 98 px), white |
+| Headline line 2 | red box: left 72, top 958, height 124, inline padding about 20. White text, same size as line 1 |
+| Description | left 72, top about 1110, about 33 px, line height about 46, up to 2 lines in the sample |
+| Source | left 72, top about 1220, about 23 px, slightly transparent white |
+
+## State 2: compact strip (most of the video)
+
+| Element | Position and size |
+|---|---|
+| Logo | unchanged: left 72, top 300 |
+| Strip | red: left 72, top 403, height 60, width fits the text, inline padding about 18. Both headline lines joined on one line, white, about 34 px |
+| Source | left 72, top about 483, about 26 px, white with a soft shadow |
+| Video | full brightness, no dim |
+
+## State 3: end card (last 3 s, over the running video)
+
+| Element | Position and size |
+|---|---|
+| Background | the video, blurred and darkened to about 88% black |
+| Logo | centred. Wordmark about 291 wide (1.7× the compact size), top about 715 |
+| Red square | 30×30, centred, top 940 |
+
+## Timeline
+
+Times are seconds from the start. `T` is the total duration.
+
+| Time | What happens |
+|---|---|
+| 0.0 | plain video, nothing on it |
+| 0.3 – 0.5 | logo fades in |
+| 0.4 – 1.0 | dim gradient fades in |
+| 0.5 – 0.7 | chip: red bar wipes in from the left, then its text appears |
+| 0.7 – 0.8 | headline line 1 slides up into place behind a mask |
+| 0.9 – 1.3 | a red square appears at the start of line 2 and stretches right into the box |
+| 1.4 – 1.5 | line 2 text slides up inside the box |
+| 1.9 – 2.1 | description fades in, line by line |
+| 2.2 – 2.3 | source fades in |
+| 2.3 – 6.4 | hold |
+| 6.4 – 6.6 | chip, headline text, description and source leave (text slides up behind its mask, the rest fades); the empty red box stays |
+| 6.6 – 7.0 | dim fades out; the red box shrinks left into a square |
+| 7.2 – 7.6 | the square travels up the left margin to just under the logo |
+| 7.7 – 7.8 | the square stretches right into the strip |
+| 7.9 – 8.0 | strip text slides up into place; source fades in beneath |
+| 8.0 – T−3.9 | hold |
+| T−3.9 – T−3.7 | strip text slides out, source fades out |
+| T−3.7 – T−3.3 | the strip shrinks left into a square |
+| T−3.2 – T−2.5 | logo and square move together to the centre, the logo growing, while the video blurs and darkens |
+| T−2.5 – T | end card holds |
+
+Moves and wipes decelerate sharply (a strong ease-out).
+
+## File properties
+
+1080×1920, 30 fps, H.264 High at about 6.9 Mbit/s, AAC stereo 48 kHz at
+about 147 kbit/s.
+
+## What is still needed from the owner
+
+- The logo as a vector or large image file. Until then the repository
+  carries a copy lifted from the video, marked temporary.
+- The names (or files) of the two typefaces. Until then the closest
+  open-licence typefaces are used.
