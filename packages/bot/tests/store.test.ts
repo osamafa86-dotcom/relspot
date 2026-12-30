@@ -242,6 +242,16 @@ describe("Store: media", () => {
     });
   });
 
+  it("tells which job a Telegram message's media went to", () => {
+    const s = memory();
+    s.createJob({ ownerId: 7, chatId: 7, now: 1 });
+    s.createJob({ ownerId: 7, chatId: 7, now: 2 });
+    s.addMedia(media(2, 50));
+    expect(s.jobOfMedia(7, 50)).toBe(2);
+    expect(s.jobOfMedia(7, 51)).toBeUndefined();
+    expect(s.jobOfMedia(8, 50)).toBeUndefined();
+  });
+
   it("orders media by message, whatever the order of arrival", () => {
     const s = memory();
     s.createJob({ ownerId: 7, chatId: 7, now: 1 });

@@ -439,6 +439,14 @@ export class Store {
     return result.changes === 1;
   }
 
+  /** The job that holds the media of this Telegram message, if any does. */
+  jobOfMedia(chatId: number, messageId: number): number | undefined {
+    const row = this.#db
+      .prepare("SELECT job_id FROM job_media WHERE chat_id = ? AND message_id = ?")
+      .get(chatId, messageId) as Row | undefined;
+    return row?.job_id as number | undefined;
+  }
+
   /** Records where a media's file landed, and its size when the caller learned it. */
   setMediaFile(
     jobId: number,

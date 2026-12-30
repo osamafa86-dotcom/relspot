@@ -64,6 +64,9 @@ interface StoredFile {
   served?: string;
 }
 
+/** Telegram numbers updates in one run: two fakes never hand out the same number. */
+let lastUpdateId = 1000;
+
 const MAX_TEXT = 4096;
 const MAX_CAPTION = 1024;
 const MAX_ANSWER = 200;
@@ -91,7 +94,6 @@ export class FakeTelegram {
   #files = new Map<string, StoredFile>();
   #reachable = new Set<number>();
   #messageIds = new Map<number, number>();
-  #updateId = 1000;
   #queryId = 0;
   #fileId = 0;
   #last: Update | undefined;
@@ -256,7 +258,7 @@ export class FakeTelegram {
     const id = this.#nextMessageId(chat.id, opts.messageId);
     const replied = opts.replyTo === undefined ? undefined : this.#replyTarget(chat.id, opts.replyTo);
     await this.#deliver({
-      update_id: ++this.#updateId,
+      update_id: ++lastUpdateId,
       message: {
         message_id: id,
         date: this.#date(),
@@ -287,7 +289,7 @@ export class FakeTelegram {
     const id = `query-${++this.#queryId}`;
     const shown = this.#sent.find((m) => m.chatId === from.id && m.id === messageId);
     await this.#deliver({
-      update_id: ++this.#updateId,
+      update_id: ++lastUpdateId,
       callback_query: {
         id,
         from: this.#user(from),
@@ -309,9 +311,14 @@ export class FakeTelegram {
   }
 
   /** Sends the last update again, unchanged, as Telegram does after an unconfirmed delivery. */
-  async redeliver(): Promise<void> {
-    if (!this.#last) throw new Error("nothing was delivered yet");
-    await this.#deliver(this.#last);
+  async redeliver(update: Update | undefined = this.#last): Promise<void> {
+    if (!update) throw new Error("nothing was delivered yet");
+    await this.#deliver(update);
+  }
+
+  /** The last update delivered, to hand to another bot as a restart would. */
+  get lastUpdate(): Update | undefined {
+    return this.#last;
   }
 
   // ----- what a test looks at

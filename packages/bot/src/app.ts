@@ -5,6 +5,7 @@ import { registerAccess } from "./access.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
 import type { BotConfig } from "./config.ts";
+import { registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import type { RendererPort } from "./renderer-port.ts";
@@ -38,6 +39,9 @@ export interface App {
 /** How many times a refused or failed call to Telegram is sent again, and the longest wait it accepts. */
 const TELEGRAM_RETRIES = 3;
 const TELEGRAM_MAX_WAIT_S = 60;
+/** How many handled updates are remembered, to tell a repeat delivery from a new update. */
+const REMEMBERED_UPDATES = 500;
+const UPDATES_KEY = "handled-updates";
 
 /**
  * The bot: one grammY instance with its handlers. An update is handled quickly and in
@@ -45,7 +49,7 @@ const TELEGRAM_MAX_WAIT_S = 60;
  * editor's request never holds up another's message.
  */
 export function createApp(deps: AppDeps): App {
-  const { config, log } = deps;
+  const { config, store, log } = deps;
   const bot = new Bot(config.token, {
     client: { apiRoot: config.telegram.apiRoot },
     ...(deps.botInfo ? { botInfo: deps.botInfo } : {}),
@@ -86,9 +90,30 @@ export function createApp(deps: AppDeps): App {
     }
   });
 
+  // After a crash Telegram delivers again everything it was not told was received, handled
+  // or not. What was handled to the end is skipped; what broke halfway is handled again.
+  // The numbers are kept exactly: after a quiet week Telegram starts numbering anywhere.
+  const handled: number[] = JSON.parse(store.getMeta(UPDATES_KEY) ?? "[]");
+  const seen = new Set(handled);
+  bot.use(async (ctx, next) => {
+    const id = ctx.update.update_id;
+    if (seen.has(id)) {
+      log.info("an update delivered again was skipped", { updateId: id });
+      return;
+    }
+    await next();
+    seen.add(id);
+    handled.push(id);
+    while (handled.length > REMEMBERED_UPDATES) seen.delete(handled.shift() as number);
+    store.setMeta(UPDATES_KEY, JSON.stringify(handled));
+  });
+
   registerAccess(bot, deps);
 
   bot.command(["start", "help"], (ctx) => ctx.reply(M.help));
+
+  // Last: it takes every message nothing above answered.
+  registerIntake(bot, { ...deps, track }, { ready: () => {}, text: async () => false });
 
   bot.catch((failure) => {
     log.error("an update could not be handled", {

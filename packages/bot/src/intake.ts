@@ -1,0 +1,302 @@
+import type { Bot, Context } from "grammy";
+import type { Message } from "grammy/types";
+import type { AppDeps } from "./app.ts";
+import { M } from "./messages.ts";
+import type { JobRow } from "./store/store.ts";
+
+export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log"> & {
+  track(work: Promise<unknown>): void;
+};
+
+export interface IntakeHooks {
+  /** The job has its media and its text. */
+  ready(jobId: number): void;
+  /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
+  text(ctx: Context, text: string): Promise<boolean>;
+}
+
+/** A request holds as many pictures as an album does. */
+export const MAX_MEDIA = 10;
+/** Telegram cuts a message at 4096 characters: a text this long may be the first part of a longer one. */
+const MAY_CONTINUE = 4000;
+const PICTURE_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|heic|heif)$/i;
+
+type Incoming =
+  | {
+      kind: "image";
+      fileId: string;
+      fileName: string | null;
+      mime: string | null;
+      sentAsFile: boolean;
+      width: number | null;
+      height: number | null;
+      bytes: number | null;
+    }
+  | { kind: "video" }
+  | { kind: "other" };
+
+function classify(msg: Message): Incoming {
+  if (msg.photo !== undefined && msg.photo.length > 0) {
+    // Telegram offers a compressed photo in several sizes: the largest is the one to keep.
+    const largest = msg.photo.reduce((best, size) =>
+      size.width * size.height > best.width * best.height ? size : best,
+    );
+    return {
+      kind: "image",
+      fileId: largest.file_id,
+      fileName: null,
+      mime: "image/jpeg",
+      sentAsFile: false,
+      width: largest.width,
+      height: largest.height,
+      bytes: largest.file_size ?? null,
+    };
+  }
+  // An animation also carries a document, so it is looked at first.
+  if (msg.animation !== undefined || msg.video !== undefined || msg.video_note !== undefined)
+    return { kind: "video" };
+  if (msg.document !== undefined) {
+    const mime = msg.document.mime_type?.toLowerCase() ?? null;
+    const fileName = msg.document.file_name ?? null;
+    if (mime?.startsWith("video/")) return { kind: "video" };
+    if (mime?.startsWith("image/") || (fileName !== null && PICTURE_NAME.test(fileName))) {
+      return {
+        kind: "image",
+        fileId: msg.document.file_id,
+        fileName,
+        mime,
+        sentAsFile: true,
+        width: null,
+        height: null,
+        bytes: msg.document.file_size ?? null,
+      };
+    }
+  }
+  return { kind: "other" };
+}
+
+interface Album {
+  chatId: number;
+  jobId?: number;
+  videos: number;
+  others: number;
+  /** A picture of it was turned away, and its sender was told why. */
+  refused: boolean;
+  cancel(): void;
+}
+
+/**
+ * Turns messages into requests. A picture is recorded in its job the moment it arrives; the
+ * job starts once it has a text: the caption, or the next text within the waiting time.
+ * Pictures that arrive before the text belong to the request that text completes.
+ * Must be registered after every command and every handler that answers a text itself.
+ */
+export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): void {
+  const { config, store, clock } = deps;
+  /** Albums still arriving, by chat and group. */
+  const albums = new Map<string, Album>();
+  /** Jobs waiting for the rest of a text Telegram split. */
+  const waits = new Map<number, () => void>();
+
+  const busy = (jobId: number): boolean =>
+    waits.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
+
+  function start(job: JobRow): void {
+    waits.get(job.id)?.();
+    waits.delete(job.id);
+    const moved = store.moveJob(
+      job.id,
+      "collecting",
+      "understanding",
+      { actor: `user:${job.ownerId}`, now: clock.now() },
+      { pending: null },
+    );
+    // Only the delivery that moved the job starts it: a repeat finds it gone.
+    if (moved) hooks.ready(job.id);
+  }
+
+  /** Nothing more is on its way for the job: start it, or ask once for its text. */
+  async function settle(jobId: number): Promise<void> {
+    if (busy(jobId)) return;
+    const job = store.getJob(jobId);
+    if (job?.state !== "collecting") return;
+    if (job.editorText !== "") {
+      start(job);
+      return;
+    }
+    if (job.pending !== null) return;
+    await bot.api.sendMessage(job.chatId, M.sendText(job.id));
+    // The chat's next text is this job's, whatever it was awaited for before. The stamp
+    // stays: the waiting time runs from the last picture.
+    store.setAwaiting(job.chatId, null);
+    store.patchJob(job.id, { pending: { kind: "text" } }, job.updatedAt);
+  }
+
+  function waitForMore(jobId: number): void {
+    waits.get(jobId)?.();
+    waits.set(
+      jobId,
+      clock.after(config.albumWaitMs, () => {
+        waits.delete(jobId);
+        deps.track(settle(jobId));
+      }),
+    );
+  }
+
+  /** The chat's job that still gathers, unless its text is overdue: then it expires. */
+  function gathering(chatId: number): JobRow | undefined {
+    const job = store.findCollecting(chatId);
+    if (job === undefined) return undefined;
+    if (job.editorText === "" && clock.now() - job.updatedAt > config.pendingTextMs) {
+      store.moveJob(job.id, "collecting", "expired", {
+        actor: "bot",
+        note: "no text in time",
+        now: clock.now(),
+      });
+      return undefined;
+    }
+    return job;
+  }
+
+  function addText(job: JobRow, piece: string): JobRow {
+    const text = job.editorText === "" ? piece : `${job.editorText}\n${piece}`;
+    store.patchJob(job.id, { editorText: text }, clock.now());
+    return { ...job, editorText: text };
+  }
+
+  /** Records a picture in its job. Gives the job's number, or nothing when the picture was not taken. */
+  async function takePicture(
+    ctx: Context,
+    msg: Message,
+    picture: Incoming & { kind: "image" },
+  ): Promise<number | undefined> {
+    const chatId = msg.chat.id;
+    const groupId = msg.media_group_id;
+    let job: JobRow | undefined;
+
+    const recorded = store.jobOfMedia(chatId, msg.message_id);
+    if (recorded !== undefined) {
+      // Delivered before. If its job is still gathering, the first time broke halfway: carry on.
+      job = store.getJob(recorded);
+      if (job?.state !== "collecting") return undefined;
+    } else {
+      const ofAlbum = groupId === undefined ? undefined : store.findByMediaGroup(chatId, groupId);
+      if (ofAlbum !== undefined && ofAlbum.state !== "collecting") {
+        await ctx.reply(M.lateMedia(ofAlbum.id));
+        return undefined;
+      }
+      job = ofAlbum ?? gathering(chatId);
+      if (job !== undefined && store.listMedia(job.id).length >= MAX_MEDIA) {
+        await ctx.reply(M.tooMany(MAX_MEDIA));
+        return undefined;
+      }
+      job ??= store.createJob({
+        ownerId: msg.from?.id ?? chatId,
+        chatId,
+        ...(groupId === undefined ? {} : { mediaGroupId: groupId }),
+        now: clock.now(),
+      });
+      store.addMedia({
+        jobId: job.id,
+        chatId,
+        messageId: msg.message_id,
+        kind: "image",
+        fileId: picture.fileId,
+        file: null,
+        fileName: picture.fileName,
+        mime: picture.mime,
+        sentAsFile: picture.sentAsFile,
+        width: picture.width,
+        height: picture.height,
+        bytes: picture.bytes,
+      });
+      // Stamps the job: the wait for its text runs from its last picture.
+      store.patchJob(job.id, {}, clock.now());
+    }
+
+    const caption = msg.caption?.trim() ?? "";
+    if (caption !== "" && !job.editorText.includes(caption)) addText(job, caption);
+    return job.id;
+  }
+
+  async function albumDone(key: string): Promise<void> {
+    const album = albums.get(key);
+    if (album === undefined) return;
+    albums.delete(key);
+    if (album.jobId === undefined) {
+      if (!album.refused)
+        await bot.api.sendMessage(album.chatId, album.videos > 0 ? M.videoLater : M.unsupportedKind);
+      return;
+    }
+    if (album.videos > 0) await bot.api.sendMessage(album.chatId, M.videoSkipped(album.videos));
+    if (album.others > 0) await bot.api.sendMessage(album.chatId, M.filesSkipped(album.others));
+    await settle(album.jobId);
+  }
+
+  async function onMedia(ctx: Context, msg: Message): Promise<void> {
+    const incoming = classify(msg);
+    const groupId = msg.media_group_id;
+
+    if (groupId === undefined) {
+      if (incoming.kind !== "image") {
+        await ctx.reply(incoming.kind === "video" ? M.videoLater : M.unsupportedKind);
+        return;
+      }
+      const jobId = await takePicture(ctx, msg, incoming);
+      if (jobId !== undefined) await settle(jobId);
+      return;
+    }
+
+    // An album arrives as separate messages: each one puts off the moment it counts as whole.
+    const key = `${msg.chat.id}:${groupId}`;
+    const album: Album = albums.get(key) ?? {
+      chatId: msg.chat.id,
+      videos: 0,
+      others: 0,
+      refused: false,
+      cancel: () => {},
+    };
+    albums.set(key, album);
+    album.cancel();
+    album.cancel = clock.after(config.albumWaitMs, () => deps.track(albumDone(key)));
+    if (incoming.kind === "video") album.videos += 1;
+    else if (incoming.kind === "other") album.others += 1;
+    else {
+      const jobId = await takePicture(ctx, msg, incoming);
+      if (jobId === undefined) album.refused = true;
+      else album.jobId = jobId;
+    }
+  }
+
+  async function onText(ctx: Context, msg: Message, raw: string): Promise<void> {
+    if (raw.startsWith("/")) {
+      await ctx.reply(M.unknownCommand);
+      return;
+    }
+    const text = raw.trim();
+    // The rest of a text Telegram split, or a text sent along with an album, belongs to that job.
+    const current = store.findCollecting(msg.chat.id);
+    const more = current !== undefined && current.editorText !== "" && busy(current.id);
+    if (!more && (await hooks.text(ctx, text))) return;
+
+    const job = more ? current : gathering(msg.chat.id);
+    if (job === undefined) {
+      await ctx.reply(M.sendMedia);
+      return;
+    }
+    const withText = addText(job, text);
+    if (raw.length >= MAY_CONTINUE) {
+      waitForMore(job.id);
+      return;
+    }
+    waits.get(job.id)?.();
+    waits.delete(job.id);
+    if (!busy(job.id)) start(withText);
+  }
+
+  bot.on("message", async (ctx) => {
+    const msg = ctx.message;
+    if (msg.text !== undefined) await onText(ctx, msg, msg.text);
+    else await onMedia(ctx, msg);
+  });
+}
