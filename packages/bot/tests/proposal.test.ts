@@ -160,7 +160,7 @@ describe("a request", () => {
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", receiptMessageId: last(t).id });
   });
 
-  it("stays where it is when Telegram cannot be told, for a restart to pick up", async () => {
+  it("stays where it is when Telegram cannot be told, to be taken up again later", async () => {
     const t = await makeApp();
     const gate = t.claude.hold("understand");
     await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });

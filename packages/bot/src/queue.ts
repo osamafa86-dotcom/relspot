@@ -18,6 +18,8 @@ export interface QueueOptions {
   log?: Logger;
   /** Told of every run, so that whoever waits for the work in hand waits for renders too. */
   track?: (work: Promise<unknown>) => void;
+  /** Told when a job's run has ended and its slot is free again. */
+  ended?: (jobId: number) => void;
 }
 
 /**
@@ -84,6 +86,7 @@ export class RenderQueue {
       .catch((error: unknown) => log?.error("a render run broke", { jobId, quality, error }))
       .finally(() => {
         this.#runs.delete(run);
+        this.#opts.ended?.(jobId);
         this.wake();
       });
     this.#runs.add(run);

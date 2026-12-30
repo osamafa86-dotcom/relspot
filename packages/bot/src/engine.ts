@@ -27,7 +27,7 @@ import { type Draft, draftSchema } from "./claude/schemas.ts";
 import { StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
 import { buildJobSpec } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
-import { FINISHED, JOB_STATES, type JobState, MOVES, type Stage } from "./job-states.ts";
+import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
@@ -141,6 +141,14 @@ class Stop extends Error {
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
+/** The stages of the bot's own work: a job is in one only while something works on it. */
+const WORKING: JobState[] = ["understanding", "editing", "previewing", "rendering_final", "delivering"];
+/**
+ * A job left in such a stage with nothing working on it is looked at again after this
+ * long, then after twice as long each time, up to the longest wait.
+ */
+const TAKE_UP_FIRST_MS = 60_000;
+const TAKE_UP_LONGEST_MS = 30 * 60_000;
 /** The states a restart may find a job in and has to look at. A job still gathering is the intake's. */
 const UNFINISHED = JOB_STATES.filter((state) => state !== "collecting" && !FINISHED.includes(state));
 
@@ -207,6 +215,9 @@ export class JobEngine {
   #rewriting = new Set<number>();
   /** The admins were told that Claude's key is refused, and it has not worked since. */
   #authTold = false;
+  /** Jobs left unfinished: how often each was looked at, and the wait for the next look while one runs. */
+  #left = new Map<number, { tries: number; cancel: (() => void) | undefined }>();
+  #stopped = false;
 
   constructor(deps: EngineDeps) {
     this.#deps = deps;
@@ -217,6 +228,7 @@ export class JobEngine {
       log: deps.log,
       track: deps.track,
       run: (job, quality, signal) => this.#render(job, quality, signal),
+      ended: (jobId) => this.#lookAfter(jobId),
     });
   }
 
@@ -230,7 +242,9 @@ export class JobEngine {
         () => undefined,
       )
       .finally(() => {
-        if (this.#chains.get(jobId) === tail) this.#chains.delete(jobId);
+        if (this.#chains.get(jobId) !== tail) return;
+        this.#chains.delete(jobId);
+        this.#lookAfter(jobId);
       });
     this.#chains.set(jobId, tail);
     return run;
@@ -564,36 +578,113 @@ export class JobEngine {
     this.#queue.wake();
   }
 
-  /** No render is started any more. What runs goes on to its end. */
+  /** No render is started any more. What runs goes on to its end; what was left unfinished waits for the next start. */
   stop(): void {
+    this.#stopped = true;
     this.#queue.stop();
+    for (const entry of this.#left.values()) entry.cancel?.();
+    this.#left.clear();
   }
 
-  /** True when the job had work in hand that starts again now. */
-  async #resume(job: JobRow): Promise<boolean> {
+  /** In a stage of the bot's own work, with nothing working on it. */
+  #abandoned(job: JobRow): boolean {
+    return (
+      WORKING.includes(job.state) && !this.#chains.has(job.id) && !this.#queue.running().includes(job.id)
+    );
+  }
+
+  /**
+   * Called whenever work on a job has ended. Work ends in such a stage only when Telegram
+   * took neither its result nor the news of its failure; the job is then looked at again
+   * later, so that it does not wait for a restart.
+   */
+  #lookAfter(jobId: number): void {
+    if (this.#stopped) return;
+    const { store, clock, log, track } = this.#deps;
+    try {
+      const job = store.getJob(jobId);
+      const entry = this.#left.get(jobId);
+      if (job === undefined || !(WORKING.includes(job.state) || QUEUED.includes(job.state))) {
+        // It got somewhere: to its editor, or to its end.
+        entry?.cancel?.();
+        this.#left.delete(jobId);
+        return;
+      }
+      if (!this.#abandoned(job) || entry?.cancel !== undefined) return;
+      const tries = (entry?.tries ?? 0) + 1;
+      const waitMs = Math.min(TAKE_UP_FIRST_MS * 2 ** (tries - 1), TAKE_UP_LONGEST_MS);
+      log.warn("a job was left unfinished: it is looked at again later", {
+        jobId,
+        state: job.state,
+        attempt: tries,
+        waitMs,
+      });
+      const next: { tries: number; cancel: (() => void) | undefined } = { tries, cancel: undefined };
+      next.cancel = clock.after(waitMs, () => {
+        next.cancel = undefined;
+        track(this.#takeUp(jobId));
+      });
+      this.#left.set(jobId, next);
+    } catch (error) {
+      log.error("an unfinished job could not be looked after", { jobId, error });
+    }
+  }
+
+  /** Starts an unfinished job's work again, once its editor can be reached. */
+  async #takeUp(jobId: number): Promise<void> {
+    const { store, api, log } = this.#deps;
+    if (this.#stopped) return;
+    const job = store.getJob(jobId);
+    if (job !== undefined && this.#abandoned(job)) {
+      try {
+        // Asked first: work whose result nobody can be shown would end where it ended before.
+        await api.sendChatAction(job.chatId, "typing");
+        const now = store.getJob(jobId);
+        if (!this.#stopped && now !== undefined && this.#abandoned(now)) {
+          log.info("an unfinished job is taken up again", { jobId, state: now.state });
+          await this.#resume(now, "failure");
+          this.#queue.wake();
+        }
+      } catch (error) {
+        log.warn("an unfinished job could not be taken up", { jobId, error });
+      }
+    }
+    this.#lookAfter(jobId);
+  }
+
+  /**
+   * True when the job had work in hand that starts again now. After a restart its editor
+   * is told that the bot is back; after a failure in a running bot there is nothing to tell.
+   */
+  async #resume(job: JobRow, after: "restart" | "failure" = "restart"): Promise<boolean> {
     const { store, clock, track } = this.#deps;
-    const again = { actor: "bot", now: clock.now(), note: "resumed after a restart" };
+    const restart = after === "restart";
+    const again = {
+      actor: "bot",
+      now: clock.now(),
+      note: restart ? "resumed after a restart" : "taken up again after a failure",
+    };
     // Back into the queue at the place it had.
     const requeue = (to: "preview_queued" | "final_queued"): boolean =>
       store.moveJob(job.id, job.state, to, again, { queuedAt: job.queuedAt ?? clock.now() });
     switch (job.state) {
       case "understanding":
-        await this.#sayResumed(job);
+        if (restart) await this.#sayResumed(job);
         track(this.begin(job.id));
         return true;
       case "editing":
-        await this.#sayResumed(job);
+        if (restart) await this.#sayResumed(job);
         track(this.exclusive(job.id, () => this.#edit(job.id)));
         return true;
       case "previewing":
       case "rendering_final":
         if (!requeue(job.state === "previewing" ? "preview_queued" : "final_queued")) return false;
         this.#waitsAgain(job);
-        await this.#sayResumed(job);
+        if (restart) await this.#sayResumed(job);
         return true;
       case "delivering":
         // What already arrived is not sent again.
-        await this.#sayResumed(job);
+        if (restart) await this.#sayResumed(job);
         track(this.exclusive(job.id, () => this.#deliver(job.id)));
         return true;
       case "preview_queued":
@@ -617,7 +708,7 @@ export class JobEngine {
         if (store.messagesOf(job.id, "preview").some((message) => message.rev === job.specRev)) return false;
         if (!requeue("preview_queued")) return false;
         this.#waitsAgain(job);
-        await this.#sayResumed(job);
+        if (restart) await this.#sayResumed(job);
         return true;
       default:
         return false;
@@ -827,7 +918,7 @@ export class JobEngine {
 
   /**
    * Shows how the work ended, then moves the job. Showing comes first: if Telegram cannot be
-   * told, the job stays where it was and a restart does the work again.
+   * told, the job stays where it was and the work is done again: later in this run, or after a restart.
    */
   async #conclude(jobId: number, outcome: Outcome): Promise<void> {
     const { store, clock, config } = this.#deps;
@@ -962,7 +1053,7 @@ export class JobEngine {
       else await this.#previewFailed(fresh, result.failures);
     } catch (error) {
       // Telegram did not take it. If it takes the news of that, the editor can try again;
-      // if not, the job stays where it is and a restart renders it anew.
+      // if not, the job stays where it is and is taken up again later.
       log.error("a preview could not be shown", { jobId: job.id, error });
       if (this.#current(job.id, rev) === undefined) return;
       await this.#fail(

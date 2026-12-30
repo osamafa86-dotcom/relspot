@@ -365,7 +365,7 @@ describe("a preview that cannot be made", () => {
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
   });
 
-  it("stays where it is when Telegram takes nothing at all, for a restart to pick up", async () => {
+  it("stays where it is when Telegram takes nothing at all, to be taken up again later", async () => {
     const t = await requested({ env: ONE_SIZE });
     const gate = t.renderer.hold();
     await t.tg.press(t.editor, t.card, B.go);

@@ -1,7 +1,9 @@
 import { GrammyError, HttpError } from "grammy";
 import { describe, expect, it, vi } from "vitest";
-import { M } from "../src/messages.ts";
+import { B, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
+import { documents, labels, last, ONE_SIZE, previewed, requested } from "./helpers/flow.ts";
+import { photo } from "./helpers/paths.ts";
 
 const CONFLICT = {
   code: 409,
@@ -103,5 +105,115 @@ describe("polling that Telegram ends", () => {
     await t.app.stop();
     expect(await within(100, t.app.failed)).toBe("nothing");
     expect(warnings(t, "the bot no longer receives updates")).toEqual([]);
+  });
+});
+
+const BLOCKED = { code: 403, description: "Forbidden: bot was blocked by the user" };
+const MINUTE = 60_000;
+const said = (t: TestApp): (string | undefined)[] => t.tg.to(t.editor.id).map((m) => m.text);
+
+/** A request whose proposal Telegram would not take: the job is left in "understanding". */
+async function leftUnderstanding(): Promise<TestApp> {
+  const t = await makeApp();
+  const gate = t.claude.hold("understand");
+  await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+  await t.claude.held("understand");
+  t.tg.failNext("editMessageText", BLOCKED);
+  gate.release();
+  await t.app.settled();
+  expect(t.store.getJob(1)?.state).toBe("understanding");
+  return t;
+}
+
+describe("a job left unfinished because Telegram took nothing", () => {
+  it("is taken up again a minute later, without a restart: the proposal arrives", async () => {
+    const t = await leftUnderstanding();
+    t.clock.advance(MINUTE - 1);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("understanding");
+
+    t.clock.advance(1);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    // Nothing is said about a restart: there was none.
+    expect(said(t)).not.toContain(M.resumed(1));
+    expect(warnings(t, "a job was left unfinished")).toMatchObject([
+      { level: "warn", jobId: 1, state: "understanding", attempt: 1 },
+    ]);
+    expect(t.clock.pending).toBe(0);
+  });
+
+  it("is not worked on again while its editor is out of reach, and is looked at less often", async () => {
+    const t = await leftUnderstanding();
+    t.tg.failNext("sendChatAction", BLOCKED, 2);
+    // After one minute, then two more, the editor is asked for and not found.
+    t.clock.advance(MINUTE);
+    await t.app.settled();
+    expect(t.tg.calls("sendChatAction")).toHaveLength(1);
+    t.clock.advance(2 * MINUTE - 1);
+    await t.app.settled();
+    expect(t.tg.calls("sendChatAction")).toHaveLength(1);
+    t.clock.advance(1);
+    await t.app.settled();
+    expect(t.tg.calls("sendChatAction")).toHaveLength(2);
+    // Claude was not asked again for an answer nobody could be shown.
+    expect(t.claude.inputs("understand")).toHaveLength(1);
+    expect(t.store.getJob(1)?.state).toBe("understanding");
+
+    // Four minutes later the editor is back.
+    t.clock.advance(4 * MINUTE);
+    await t.app.settled();
+    expect(t.claude.inputs("understand")).toHaveLength(2);
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+  });
+
+  it("gets its preview: the render is queued again, and one preview arrives", async () => {
+    const t = await requested({ env: ONE_SIZE });
+    const gate = t.renderer.hold();
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.renderer.held();
+    t.tg.failNext("sendPhoto", BLOCKED);
+    t.tg.failNext("editMessageText", BLOCKED);
+    gate.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("previewing");
+
+    t.clock.advance(MINUTE);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+    expect(t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto")).toHaveLength(1);
+    expect(labels(last(t))).toEqual([B.approve, B.edit, B.otherTemplate]);
+    const back = t.store.events(1).find((e) => e.from === "previewing" && e.to === "preview_queued");
+    expect(back).toMatchObject({ actor: "bot", note: "taken up again after a failure" });
+    expect(said(t)).not.toContain(M.resumed(1));
+  });
+
+  it("gets its files without a second render when the delivery was cut off", async () => {
+    const t = await previewed();
+    const upload = t.tg.gate("sendDocument");
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await upload.reached;
+    // Neither the first file nor the news of that failure gets through.
+    t.tg.failNext("sendDocument", BLOCKED);
+    t.tg.failNext("editMessageText", BLOCKED);
+    upload.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivering");
+    expect(documents(t)).toEqual([]);
+
+    t.clock.advance(MINUTE);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(documents(t)).toHaveLength(2);
+    expect(t.renderer.renders.filter((r) => r.quality === "final")).toHaveLength(1);
+  });
+
+  it("is left for the next start when the bot stops", async () => {
+    const t = await leftUnderstanding();
+    expect(t.clock.pending).toBe(1);
+    await t.app.start();
+    await t.app.stop();
+    expect(t.clock.pending).toBe(0);
   });
 });
