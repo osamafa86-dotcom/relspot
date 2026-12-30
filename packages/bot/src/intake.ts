@@ -26,8 +26,11 @@ export interface Intake {
 
 /** A request holds as many pictures as an album does. */
 export const MAX_MEDIA = 10;
-/** Telegram cuts a message at 4096 characters: a text this long may be the first part of a longer one. */
-const MAY_CONTINUE = 4000;
+/**
+ * Telegram cuts a message at 4096 characters, and its desktop app cuts earlier: at a break
+ * in the second half of that length. A text this long may be the first part of a longer one.
+ */
+const MAY_CONTINUE = 2000;
 const PICTURE_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|heic|heif)$/i;
 
 type Incoming =

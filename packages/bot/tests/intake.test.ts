@@ -377,10 +377,23 @@ describe("a long text that Telegram split", () => {
     expect(store.getJob(1)?.editorText).toBe(`${part1}\n${part1}\nالنهاية`);
   });
 
+  // The desktop app cuts a pasted article at a paragraph break in the second half of the
+  // 4096 characters, not at the limit itself: the first part can be much shorter than it.
+  it("joins a continuation when the first part was cut early, at a paragraph break", async () => {
+    const { tg, store, ready } = await setup();
+    const first = `${"ن".repeat(2100)}\n\n${"م".repeat(60)}`;
+    await tg.photo(editor, { file: photo });
+    await tg.text(editor, first);
+    expect(ready).toEqual([]);
+    await tg.text(editor, "بقية المقال");
+    expect(ready).toEqual([1]);
+    expect(store.getJob(1)?.editorText).toBe(`${first}\nبقية المقال`);
+  });
+
   it("does not wait for a short text", async () => {
     const { tg, ready } = await setup();
     await tg.photo(editor, { file: photo });
-    await tg.text(editor, "ن".repeat(3999));
+    await tg.text(editor, "ن".repeat(1999));
     expect(ready).toEqual([1]);
   });
 });
