@@ -1,0 +1,123 @@
+import { autoRetry } from "@grammyjs/auto-retry";
+import { Bot } from "grammy";
+import type { BotFullInfo } from "grammy/types";
+import { registerAccess } from "./access.ts";
+import type { ClaudePort } from "./claude/client.ts";
+import type { Clock } from "./clock.ts";
+import type { BotConfig } from "./config.ts";
+import type { Logger } from "./log.ts";
+import { M } from "./messages.ts";
+import type { RendererPort } from "./renderer-port.ts";
+import type { Store } from "./store/store.ts";
+
+export interface AppDeps {
+  config: BotConfig;
+  store: Store;
+  log: Logger;
+  clock: Clock;
+  claude: ClaudePort;
+  renderer: RendererPort;
+  /** Who the bot is. Without it, start() asks Telegram. */
+  botInfo?: BotFullInfo;
+  /** Used to download files from the cloud Bot API. */
+  fetch?: typeof fetch;
+}
+
+export interface App {
+  bot: Bot;
+  /** Begins receiving updates. Resolves once the bot is listening. */
+  start(): Promise<void>;
+  /** Stops receiving updates and waits for the work in hand. */
+  stop(): Promise<void>;
+  /** Runs work outside the update that started it. A failure is logged, never lost. */
+  track(work: Promise<unknown>): void;
+  /** Resolves when no tracked work is still running. */
+  settled(): Promise<void>;
+}
+
+/** How many times a refused or failed call to Telegram is sent again, and the longest wait it accepts. */
+const TELEGRAM_RETRIES = 3;
+const TELEGRAM_MAX_WAIT_S = 60;
+
+/**
+ * The bot: one grammY instance with its handlers. An update is handled quickly and in
+ * order; anything slow (Claude, rendering) runs as tracked background work, so one
+ * editor's request never holds up another's message.
+ */
+export function createApp(deps: AppDeps): App {
+  const { config, log } = deps;
+  const bot = new Bot(config.token, {
+    client: { apiRoot: config.telegram.apiRoot },
+    ...(deps.botInfo ? { botInfo: deps.botInfo } : {}),
+  });
+  bot.api.config.use(autoRetry({ maxRetryAttempts: TELEGRAM_RETRIES, maxDelaySeconds: TELEGRAM_MAX_WAIT_S }));
+
+  const running = new Set<Promise<void>>();
+  const track = (work: Promise<unknown>): void => {
+    const watched: Promise<void> = work
+      .then(
+        () => undefined,
+        (error: unknown) => log.error("background work failed", { error }),
+      )
+      .finally(() => running.delete(watched));
+    running.add(watched);
+  };
+  const settled = async (): Promise<void> => {
+    while (running.size > 0) await Promise.all(running);
+  };
+
+  // The bot talks to people one to one: a group or a channel gets no answer at all.
+  bot.use(async (ctx, next) => {
+    if (ctx.chat?.type === "private") await next();
+  });
+
+  // A handler that breaks is logged with its details; the person is told in Arabic, without them.
+  bot.use(async (ctx, next) => {
+    try {
+      await next();
+    } catch (error) {
+      log.error("an update could not be handled", { updateId: ctx.update.update_id, error });
+      try {
+        if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: M.unexpected });
+        else await ctx.reply(M.unexpected);
+      } catch (failure) {
+        log.warn("the error could not be reported to the chat", { error: failure });
+      }
+    }
+  });
+
+  registerAccess(bot, deps);
+
+  bot.command(["start", "help"], (ctx) => ctx.reply(M.help));
+
+  bot.catch((failure) => {
+    log.error("an update could not be handled", {
+      updateId: failure.ctx.update.update_id,
+      error: failure.error,
+    });
+  });
+
+  let polling: Promise<void> | undefined;
+
+  return {
+    bot,
+    track,
+    settled,
+    async start() {
+      await bot.init();
+      await new Promise<void>((resolve, reject) => {
+        polling = bot.start({
+          allowed_updates: ["message", "callback_query"],
+          onStart: () => resolve(),
+        });
+        polling.catch(reject);
+      });
+      log.info("the bot is listening", { username: bot.botInfo.username });
+    },
+    async stop() {
+      await bot.stop();
+      await polling?.catch((error: unknown) => log.error("polling ended with an error", { error }));
+      await settled();
+    },
+  };
+}

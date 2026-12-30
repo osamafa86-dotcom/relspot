@@ -1,0 +1,76 @@
+/**
+ * Everything an editor or an admin reads, in one place. The button labels are fixed by the
+ * design; the rest is wording.
+ */
+
+export const B = {
+  go: "تنفيذ",
+  otherTemplate: "قالب آخر",
+  cancel: "إلغاء",
+  approve: "اعتماد",
+  edit: "تعديل",
+  retry: "إعادة المحاولة",
+  allow: "سماح",
+  deny: "رفض",
+  reopen: "إعادة فتح",
+  remove: "إزالة",
+  back: "رجوع",
+} as const;
+
+/** Who a message about a user is about. */
+export interface Person {
+  telegramId: number;
+  name: string;
+  username: string | null;
+}
+
+/** Button labels and list lines stay readable whatever a user called themselves. */
+const short = (name: string, max = 32): string => {
+  const clean = name.replace(/\s+/g, " ").trim() || "بلا اسم";
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+
+const person = (p: Person): string =>
+  [short(p.name, 64), p.username ? `@${p.username}` : null, String(p.telegramId)].filter(Boolean).join(" · ");
+
+const numbered = (people: Person[]): string => people.map((p, i) => `${i + 1}. ${person(p)}`).join("\n");
+
+export const M = {
+  // ----- permissions
+  notAllowed: "عذراً، هذا البوت خاص بفريق النشر. وصل طلبك إلى المسؤول، وسأخبرك عند السماح لك.",
+  denied: "عذراً، لم يُسمح لك باستخدام هذا البوت.",
+  welcome: "أهلاً بك. سُمح لك باستخدام البوت.\nأرسل صورة ومعها نص الخبر لنبدأ، أو /help للشرح.",
+  adminsOnly: "هذا للمسؤولين فقط.",
+  alreadyDecided: "سبق البتّ في هذا.",
+  adminsStay: "المسؤولون يُحدَّدون في إعداد السيرفر ولا يُزالون من هنا.",
+  accessRequest: (p: Person): string =>
+    `طلب استخدام البوت\nالاسم: ${short(p.name, 64)}\nالمعرّف: ${p.username ? `@${p.username}` : "—"}\nالرقم: ${p.telegramId}`,
+  accessClosed: (p: Person, decision: "allow" | "deny", by: string): string =>
+    `${M.accessRequest(p)}\n\n${decision === "allow" ? `✓ ${B.allow}` : `✗ ${B.deny}`} — ${short(by, 64)}`,
+  removeButton: (name: string): string => `${B.remove}: ${short(name)}`,
+  removed: (name: string): string => `أُزيل ${short(name)}.`,
+  users: (lists: { allowed: Person[]; denied: Person[]; pending: number; hidden: number }): string => {
+    const parts = [
+      lists.allowed.length > 0
+        ? `المصرّح لهم (${lists.allowed.length}):\n${numbered(lists.allowed)}`
+        : "لا محررين مصرّح لهم بعد.",
+    ];
+    if (lists.denied.length > 0) {
+      parts.push(
+        `المرفوضون (${lists.denied.length}) — إزالة أحدهم تتيح له طلب الإذن من جديد:\n${numbered(lists.denied)}`,
+      );
+    }
+    if (lists.hidden > 0) parts.push(`وآخرون (${lists.hidden}) لا تتسع لهم الرسالة.`);
+    if (lists.pending > 0) parts.push(`طلبات تنتظر قرارك: ${lists.pending} (تجدها أدناه).`);
+    parts.push("المسؤولون يُحدَّدون في إعداد السيرفر.");
+    return parts.join("\n\n");
+  },
+
+  // ----- general
+  help: [
+    "أرسل صورة (أو ألبوماً حتى عشر صور) ومعها نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",
+    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• للحصول على أعلى جودة أرسل الصورة كملف.",
+    "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)",
+  ].join("\n\n"),
+  unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",
+};
