@@ -22,6 +22,7 @@ import { tempDir } from "./helpers/temp.ts";
 let deps: RenderDeps;
 let dir: string;
 let photo: PreparedMedia;
+let mid: PreparedMedia;
 let tiny: PreparedMedia;
 let counter = 0;
 const tmp = (name: string) => path.join(dir, name);
@@ -50,8 +51,11 @@ const req = (patch: Partial<RenderImageRequest> = {}): RenderImageRequest => ({
 beforeAll(async () => {
   deps = await makeDeps();
   dir = await tempDir();
-  await makeImage(tmp("photo.jpg"), 2000, 3000);
-  photo = { id: "m1", kind: "image", file: tmp("photo.jpg"), width: 2000, height: 3000 };
+  // Large enough for a 9:16 picture at twice the base size.
+  await makeImage(tmp("photo.jpg"), 2400, 4000);
+  photo = { id: "m1", kind: "image", file: tmp("photo.jpg"), width: 2400, height: 4000 };
+  await makeImage(tmp("mid.jpg"), 2000, 3000);
+  mid = { id: "m1", kind: "image", file: tmp("mid.jpg"), width: 2000, height: 3000 };
   await makeImage(tmp("tiny.jpg"), 200, 200);
   tiny = { id: "m1", kind: "image", file: tmp("tiny.jpg"), width: 200, height: 200 };
 });
@@ -147,6 +151,16 @@ describe("renderImage", () => {
     expect(existsSync(res.outFile)).toBe(true);
   });
 
+  it("flags a picture too small for the delivered size, in a preview of it as well", async () => {
+    // 2000 wide covers the 1080-wide page, but not the 2160 pixels delivered at twice the size.
+    const published = await renderImage(deps, req({ scale: 2, media: [mid] }));
+    expect(published.lowResolution).toBe(true);
+    const preview = await renderImage(deps, req({ scale: 1, deliveredScale: 2, media: [mid] }));
+    expect(preview).toMatchObject({ width: 1080, lowResolution: true });
+    const small = await renderImage(deps, req({ scale: 1, media: [mid] }));
+    expect(small.lowResolution).toBe(false);
+  });
+
   it("keeps simultaneous renders apart", async () => {
     const deps3 = await makeDeps({ concurrency: 3 });
     const heads = ["واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة"];
@@ -196,8 +210,8 @@ describe("buildPageData", () => {
           id: "m1",
           kind: "image",
           url: "/media/m1",
-          width: 2000,
-          height: 3000,
+          width: 2400,
+          height: 4000,
           fit: "cover",
           focusX: 0.5,
           focusY: 0.5,

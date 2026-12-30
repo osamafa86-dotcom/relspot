@@ -141,6 +141,8 @@ export async function renderJob(
   if (!Number.isInteger(scale) || scale < 1 || scale > 4) {
     throw new JobError(`scale must be a whole number from 1 to 4, got ${scale}`);
   }
+  // A preview is judged by what the final will need, so the editor is warned before approving.
+  const deliveredScale = final ? scale : Math.max(scale, deps.config.imageScale);
 
   const outputRel = `output/${opts.quality}`;
   await rm(path.join(jobDir, outputRel), { recursive: true, force: true });
@@ -201,7 +203,16 @@ export async function renderJob(
           const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.${format === "png" ? "png" : "jpg"}`;
           try {
             const outFile = path.join(jobDir, file);
-            const done = await renderImage(deps, { piece, size, media, outFile, scale, format, jpegQuality });
+            const done = await renderImage(deps, {
+              piece,
+              size,
+              media,
+              outFile,
+              scale,
+              deliveredScale,
+              format,
+              jpegQuality,
+            });
             const output: JobOutput = {
               pieceId: piece.id,
               size,

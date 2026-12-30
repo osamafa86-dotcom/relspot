@@ -25,6 +25,11 @@ export interface PageData {
   /** BCP-47 tag of the text's language. Sets the page's direction and how capitals are formed. */
   lang: string;
   size: { id: SizeId; slug: string; width: number; height: number };
+  /**
+   * The published picture is this multiple of the size's base dimensions. A picture
+   * counts as low resolution when it has fewer pixels than its place in that picture.
+   */
+  outputScale: number;
   fields: Record<string, FieldValue>;
   media: Record<string, PageMedia[]>;
   brand: { name: string; logoUrl: string; logoOnDarkUrl: string };
@@ -38,7 +43,7 @@ export interface OverflowIssue {
 
 export interface PageReport {
   overflow: OverflowIssue[];
-  /** Ids of pictures drawn larger than they are. */
+  /** Ids of pictures with fewer pixels than their place in the published picture. */
   lowRes: string[];
 }
 

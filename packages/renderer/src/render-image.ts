@@ -31,6 +31,11 @@ export interface RenderImageRequest {
   outFile: string;
   /** The output is this multiple of the size's base dimensions. */
   scale: number;
+  /**
+   * The scale the picture will be published at, when this render is a smaller preview
+   * of it. Low resolution is judged against it. Left out, it is `scale`.
+   */
+  deliveredScale?: number;
   format: "jpeg" | "png";
   jpegQuality: number;
 }
@@ -39,7 +44,10 @@ export interface RenderImageResult {
   outFile: string;
   width: number;
   height: number;
-  /** True when a picture was drawn larger than it is. The output exists; the editor is warned. */
+  /**
+   * True when a picture has fewer pixels than its place in the published picture.
+   * The output exists; the editor is warned.
+   */
   lowResolution: boolean;
 }
 
@@ -77,7 +85,7 @@ export function buildPageData(
   piece: Piece,
   size: SizeId,
   media: PreparedMedia[],
-  mode: RenderMode = "image",
+  opts: { mode?: RenderMode; outputScale?: number } = {},
 ): PageData {
   const fields: Record<string, FieldValue> = {};
   for (const field of template.manifest.fields) {
@@ -108,9 +116,10 @@ export function buildPageData(
   }
 
   return {
-    mode,
+    mode: opts.mode ?? "image",
     lang: piece.lang ?? brand.language,
     size: { id: size, ...SIZES[size] },
+    outputScale: opts.outputScale ?? 1,
     fields,
     media: placed,
     brand: {
@@ -129,7 +138,9 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
   const template = deps.catalog.get(req.piece.templateId);
   if (!template) throw new UnknownTemplateError(req.piece.templateId);
   const id = template.manifest.id;
-  const data = buildPageData(template, deps.brand, req.piece, req.size, req.media);
+  const data = buildPageData(template, deps.brand, req.piece, req.size, req.media, {
+    outputScale: req.deliveredScale ?? req.scale,
+  });
   const mediaFiles = Object.fromEntries(req.media.map((item) => [item.id, item.file]));
 
   return deps.pool.run(async (browser) => {

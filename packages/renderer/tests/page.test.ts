@@ -35,6 +35,7 @@ async function open(
     mode: "image",
     lang: brand.language,
     size: { id, ...SIZES[id] },
+    outputScale: 1,
     fields: { headline: "Headline" },
     media: {},
     brand: {
@@ -334,6 +335,15 @@ describe("media slots", () => {
     expect(contain.report.lowRes).toEqual([]);
     const cropped = await open({ media: { main: [await media("m8", 1080, 1080, { fit: "cover" })] } });
     expect(cropped.report.lowRes).toEqual(["m8"]);
+  });
+
+  it("judges a picture against the pixels of the delivered picture, not of the page", async () => {
+    // 1280 wide is more than the 1080-wide page needs, and less than the 2160 delivered at twice the size.
+    const item = await media("m9", 1280, 2400, { fit: "contain" });
+    const base = await open({ media: { main: [item] } });
+    expect(base.report.lowRes).toEqual([]);
+    const doubled = await open({ outputScale: 2, media: { main: [item] } });
+    expect(doubled.report.lowRes).toEqual(["m9"]);
   });
 
   it("leaves a video's place empty and see-through in overlay mode", async () => {

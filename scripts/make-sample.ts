@@ -6,8 +6,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
+/** The picture is drawn on a canvas of this size… */
 const WIDTH = 2400;
 const HEIGHT = 3200;
+/** …and written this much larger: 3000x4000, enough for a full 9:16 picture at twice the base size. */
+const SCALE = 1.25;
 /** Drawn this much larger on every side and then cut off: a blur fades toward the edge of what is drawn. */
 const MARGIN = 120;
 const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../templates/_shared/sample.jpg");
@@ -50,7 +53,7 @@ const ridges = [
 
 const drawnWidth = WIDTH + MARGIN * 2;
 const drawnHeight = HEIGHT + MARGIN * 2;
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${drawnWidth}" height="${drawnHeight}"
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${drawnWidth * SCALE}" height="${drawnHeight * SCALE}"
   viewBox="${-MARGIN} ${-MARGIN} ${drawnWidth} ${drawnHeight}">
   <defs>
     <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${HEIGHT}">
@@ -75,18 +78,20 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${drawnWidth}" heigh
 </svg>`;
 
 // Soft grain: coarse noise, enlarged, so the picture is not perfectly smooth.
+const outWidth = WIDTH * SCALE;
+const outHeight = HEIGHT * SCALE;
 const grainWidth = WIDTH / 4;
 const grainHeight = HEIGHT / 4;
 const grain = Buffer.alloc(grainWidth * grainHeight);
 for (let i = 0; i < grain.length; i++) grain[i] = 128 + Math.round((random() - 0.5) * 26);
 const grainLayer = await sharp(grain, { raw: { width: grainWidth, height: grainHeight, channels: 1 } })
-  .resize(WIDTH, HEIGHT, { kernel: "cubic" })
+  .resize(outWidth, outHeight, { kernel: "cubic" })
   .toColourspace("srgb")
   .png()
   .toBuffer();
 
 const drawn = await sharp(Buffer.from(svg))
-  .extract({ left: MARGIN, top: MARGIN, width: WIDTH, height: HEIGHT })
+  .extract({ left: MARGIN * SCALE, top: MARGIN * SCALE, width: outWidth, height: outHeight })
   .png()
   .toBuffer();
 
@@ -95,4 +100,4 @@ await sharp(drawn)
   .removeAlpha()
   .jpeg({ quality: 80, mozjpeg: true })
   .toFile(out);
-console.log(`${out}  ${WIDTH}x${HEIGHT}  ${Math.round((await stat(out)).size / 1024)} KB`);
+console.log(`${out}  ${outWidth}x${outHeight}  ${Math.round((await stat(out)).size / 1024)} KB`);

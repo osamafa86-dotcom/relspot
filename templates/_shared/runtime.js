@@ -198,12 +198,16 @@
     }
   }
 
-  /** Lists pictures drawn larger than they are, which shows as softness. */
+  /**
+   * Lists pictures with fewer pixels than their place in the published picture, which
+   * shows as softness. The published picture is `outputScale` times the page's size.
+   */
   function findLowRes(pictures) {
+    const density = data.outputScale || 1;
     for (const { img, slot, item, fit, blurred } of pictures) {
       if (blurred) continue;
-      const across = slot.clientWidth / img.naturalWidth;
-      const down = slot.clientHeight / img.naturalHeight;
+      const across = (slot.clientWidth * density) / img.naturalWidth;
+      const down = (slot.clientHeight * density) / img.naturalHeight;
       const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
       if (scale > 1.0001 && !report.lowRes.includes(item.id)) report.lowRes.push(item.id);
     }

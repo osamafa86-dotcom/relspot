@@ -26,8 +26,9 @@ describe("the repository's templates", () => {
   it("share a sample photo for previews", async () => {
     const file = path.join(repoShared, "sample.jpg");
     const meta = await sharp(file).metadata();
-    expect([meta.width, meta.height, meta.format]).toEqual([2400, 3200, "jpeg"]);
-    expect(statSync(file).size).toBeLessThan(400 * 1024);
+    // Enough for a full 9:16 picture at twice the base size (2160x3840).
+    expect([meta.width, meta.height, meta.format]).toEqual([3000, 4000, "jpeg"]);
+    expect(statSync(file).size).toBeLessThan(600 * 1024);
   });
 
   it("has no line along the sample photo's edges", async () => {
@@ -38,14 +39,15 @@ describe("the repository's templates", () => {
       .toBuffer({ resolveWithObject: true });
     const grey = (x: number, y: number) => data[y * info.width + x] ?? 0;
     const last = { x: info.width - 1, y: info.height - 1 };
-    for (const along of [200, 1200, 2200]) {
-      expect(Math.abs(grey(along, last.y) - grey(along, last.y - 16)), `bottom at x ${along}`).toBeLessThan(
+    // Places in the lower, dark part of the picture where no ridge line meets the edge.
+    for (const along of [250, 1500, 2750]) {
+      expect(Math.abs(grey(along, last.y) - grey(along, last.y - 20)), `bottom at x ${along}`).toBeLessThan(
         16,
       );
     }
-    for (const along of [2500, 2800, 3100]) {
-      expect(Math.abs(grey(0, along) - grey(16, along)), `left at y ${along}`).toBeLessThan(16);
-      expect(Math.abs(grey(last.x, along) - grey(last.x - 16, along)), `right at y ${along}`).toBeLessThan(
+    for (const along of [3125, 3500, 3875]) {
+      expect(Math.abs(grey(0, along) - grey(20, along)), `left at y ${along}`).toBeLessThan(16);
+      expect(Math.abs(grey(last.x, along) - grey(last.x - 20, along)), `right at y ${along}`).toBeLessThan(
         16,
       );
     }

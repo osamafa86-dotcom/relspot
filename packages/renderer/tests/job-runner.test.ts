@@ -88,6 +88,13 @@ describe("renderJob", () => {
     expect(existsSync(path.join(dir, "output/preview/result.json"))).toBe(true);
   });
 
+  it("warns in the preview about a picture too small for the final", async () => {
+    // 1280x1920 fills the 1080x1920 preview and is half of what the final needs.
+    const small = await makeJob(withPieces([goodPiece]), { size: [1280, 1920] });
+    const preview = await renderJob(deps, small, { quality: "preview" });
+    expect(preview.outputs[0]).toMatchObject({ width: 1080, height: 1920, lowResolution: true });
+  });
+
   it("lets the caller choose the scale and the format", async () => {
     const custom = await renderJob(deps, dir, { quality: "final", scale: 1, format: "png" });
     expect(custom.outputs[0]).toMatchObject({ file: "output/final/p1-9x16.png", width: 1080, height: 1920 });

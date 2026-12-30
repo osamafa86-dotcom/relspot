@@ -50,6 +50,8 @@ describe("the sample job", () => {
       expect([output.file, meta.width, meta.height]).toEqual([output.file, base.width * 2, base.height * 2]);
     }
     expect(run.stdout.split("\n").filter((line) => line.includes(".jpg"))).toHaveLength(6);
+    // The sample photo has enough pixels for every size it is used at.
+    expect(result.outputs.filter((output) => output.lowResolution).map((output) => output.file)).toEqual([]);
   }, 120_000);
 
   it("renders six previews at the base size", async () => {
