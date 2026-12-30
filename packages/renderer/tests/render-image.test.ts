@@ -111,7 +111,9 @@ describe("renderImage", () => {
     const long = req({ piece: withHeadline("كلمة ".repeat(300)), outFile: tmp("o.png"), format: "png" });
     const error = await renderImage(deps, long).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(OverflowError);
-    expect((error as OverflowError).issues).toEqual([{ field: "headline", kind: "clipped" }]);
+    expect((error as OverflowError).issues).toEqual([
+      { field: "headline", kind: "clipped", ratio: expect.any(Number) },
+    ]);
     expect(existsSync(tmp("o.png"))).toBe(false);
   });
 
