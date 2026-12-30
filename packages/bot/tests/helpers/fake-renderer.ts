@@ -1,11 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type JobSpec,
   type MediaItem,
   parseJobSpec,
-  parseManifest,
   SIZES,
   type TemplateManifest,
   validatePiece,
@@ -18,24 +17,12 @@ import {
   type Quality,
 } from "@relspot/renderer";
 import type { Inspection, RendererPort, RenderOptions, TemplateInfo } from "../../src/renderer-port.ts";
-import { repoRoot, tiny } from "./paths.ts";
+import { repositoryTemplates } from "./catalog.ts";
+import { tiny } from "./paths.ts";
 
 export type RendererCall =
   | { method: "inspect"; jobDir: string; media: string[] }
   | { method: "render"; jobDir: string; quality: Quality };
-
-/** The repository's templates as the renderer would list them. */
-function repositoryTemplates(): TemplateInfo[] {
-  const root = path.join(repoRoot, "templates");
-  return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(path.join(root, entry.name, "template.json")))
-    .map((entry) => {
-      const dir = path.join(root, entry.name);
-      const manifest = parseManifest(JSON.parse(readFileSync(path.join(dir, "template.json"), "utf8")));
-      const preview = path.join(dir, "preview.jpg");
-      return { manifest, builtin: true, ...(existsSync(preview) ? { previewFile: preview } : {}) };
-    });
-}
 
 const PICTURE_STARTS = [
   [0xff, 0xd8, 0xff], // JPEG

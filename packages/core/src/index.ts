@@ -13,6 +13,8 @@ export {
 export {
   formatZodIssues,
   ManifestError,
+  MEDIA_FITS,
+  MEDIA_KINDS,
   type MediaFit,
   type MediaKind,
   type MediaSlotDef,

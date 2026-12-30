@@ -1,0 +1,210 @@
+import {
+  type FieldDef,
+  type FieldValue,
+  type JobSpec,
+  JobSpecError,
+  type MediaItem,
+  type MediaPlacement,
+  type Piece,
+  type PieceIssue,
+  parseJobSpec,
+  type SizeId,
+  type TemplateManifest,
+  validatePiece,
+} from "@relspot/core";
+import type { Draft, FieldEntry } from "./claude/schemas.ts";
+
+/** A draft that passed every check, as a job the renderer takes; or what is wrong with it. */
+export type Built = { ok: true; spec: JobSpec } | { ok: false; problems: string[] };
+
+const LANGUAGE_TAG = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
+const clamp = (value: number): number => Math.min(1, Math.max(0, value));
+
+/** Turns the text Claude wrote for a field into the field's own type. What cannot be turned stays text, and fails the check by name. */
+function convert(def: FieldDef, raw: string): FieldValue {
+  const value = raw.trim();
+  switch (def.type) {
+    case "boolean": {
+      const word = value.toLowerCase();
+      return word === "true" ? true : word === "false" ? false : value;
+    }
+    case "number": {
+      const number = Number(value);
+      return value !== "" && Number.isFinite(number) ? number : value;
+    }
+    case "text":
+      return def.multiline === true ? value : value.replace(/\s*\n\s*/g, " ");
+    default:
+      return value;
+  }
+}
+
+/** A list of key and value as the template's field values. Empty values of optional fields are left out. */
+function toFields(
+  entries: FieldEntry[],
+  manifest: TemplateManifest,
+  where: string,
+  problems: string[],
+): Record<string, FieldValue> {
+  const defs = new Map(manifest.fields.map((def) => [def.key, def]));
+  const fields: Record<string, FieldValue> = {};
+  for (const { key, value } of entries) {
+    if (key in fields) {
+      problems.push(`${where}"${key}" is given twice`);
+      continue;
+    }
+    const def = defs.get(key);
+    if (def && !def.required && value.trim() === "") continue;
+    fields[key] = def ? convert(def, value) : value;
+  }
+  return fields;
+}
+
+/** A piece's problem in words Claude can act on. */
+function describe(issue: PieceIssue, piece: Piece, manifest: TemplateManifest): string {
+  switch (issue.code) {
+    case "unknown_field": {
+      const keys = manifest.fields.map((def) => def.key).join(", ");
+      return `${issue.message.replace("this template", `template "${manifest.id}"`)}; its fields are: ${keys}`;
+    }
+    case "bad_type": {
+      const key = issue.path.replace(/^fields\./, "");
+      return `${issue.message}, got "${String(piece.fields[key])}"`;
+    }
+    case "bad_fit": {
+      const slot = manifest.media.find((s) => issue.path.startsWith(`media.${s.slot}[`));
+      return slot ? `${issue.message}; it offers: ${slot.fits.join(", ")}` : issue.message;
+    }
+    default:
+      return issue.message;
+  }
+}
+
+/**
+ * Checks a draft against the template it chose and the pictures of the job, and turns it
+ * into a job description. One piece per picture, in the order sent, all in the same template:
+ * the first carries the draft's text, a later one its own text when the draft has some for
+ * it, and otherwise the picture and the brand only. Every problem found is named, so that
+ * Claude can be asked to correct them all at once.
+ */
+export function buildJobSpec(
+  draft: Draft,
+  media: MediaItem[],
+  catalog: Map<string, TemplateManifest>,
+  defaults: { sizes: SizeId[] },
+): Built {
+  if (draft.outcome !== "proposal") {
+    return {
+      ok: false,
+      problems: [
+        `outcome is "${draft.outcome}", but a proposal is needed: a template and the text for its fields`,
+      ],
+    };
+  }
+  const problems: string[] = [];
+  const offered = [...catalog.keys()].join(", ");
+  const manifest = draft.templateId === null ? undefined : catalog.get(draft.templateId);
+  if (draft.templateId === null) problems.push(`no template was chosen; choose one of: ${offered}`);
+  else if (!manifest) problems.push(`there is no template "${draft.templateId}"; choose one of: ${offered}`);
+
+  const language = LANGUAGE_TAG.test(draft.language) ? draft.language : undefined;
+  if (!language) problems.push(`language "${draft.language}" is not a language tag like ar, tr or en`);
+  if (!manifest) return { ok: false, problems };
+
+  const asked = draft.sizes.length > 0 ? draft.sizes : defaults.sizes;
+  const sizes = manifest.sizes.filter((size) => asked.includes(size));
+  if (sizes.length === 0) {
+    problems.push(
+      `template "${manifest.id}" has none of the sizes asked for (${asked.join(", ")}); it offers: ${manifest.sizes.join(", ")}`,
+    );
+  }
+
+  const sent = media.map((item) => item.id).join(", ");
+  const firstId = media[0]?.id;
+  const slides = new Map<string, FieldEntry[]>();
+  for (const slide of draft.slideFields) {
+    if (!media.some((item) => item.id === slide.mediaId)) {
+      problems.push(`slideFields names "${slide.mediaId}", which is not one of the pictures (${sent})`);
+    } else if (slide.mediaId === firstId) {
+      problems.push(`slideFields names "${slide.mediaId}", the first slide; its text goes in fields`);
+    } else if (slides.has(slide.mediaId)) {
+      problems.push(`slideFields names "${slide.mediaId}" twice`);
+    } else {
+      slides.set(slide.mediaId, slide.fields);
+    }
+  }
+  const placements = new Map<string, Draft["placements"][number]>();
+  for (const placement of draft.placements) {
+    if (!media.some((item) => item.id === placement.mediaId)) {
+      problems.push(`placements names "${placement.mediaId}", which is not one of the pictures (${sent})`);
+    } else if (placements.has(placement.mediaId)) {
+      problems.push(`placements names "${placement.mediaId}" twice`);
+    } else {
+      placements.set(placement.mediaId, placement);
+    }
+  }
+
+  const album = media.length > 1;
+  const common = { templateId: manifest.id, ...(language ? { lang: language } : {}), sizes };
+  const pieces: Piece[] = [];
+  const labels = new Map<string, string>();
+  const add = (item: MediaItem | undefined, index: number): void => {
+    const id = `p${index + 1}`;
+    const where = album && item ? `slide ${index + 1} (${item.id}): ` : "";
+    labels.set(id, where);
+    const placed: Piece["media"] = {};
+    if (item) {
+      if (item.kind !== "image")
+        problems.push(`${where}${item.id} is a ${item.kind}; only pictures are rendered for now`);
+      const slot = manifest.media.find((s) => s.accepts.includes(item.kind));
+      if (!slot) {
+        problems.push(
+          `${where}template "${manifest.id}" has no place for a ${item.kind === "image" ? "picture" : item.kind}`,
+        );
+      } else {
+        const chosen = placements.get(item.id);
+        const placement: MediaPlacement = { mediaId: item.id };
+        if (chosen?.fit != null) placement.fit = chosen.fit;
+        if (chosen?.focusX != null) placement.focusX = clamp(chosen.focusX);
+        if (chosen?.focusY != null) placement.focusY = clamp(chosen.focusY);
+        placed[slot.slot] = [placement];
+      }
+    }
+    const entries = index === 0 ? draft.fields : item ? slides.get(item.id) : undefined;
+    const fields = entries ? toFields(entries, manifest, where, problems) : {};
+    const bare = index > 0 && Object.keys(fields).length === 0;
+    pieces.push({ id, ...common, ...(bare ? { identityOnly: true } : {}), fields, media: placed });
+  };
+  if (media.length === 0) add(undefined, 0);
+  else media.forEach(add);
+
+  for (const piece of pieces) {
+    for (const issue of validatePiece(piece, manifest, media)) {
+      // The sizes were taken from the template's own list.
+      if (issue.code === "size_unsupported") continue;
+      problems.push(`${labels.get(piece.id) ?? ""}${describe(issue, piece, manifest)}`);
+    }
+  }
+  if (problems.length > 0) return { ok: false, problems };
+
+  const spec: JobSpec = { version: 1, media, pieces };
+  try {
+    parseJobSpec(spec);
+  } catch (error) {
+    if (error instanceof JobSpecError) return { ok: false, problems: error.issues };
+    throw error;
+  }
+  return { ok: true, spec };
+}
+
+/**
+ * The draft's text as the editor is shown it: the template's main text first (its first
+ * required text field), then the other filled fields in the template's order.
+ */
+export function shownFields(draft: Draft, manifest: TemplateManifest): { label: string; value: string }[] {
+  const values = new Map(draft.fields.map((entry) => [entry.key, entry.value.trim()]));
+  const filled = manifest.fields.filter((def) => (values.get(def.key) ?? "") !== "");
+  const main = filled.find((def) => def.type === "text" && def.required);
+  const ordered = main ? [main, ...filled.filter((def) => def !== main)] : filled;
+  return ordered.map((def) => ({ label: def.label, value: values.get(def.key) ?? "" }));
+}
