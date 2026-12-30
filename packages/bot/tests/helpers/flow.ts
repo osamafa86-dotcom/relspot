@@ -1,0 +1,80 @@
+import type { Draft } from "../../src/claude/schemas.ts";
+import { B } from "../../src/messages.ts";
+import { makeApp, type TestApp } from "./app.ts";
+import type { FakeUser, Sent } from "./fake-telegram.ts";
+import { photo } from "./paths.ts";
+
+/** What the fake Claude proposes for a request unless a test scripts something else. */
+export const usualDraft: Draft = {
+  outcome: "proposal",
+  question: null,
+  language: "ar",
+  templateId: "news",
+  sizes: [],
+  fields: [
+    { key: "category", value: "عاجل" },
+    { key: "headline", value: "افتتاح الخط الجديد" },
+  ],
+  slideFields: [],
+  placements: [],
+};
+
+/** The same draft with another headline. */
+export const withHeadline = (headline: string, draft: Draft = usualDraft): Draft => ({
+  ...draft,
+  fields: draft.fields.map((field) => (field.key === "headline" ? { ...field, value: headline } : field)),
+});
+
+export const last = (t: TestApp, user: FakeUser = t.editor): Sent => {
+  const message = t.tg.to(user.id).at(-1);
+  if (!message) throw new Error("nothing was sent");
+  return message;
+};
+export const labels = (message: Sent): string[] => message.buttons.flat().map((button) => button.label);
+export const datas = (message: Sent): string[] => message.buttons.flat().map((button) => button.data);
+/** The message as it is now. */
+export const now = (t: TestApp, message: Sent): Sent => {
+  const current = t.tg.to(message.chatId).find((candidate) => candidate.id === message.id);
+  if (!current) throw new Error(`message ${message.id} is gone`);
+  return current;
+};
+
+export interface FlowOptions {
+  env?: Record<string, string>;
+  /** Runs before the request is sent. */
+  setup?: (t: TestApp) => void;
+  /** How many pictures the request has. More than one is an album. */
+  pictures?: number;
+}
+
+/** A request sent and worked on until the bot has nothing more to do: its card shows the proposal. */
+export async function requested(opts: FlowOptions = {}): Promise<TestApp & { card: Sent }> {
+  const t = await makeApp(opts.env === undefined ? {} : { env: opts.env });
+  opts.setup?.(t);
+  const pictures = opts.pictures ?? 1;
+  if (pictures === 1) {
+    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+  } else {
+    for (let i = 0; i < pictures; i++) {
+      await t.tg.photo(t.editor, {
+        file: photo,
+        groupId: "album",
+        ...(i === 0 ? { caption: "نص الخبر" } : {}),
+      });
+    }
+    t.clock.advance(t.config.albumWaitMs);
+  }
+  await t.app.settled();
+  return { ...t, card: last(t) };
+}
+
+/** A request whose proposal was accepted, worked on until the bot has nothing more to do. */
+export async function previewed(opts: FlowOptions = {}): Promise<TestApp & { card: Sent; preview: Sent }> {
+  const t = await requested(opts);
+  await t.tg.press(t.editor, t.card, B.go);
+  await t.app.settled();
+  return { ...t, preview: last(t) };
+}
+
+/** One picture in one size: the preview is a single photo message. */
+export const ONE_SIZE = { RELSPOT_DEFAULT_SIZES: "1:1" };

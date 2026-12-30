@@ -57,7 +57,7 @@ export class FakeRenderer implements RendererPort {
   #templates = repositoryTemplates();
   #manifests = new Map<string, TemplateManifest>(this.#templates.map((t) => [t.manifest.id, t.manifest]));
   #sizes = new Map<string, { width: number; height: number }>();
-  #failures: JobFailure[] | null = null;
+  #failures: JobFailure[][] = [];
   #error: Error | null = null;
   #lowRes = false;
   #gate: Promise<void> | null = null;
@@ -73,9 +73,9 @@ export class FakeRenderer implements RendererPort {
     this.#sizes.set(mediaId, { width, height });
   }
 
-  /** The next render answers with these failures, and with outputs for the rest. */
-  failNext(failures: JobFailure[]): void {
-    this.#failures = failures;
+  /** The next render (or the next `times` renders) answers with these failures, and with outputs for the rest. */
+  failNext(failures: JobFailure[], times = 1): void {
+    for (let i = 0; i < times; i++) this.#failures.push(failures);
   }
 
   /** The next render rejects with this error. */
@@ -154,8 +154,7 @@ export class FakeRenderer implements RendererPort {
       throw error;
     }
 
-    const failures: JobFailure[] = this.#failures ?? [];
-    this.#failures = null;
+    const failures: JobFailure[] = [...(this.#failures.shift() ?? [])];
     const failed = (pieceId: string, size: string): boolean =>
       failures.some((f) => f.pieceId === pieceId && (f.size === undefined || f.size === size));
 

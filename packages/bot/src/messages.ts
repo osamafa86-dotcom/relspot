@@ -30,6 +30,24 @@ const short = (name: string, max = 32): string => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 };
 
+/** A design in words. The first field is the template's main text: the words the design will carry. */
+export interface Design {
+  jobId: number;
+  template: string;
+  sizes: string[];
+  slides: number;
+  fields: { label: string; value: string }[];
+}
+
+const described = (head: string[], design: Design): string => {
+  const first = [...head, `المقاسات: ${design.sizes.join(" و ")}`];
+  if (design.slides > 1) first.push(design.slides === 2 ? "شريحتان" : `${design.slides} شرائح`);
+  const lines = design.fields.map(
+    (field, index) => `${field.label}${index === 0 ? " على التصميم" : ""}: «${short(field.value, 280)}»`,
+  );
+  return [first.join(" · "), ...lines].join("\n");
+};
+
 const person = (p: Person): string =>
   [short(p.name, 64), p.username ? `@${p.username}` : null, String(p.telegramId)].filter(Boolean).join(" · ");
 
@@ -81,25 +99,12 @@ export const M = {
 
   // ----- understanding and the proposal
   receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
-  /** The first field is the template's main text: the words the design will carry. */
-  proposal(p: {
-    jobId: number;
-    template: string;
-    sizes: string[];
-    slides: number;
-    fields: { label: string; value: string }[];
-  }): string {
-    const head = [
-      `استلمت الطلب #${p.jobId}`,
-      `القالب المقترح: «${p.template}»`,
-      `المقاسات: ${p.sizes.join(" و ")}`,
-    ];
-    if (p.slides > 1) head.push(p.slides === 2 ? "شريحتان" : `${p.slides} شرائح`);
-    const lines = p.fields.map(
-      (field, index) => `${field.label}${index === 0 ? " على التصميم" : ""}: «${short(field.value, 280)}»`,
-    );
-    return [head.join(" · "), ...lines].join("\n");
-  },
+  /** What is proposed, before anything is rendered. */
+  proposal: (design: Design): string =>
+    described([`استلمت الطلب #${design.jobId}`, `القالب المقترح: «${design.template}»`], design),
+  /** The same, as a record of what a preview shows. */
+  summary: (design: Design): string =>
+    described([`الطلب #${design.jobId}`, `القالب: «${design.template}»`], design),
   question: (jobId: number, question: string): string =>
     `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\nأرسل الجواب في رسالة.`,
   chooseTemplate: (jobId: number): string => `الطلب #${jobId} · اختر القالب:`,
@@ -128,7 +133,46 @@ export const M = {
   failed: {
     download: (jobId: number): string => `الطلب #${jobId}: تعذّر تنزيل الملفات من تيليجرام.`,
     understanding: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز الاقتراح.`,
+    preview: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز المعاينة.`,
+    edit: (jobId: number): string =>
+      `الطلب #${jobId}: تعذّر تطبيق التعديل، والتصميم باقٍ كما هو. أعد صياغة التعديل وأرسله.`,
   },
+
+  // ----- the preview and edits
+  previewWorking: (jobId: number): string => `الطلب #${jobId} · أجهّز المعاينة…`,
+  /** `ahead` counts the jobs that will be rendered before this one. */
+  previewQueued: (jobId: number, ahead: number): string =>
+    ahead > 0
+      ? `الطلب #${jobId} في قائمة الانتظار · قبله ${ahead}`
+      : `الطلب #${jobId} في قائمة الانتظار · دوره التالي`,
+  preview: (jobId: number, notes: string[]): string =>
+    [`معاينة سريعة · الطلب #${jobId}`, ...notes].join("\n"),
+  /** Under one picture of several. `slide` counts from one, and is given for albums only. */
+  pictureLabel: (size: string, slide?: number): string =>
+    slide === undefined ? size : `${size} · شريحة ${slide}`,
+  sendAsFile: "للحصول على أعلى جودة أرسلها كملف",
+  lowResFile: "الصورة أصغر من المقاس المنشور، فقد تبدو أقل حدّة.",
+  shortened: "اختُصر النص ليتسع في التصميم.",
+  overflow: (label: string, size: string): string =>
+    `«${label}» أطول من أن يتسع في مقاس ${size}. اختصره أو احذف المقاس، بالرد على هذه الرسالة.`,
+  missingGlyphs: (label: string, characters: string[]): string =>
+    `في «${label}» أحرف لا يرسمها خط الهوية: ${characters.join(" ")}. عدّل النص بالرد على هذه الرسالة.`,
+  typeEdit: (jobId: number): string => `اكتب التعديل المطلوب على الطلب #${jobId} في رسالة.`,
+  editWorking: (jobId: number): string => `الطلب #${jobId} · أطبّق التعديل…`,
+  editQuestion: (jobId: number, question: string): string => `الطلب #${jobId}: ${short(question, 1000)}`,
+  editNoChange: (jobId: number): string =>
+    `الطلب #${jobId}: لم يغيّر هذا التعديل شيئاً في التصميم. أعد صياغته وأرسله.`,
+  editRefused: (jobId: number): string =>
+    `الطلب #${jobId}: اعتذر Claude عن تطبيق هذا التعديل، والتصميم باقٍ كما هو. أعد صياغته وأرسله.`,
+  needsDesigner: (jobId: number, brief: string): string =>
+    `الطلب #${jobId}: هذا التعديل خارج ما تتيحه القوالب الحالية (${short(brief, 300)}) ويحتاج نمطاً جديداً. التصميم باقٍ كما هو.`,
+  stalePreview: "هذه معاينة قديمة. استخدم أزرار أحدث معاينة.",
+  busyEditing: (jobId: number): string =>
+    `ما زلت أطبّق التعديل السابق على الطلب #${jobId}. أرسل تعديلك بعد وصول المعاينة.`,
+  stillWorking: (jobId: number): string => `ما زلت أعمل على الطلب #${jobId}. أرسل تعديلك بعد وصول الاقتراح.`,
+  tooLate: (jobId: number): string =>
+    `الطلب #${jobId} في الإخراج النهائي. بعد وصول الملفات يمكنك إعادة فتحه من /history.`,
+  finished: (jobId: number): string => `الطلب #${jobId} منتهٍ. لإعادة فتحه استخدم /history.`,
 
   // ----- general
   help: [

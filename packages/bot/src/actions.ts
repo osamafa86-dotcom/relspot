@@ -1,6 +1,6 @@
 import type { Bot } from "grammy";
 import type { AppDeps } from "./app.ts";
-import type { JobEngine } from "./engine.ts";
+import type { JobEngine, Said } from "./engine.ts";
 import type { IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
 
@@ -28,6 +28,19 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
 
     let done = false;
     switch (action) {
+      case "go":
+        done = await engine.go(jobId, by);
+        break;
+      case "edit":
+        done = await engine.askEdit(jobId);
+        break;
+      case "ok":
+        // A preview can be approved only while it is the newest: its button names its revision.
+        if (Number(arg) !== job.specRev) {
+          await ctx.answerCallbackQuery({ text: M.stalePreview });
+          return;
+        }
+        break;
       case "tpl":
         done = await engine.showTemplates(jobId);
         break;
@@ -48,24 +61,51 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
   });
 }
 
+/** What a text is answered with when its job cannot take it now. */
+const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
+  busy: M.busyEditing,
+  working: M.stillWorking,
+  late: M.tooLate,
+  finished: M.finished,
+};
+
 /**
- * Decides whether a text belongs to a job that waits for one: first the job whose message
- * it replies to, then the job the chat is awaited by. False: it is material for a request.
+ * Decides whether a text belongs to a job: first the job whose message it replies to, then
+ * the job the chat is awaited by. False: it is material for a request.
  */
 export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"] {
   const { store } = deps;
   return async (ctx, text) => {
     const chatId = ctx.chat?.id;
-    if (chatId === undefined) return false;
+    const by = ctx.from?.id;
+    if (chatId === undefined || by === undefined) return false;
+
+    // A reply to any message of a job is for that job: the answer to its question, or a change to make.
     const repliedTo = ctx.message?.reply_to_message?.message_id;
     const linked = repliedTo === undefined ? undefined : store.jobOfMessage(chatId, repliedTo)?.jobId;
-    if (linked !== undefined && (await engine.answer(linked, text))) return true;
+    if (linked !== undefined) {
+      const said = await engine.say(linked, text, by);
+      if (said !== "none") {
+        const reply = TURNED_AWAY[said];
+        if (reply !== undefined) await ctx.reply(reply(linked));
+        return true;
+      }
+    }
 
     const awaited = store.awaiting(chatId);
     if (awaited === undefined) return false;
-    if (awaited.kind === "answer" && (await engine.answer(awaited.jobId, text))) return true;
-    // What the chat was awaited for is over.
+    if (awaited.kind === "answer") {
+      if (await engine.answer(awaited.jobId, text)) return true;
+      // What the chat was awaited for is over.
+      store.setAwaiting(chatId, null);
+      return false;
+    }
+    const said = await engine.requestEdit(awaited.jobId, text, by);
+    if (said === "started") return true;
     store.setAwaiting(chatId, null);
-    return false;
+    const reply = TURNED_AWAY[said];
+    if (reply === undefined) return false;
+    await ctx.reply(reply(awaited.jobId));
+    return true;
   };
 }

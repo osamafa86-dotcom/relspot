@@ -2,7 +2,7 @@ import type { JobSpec, TemplateManifest } from "@relspot/core";
 import { InlineKeyboard } from "grammy";
 import type { Draft } from "./claude/schemas.ts";
 import { shownFields } from "./draft.ts";
-import { B, M } from "./messages.ts";
+import { B, type Design, M } from "./messages.ts";
 
 /** What a message of the bot shows: its text, and the buttons under it when it has any. */
 export interface Card {
@@ -10,21 +10,28 @@ export interface Card {
   buttons?: InlineKeyboard;
 }
 
+const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Design => ({
+  jobId,
+  template: manifest.name,
+  sizes: spec.pieces[0]?.sizes ?? [],
+  slides: spec.pieces.length,
+  fields: shownFields(draft, manifest),
+});
+
 /** The proposal: what the design will say and look like, before anything is rendered. */
 export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
   return {
-    text: M.proposal({
-      jobId,
-      template: manifest.name,
-      sizes: spec.pieces[0]?.sizes ?? [],
-      slides: spec.pieces.length,
-      fields: shownFields(draft, manifest),
-    }),
+    text: M.proposal(design(jobId, draft, spec, manifest)),
     buttons: new InlineKeyboard()
       .text(B.go, `j:${jobId}:go`)
       .text(B.otherTemplate, `j:${jobId}:tpl`)
       .text(B.cancel, `j:${jobId}:cancel`),
   };
+}
+
+/** What a preview shows, in words. It has no buttons: the preview carries them. */
+export function summaryCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
+  return { text: M.summary(design(jobId, draft, spec, manifest)) };
 }
 
 /** One button for each template, two to a row, and a way back. */
@@ -49,3 +56,19 @@ export function questionCard(jobId: number, question: string): Card {
 export function failureCard(jobId: number, text: string, retry: boolean): Card {
   return retry ? { text, buttons: new InlineKeyboard().text(B.retry, `j:${jobId}:retry`) } : { text };
 }
+
+/** The job waits for a render or is being rendered. It can still be called off. */
+export function renderingCard(jobId: number, text: string): Card {
+  return { text, buttons: new InlineKeyboard().text(B.cancel, `j:${jobId}:cancel`) };
+}
+
+/** The buttons under a preview. [اعتماد] names the revision it approves. */
+export function previewButtons(jobId: number, rev: number): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(B.approve, `j:${jobId}:ok:${rev}`)
+    .text(B.edit, `j:${jobId}:edit`)
+    .text(B.otherTemplate, `j:${jobId}:tpl`);
+}
+
+/** The card with a line of news above it. */
+export const withNote = (note: string, card: Card): Card => ({ ...card, text: `${note}\n\n${card.text}` });
