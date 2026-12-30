@@ -281,7 +281,16 @@ describe("the stack's files", () => {
           }
         }),
     ]) {
-      expect(text, file).not.toMatch(/\/opt\/sites|\/srv\/sites|mahfaza|sk-ant-|AIza[0-9A-Za-z_-]{20}/);
+      // Shapes only: the test itself names nothing of anyone's server.
+      expect(text, file).not.toMatch(
+        /sk-ant-|AIza[0-9A-Za-z_-]{20}|\b\d{8,10}:[A-Za-z0-9_-]{35}\b|AKIA[0-9A-Z]{16}/,
+      );
+      expect(text, file).not.toMatch(/(^|[\s"'=:])\/(srv|home|root|var\/www)\//m);
+      const addresses = [...text.matchAll(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g)].map((match) => match[0]);
+      expect(
+        addresses.filter((address) => !["127.0.0.1", "0.0.0.0"].includes(address)),
+        file,
+      ).toEqual([]);
     }
   });
 
