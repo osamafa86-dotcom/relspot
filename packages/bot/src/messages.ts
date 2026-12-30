@@ -137,12 +137,13 @@ export const M = {
   cancelled: (jobId: number): string => `أُلغي الطلب #${jobId}.`,
   stale: "هذا الزر لم يعد صالحاً.",
   notYours: "هذا الطلب لزميل آخر.",
-  claudeRefused: (jobId: number): string =>
-    `الطلب #${jobId}: اعتذر Claude عن معالجة هذا النص. عدّل صياغته وأرسله مع الصورة من جديد.`,
-  claudeUnavailable: (jobId: number): string =>
-    `الطلب #${jobId}: تعذّر الوصول إلى Claude الآن. حاول بعد قليل.`,
-  adminClaudeAuth:
-    "تنبيه للمسؤولين: مفتاح Claude مرفوض (غير صالح أو بلا صلاحية). الطلبات متوقفة حتى يُصحَّح في إعداد السيرفر.",
+  // `ai` is the name of the provider in use: "Claude" unless the settings name another.
+  claudeRefused: (jobId: number, ai = "Claude"): string =>
+    `الطلب #${jobId}: اعتذر ${ai} عن معالجة هذا النص. عدّل صياغته وأرسله مع الصورة من جديد.`,
+  claudeUnavailable: (jobId: number, ai = "Claude"): string =>
+    `الطلب #${jobId}: تعذّر الوصول إلى ${ai} الآن. حاول بعد قليل.`,
+  adminClaudeAuth: (ai = "Claude"): string =>
+    `تنبيه للمسؤولين: مفتاح ${ai} مرفوض (غير صالح أو بلا صلاحية). الطلبات متوقفة حتى يُصحَّح في إعداد السيرفر.`,
   /** `index` counts the request's pictures from one, in the order they were sent. */
   mediaProblem(code: "corrupt" | "unsupported" | "too_large", index: number): string {
     switch (code) {
@@ -279,8 +280,8 @@ export const M = {
   editQuestion: (jobId: number, question: string): string => `الطلب #${jobId}: ${short(question, 1000)}`,
   editNoChange: (jobId: number): string =>
     `الطلب #${jobId}: لم يغيّر هذا التعديل شيئاً في التصميم. أعد صياغته وأرسله.`,
-  editRefused: (jobId: number): string =>
-    `الطلب #${jobId}: اعتذر Claude عن تطبيق هذا التعديل، والتصميم باقٍ كما هو. أعد صياغته وأرسله.`,
+  editRefused: (jobId: number, ai = "Claude"): string =>
+    `الطلب #${jobId}: اعتذر ${ai} عن تطبيق هذا التعديل، والتصميم باقٍ كما هو. أعد صياغته وأرسله.`,
   needsDesigner: (jobId: number, brief: string): string =>
     `الطلب #${jobId}: هذا التعديل خارج ما تتيحه القوالب الحالية (${short(brief, 300)}) ويحتاج نمطاً جديداً. التصميم باقٍ كما هو.`,
   stalePreview: "هذه معاينة قديمة. استخدم أزرار أحدث معاينة.",

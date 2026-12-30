@@ -464,6 +464,58 @@ it("names the bucket when the keys are refused");
 - [ ] **Step 2:** `npm run check` — Expected: PASS.
 - [ ] **Step 3: Commit** `Write the deployment runbook`.
 
+### Task 12: Gemini as a second provider, by setting
+
+Added on the owner's request during execution ("a Gemini key for now, to try on it"), and done before Task 6 so that the doctor checks whichever provider is set. Claude stays the default and the provider the instructions were written for.
+
+**Files:**
+- Create: `packages/bot/src/gemini/client.ts`
+- Modify: `packages/bot/src/config.ts`, `packages/bot/src/main.ts`, `packages/bot/src/messages.ts`, `packages/bot/src/engine.ts`, `.github/workflows/ci.yml`
+- Test: `packages/bot/tests/gemini-client.test.ts`, `packages/bot/tests/gemini-live.test.ts`, `packages/bot/tests/config.test.ts`, `packages/bot/tests/main.test.ts`
+
+**Interfaces:**
+- Consumes: `ClaudePort`, `ClaudeError`, `StepResult`, the three step requests and their schemas, unchanged.
+- Produces:
+
+```ts
+// config.ts
+BotConfig.ai: "claude" | "gemini";                 // RELSPOT_AI_PROVIDER, default "claude"
+BotConfig.aiName: "Claude" | "Gemini";             // the name editors and admins are told
+BotConfig.gemini: { model: string; timeoutMs: number; baseUrl: string };
+// RELSPOT_GEMINI_MODEL (default "gemini-flash-latest"), RELSPOT_GEMINI_TIMEOUT_MS (120000),
+// RELSPOT_GEMINI_BASE_URL (default "https://generativelanguage.googleapis.com").
+// With provider gemini, GEMINI_API_KEY must be set: a BotConfigError names it otherwise.
+
+// gemini/client.ts
+export function createGemini(opts: {
+  apiKey: string;
+  settings: BotConfig["gemini"];
+  fetch?: typeof fetch;
+}): ClaudePort;
+```
+
+The client speaks the REST API directly (`POST <baseUrl>/v1beta/models/<model>:generateContent`, the key in the `x-goog-api-key` header, never in the address): one endpoint does not justify the official SDK's weight in the image. The step's instructions go in `systemInstruction`, its pictures and text in one user turn in their order, and the answer is asked for as JSON by the step's schema (`generationConfig.responseMimeType` and `responseJsonSchema`), then parsed with the same zod schema as Claude's. Failures map onto `ClaudeError`'s codes: a blocked prompt or a safety stop is `refused`; a refused key is `auth`; a rate limit, a server error, no connection and a timeout are `unavailable`; a reply that is not the shape, twice, is `bad_output`. The messages that name Claude name the provider in use.
+
+- [ ] **Step 1: Write the failing tests** (a recording `fetch`; the live file skipped without `GEMINI_API_KEY`).
+
+```ts
+it("asks for the step's shape: instructions, pictures and text in order, JSON by schema, the key in a header");
+it("returns the parsed draft and what the request used");
+it("leaves the model's thoughts out of the answer");
+it("a blocked prompt and a safety stop are refusals");
+it("asks once more when the reply is not the shape asked for, then gives up as bad_output");
+it("a refused key is auth; a rate limit, a server error, no connection and a timeout are unavailable");
+it("passes another refusal of the request on with Google's reason, and without the key");
+it("reads the provider from the settings, and refuses gemini without its key");   // config.test.ts
+it("starts with Gemini when the settings say so");                                  // main.test.ts
+it("names the provider in use to the editor");                                      // engine
+```
+
+- [ ] **Step 2: Run** the files — Expected: FAIL, the module does not exist.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the files, the suite and the check — Expected: PASS; the live file skipped here.
+- [ ] **Step 5: Commit** `Let the bot work with Gemini by a setting`.
+
 ## Acceptance
 
 - [ ] `npm run check` and `timeout 550 npm test` pass.

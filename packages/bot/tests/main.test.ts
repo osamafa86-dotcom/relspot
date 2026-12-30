@@ -147,6 +147,32 @@ describe("run() with a renderer service", () => {
     expect(listening).toMatchObject({ queueSlots: 7, renderer: renderer.url });
   });
 
+  it("starts with Gemini when the settings say so", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const renderer = await rendererService(VERSION, 2);
+    const lines: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    onTestFinished(() => stdout.mockRestore());
+
+    const key = "AIza-TEST-key-of-the-entry-point";
+    const app = await run({
+      ...settings(dataDir, telegram.apiRoot),
+      RELSPOT_RENDERER_URL: renderer.url,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: key,
+    });
+    await app.stop();
+    const logged = lines.join("");
+    expect(logged).toContain('"ai":"gemini"');
+    expect(logged).toContain('"model":"gemini-flash-latest"');
+    expect(logged).not.toContain(key);
+  });
+
   it("keeps a number of slots that the settings name", async () => {
     const dataDir = await tempDir();
     const telegram = await telegramServer();
@@ -189,6 +215,20 @@ describe("the entry point, run directly", () => {
     expect(bot.out.stdout).toContain("the bot could not start");
     expect(bot.out.stdout).toContain("http://127.0.0.1:1");
     expect(telegram.calls).toEqual([]);
+  });
+
+  it("says that the Gemini key is missing, in one line, before anything is opened", async () => {
+    const dataDir = await tempDir();
+    const bot = launch({
+      RELSPOT_BOT_TOKEN: TOKEN,
+      RELSPOT_ADMIN_IDS: "1001",
+      RELSPOT_DATA_DIR: dataDir,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: "",
+    });
+    expect(await ended(bot, 20_000)).toBe(1);
+    expect(bot.out.stderr.trim()).toBe("GEMINI_API_KEY is not set (RELSPOT_AI_PROVIDER is gemini)");
+    expect(existsSync(path.join(dataDir, "relspot.db"))).toBe(false);
   });
 
   it("ends with a failure when the renderer service runs another version", async () => {

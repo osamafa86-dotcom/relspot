@@ -6,6 +6,11 @@ import { PLATFORMS, type Platform } from "./platforms.ts";
 export const CLAUDE_STEPS = ["understand", "edit", "texts"] as const;
 export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
 
+/** Who writes the drafts and the texts. The instructions were written for the first. */
+export const AI_PROVIDERS = ["claude", "gemini"] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+const AI_NAMES = { claude: "Claude", gemini: "Gemini" } as const;
+
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
@@ -21,6 +26,18 @@ export interface BotConfig {
     apiRoot: string;
     /** Set when a local Bot API server hands out paths on this disk: files are copied from under it. */
     filesDir?: string;
+  };
+  /** The provider in use. */
+  ai: AiProvider;
+  /** Its name as editors and admins are told it. */
+  aiName: (typeof AI_NAMES)[AiProvider];
+  /** Used when `ai` is "gemini". The key is not kept here: GEMINI_API_KEY is read where the client is made. */
+  gemini: {
+    model: string;
+    /** The time one request may take. */
+    timeoutMs: number;
+    /** Root of the API, without a trailing slash. */
+    baseUrl: string;
   };
   claude: {
     models: Record<ClaudeStep, string>;
@@ -160,9 +177,32 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     );
   }
 
+  const aiRaw = text(env, "RELSPOT_AI_PROVIDER") ?? "claude";
+  const ai = AI_PROVIDERS.find((provider) => provider === aiRaw.toLowerCase());
+  if (ai === undefined) {
+    throw new BotConfigError(`RELSPOT_AI_PROVIDER must be one of ${AI_PROVIDERS.join(", ")}, got "${aiRaw}"`);
+  }
+  if (ai === "gemini" && text(env, "GEMINI_API_KEY") === undefined) {
+    throw new BotConfigError("GEMINI_API_KEY is not set (RELSPOT_AI_PROVIDER is gemini)");
+  }
+  const geminiBaseUrl = (
+    text(env, "RELSPOT_GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com"
+  ).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(geminiBaseUrl)) {
+    throw new BotConfigError("RELSPOT_GEMINI_BASE_URL must be an http or https address");
+  }
+
   const config: BotConfig = {
     token,
     adminIds,
+    ai,
+    aiName: AI_NAMES[ai],
+    gemini: {
+      // An alias Google keeps pointed at its current fast model: it answers on any key.
+      model: text(env, "RELSPOT_GEMINI_MODEL") ?? "gemini-flash-latest",
+      timeoutMs: integer(env, "RELSPOT_GEMINI_TIMEOUT_MS", 120_000, 1000),
+      baseUrl: geminiBaseUrl,
+    },
     dataDir: path.resolve(text(env, "RELSPOT_DATA_DIR") ?? path.join(repoRoot, "data")),
     telegram: { apiRoot },
     claude: {

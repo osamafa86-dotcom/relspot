@@ -42,6 +42,7 @@ jobs:
       - name: Test
         run: npm test
         env:
-          # The live Claude test runs only on pushes to this repository, and only when the
-          # secret exists. A pull request, from a fork or not, gets an empty key and skips it.
+          # The live Claude and Gemini tests run only on pushes to this repository, and only
+          # when the secret exists. A pull request, from a fork or not, gets an empty key and skips them.
           ANTHROPIC_API_KEY: ${{ github.event_name == 'push' && secrets.ANTHROPIC_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name == 'push' && secrets.GEMINI_API_KEY || '' }}

@@ -101,6 +101,38 @@ describe("loadBotConfig", () => {
     expect(bad({ RELSPOT_PENDING_TEXT_MINUTES: "soon" })).toContain("RELSPOT_PENDING_TEXT_MINUTES");
   });
 
+  it("reads the provider from the settings, and refuses gemini without its key", () => {
+    expect(load()).toMatchObject({ ai: "claude", aiName: "Claude" });
+    const gemini = load({ RELSPOT_AI_PROVIDER: "Gemini", GEMINI_API_KEY: "k" });
+    expect(gemini).toMatchObject({
+      ai: "gemini",
+      aiName: "Gemini",
+      gemini: {
+        model: "gemini-flash-latest",
+        timeoutMs: 120_000,
+        baseUrl: "https://generativelanguage.googleapis.com",
+      },
+    });
+    expect(
+      load({
+        RELSPOT_AI_PROVIDER: "gemini",
+        GEMINI_API_KEY: "k",
+        RELSPOT_GEMINI_MODEL: "gemini-pro-latest",
+        RELSPOT_GEMINI_TIMEOUT_MS: "300000",
+        RELSPOT_GEMINI_BASE_URL: "http://127.0.0.1:9911/",
+      }).gemini,
+    ).toEqual({ model: "gemini-pro-latest", timeoutMs: 300_000, baseUrl: "http://127.0.0.1:9911" });
+
+    expect(bad({ RELSPOT_AI_PROVIDER: "gemini" })).toContain("GEMINI_API_KEY");
+    expect(bad({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: "  " })).toContain("GEMINI_API_KEY");
+    expect(bad({ RELSPOT_AI_PROVIDER: "gpt" })).toContain("RELSPOT_AI_PROVIDER");
+    expect(
+      bad({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: "k", RELSPOT_GEMINI_BASE_URL: "x" }),
+    ).toContain("RELSPOT_GEMINI_BASE_URL");
+    // The key itself is no part of the settings object: it cannot be logged with them.
+    expect(JSON.stringify(gemini)).not.toContain('"k"');
+  });
+
   it("takes the renderer service's address, and refuses one that is not http", () => {
     expect(load().rendererUrl).toBeUndefined();
     expect(load({ RELSPOT_RENDERER_URL: "http://renderer:8080/" }).rendererUrl).toBe("http://renderer:8080");

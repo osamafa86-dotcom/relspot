@@ -13,15 +13,20 @@ import { type App, createApp } from "./app.ts";
 import { createClaude } from "./claude/client.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
+import { createGemini } from "./gemini/client.ts";
 import { createLogger } from "./log.ts";
 import { Store } from "./store/store.ts";
 import { VERSION } from "./version.ts";
 
 /** Every secret the environment holds, as it stands there: what a log line must never show. */
 function secretsOf(env: NodeJS.ProcessEnv): string[] {
-  return [env.RELSPOT_BOT_TOKEN, env.ANTHROPIC_API_KEY, env.ANTHROPIC_AUTH_TOKEN].flatMap((secret) =>
-    secret === undefined ? [] : [secret, secret.trim()],
-  );
+  return [
+    env.RELSPOT_BOT_TOKEN,
+    env.ANTHROPIC_API_KEY,
+    env.ANTHROPIC_AUTH_TOKEN,
+    env.GEMINI_API_KEY,
+    env.GOOGLE_API_KEY,
+  ].flatMap((secret) => (secret === undefined ? [] : [secret, secret.trim()]));
 }
 
 /**
@@ -59,8 +64,11 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     store,
     log,
     clock: systemClock,
-    // The client finds its credential in the environment itself.
-    claude: createClaude({ client: new Anthropic(), settings: config.claude }),
+    claude:
+      config.ai === "gemini"
+        ? createGemini({ apiKey: (env.GEMINI_API_KEY ?? "").trim(), settings: config.gemini })
+        : // Claude's client finds its credential in the environment itself.
+          createClaude({ client: new Anthropic(), settings: config.claude }),
     renderer,
   });
   try {

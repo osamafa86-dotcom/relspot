@@ -348,6 +348,8 @@ export function createApp(deps: AppDeps): App {
         version: VERSION,
         queueSlots: config.queueSlots,
         renderer: config.rendererUrl ?? "in this process",
+        ai: config.ai,
+        model: config.ai === "gemini" ? config.gemini.model : config.claude.models.understand,
       });
       for (const adminId of config.adminIds) {
         try {

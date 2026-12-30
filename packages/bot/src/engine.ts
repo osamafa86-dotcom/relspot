@@ -896,7 +896,7 @@ export class JobEngine {
     for (const adminId of config.adminIds) {
       track(
         api
-          .sendMessage(adminId, M.adminClaudeAuth)
+          .sendMessage(adminId, M.adminClaudeAuth(config.aiName))
           .catch((error: unknown) =>
             log.warn("an admin could not be told of the refused key", { adminId, error }),
           ),
@@ -937,10 +937,10 @@ export class JobEngine {
     } else if (error instanceof ClaudeError) {
       code = error.code;
       if (error.code === "refused") {
-        text = M.claudeRefused(job.id);
+        text = M.claudeRefused(job.id, this.#deps.config.aiName);
         retry = false;
       } else if (error.code !== "bad_output") {
-        text = M.claudeUnavailable(job.id);
+        text = M.claudeUnavailable(job.id, this.#deps.config.aiName);
       }
     }
     this.#deps.log.error("a job failed", { jobId: job.id, stage, code, error });
@@ -1310,9 +1310,9 @@ export class JobEngine {
       log.error("an edit failed", { jobId, origin: notes.origin, code, error });
       const text =
         code === "refused"
-          ? M.editRefused(jobId)
+          ? M.editRefused(jobId, this.#deps.config.aiName)
           : code === "unavailable" || code === "auth"
-            ? M.claudeUnavailable(jobId)
+            ? M.claudeUnavailable(jobId, this.#deps.config.aiName)
             : M.failed.edit(jobId);
       revision = { kind: "note", text };
     }

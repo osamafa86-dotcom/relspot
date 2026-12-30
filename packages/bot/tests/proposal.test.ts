@@ -311,6 +311,29 @@ describe("when Claude cannot help", () => {
     expect(t.tg.to(t.admin.id)).toEqual([]);
   });
 
+  it("names the provider in use to the editor", async () => {
+    const env = { RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: "k" };
+    const t = await makeApp({ env });
+    t.claude.fail("understand", "refused");
+    t.claude.fail("understand", "unavailable");
+    t.claude.fail("understand", "auth");
+    for (const caption of ["خبر ١", "خبر ٢", "خبر ٣"]) {
+      await t.tg.photo(t.editor, { file: photo, caption });
+      await t.app.settled();
+    }
+    const told = t.tg.to(t.editor.id).map((m) => m.text);
+    expect(told).toEqual([
+      M.claudeRefused(1, "Gemini"),
+      M.claudeUnavailable(2, "Gemini"),
+      M.claudeUnavailable(3, "Gemini"),
+    ]);
+    expect(told.join("\n")).not.toContain("Claude");
+    expect(M.claudeRefused(1, "Gemini")).toContain("Gemini");
+    expect(t.tg.to(t.admin.id).map((m) => m.text)).toEqual([M.adminClaudeAuth("Gemini")]);
+    expect(M.editRefused(1, "Gemini")).toContain("Gemini");
+    expect(M.editRefused(1)).toContain("Claude");
+  });
+
   it("tells the admins once of a refused key, however many jobs hit it, and again after it worked", async () => {
     const t = await makeApp();
     t.claude.fail("understand", "auth");
@@ -320,7 +343,7 @@ describe("when Claude cannot help", () => {
     await t.app.settled();
     expect(t.tg.to(t.editor.id).map((m) => m.text)).toEqual([M.claudeUnavailable(1), M.claudeUnavailable(2)]);
     for (const admin of [t.admin, t.admin2]) {
-      expect(t.tg.to(admin.id).map((m) => m.text)).toEqual([M.adminClaudeAuth]);
+      expect(t.tg.to(admin.id).map((m) => m.text)).toEqual([M.adminClaudeAuth()]);
     }
 
     await t.tg.photo(t.editor, { file: photo, caption: "خبر ٣" });
