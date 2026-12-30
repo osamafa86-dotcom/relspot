@@ -1,0 +1,35 @@
+name: Telegram's Bot API server
+
+# The image of Telegram's own server is built on the server that uses it, once per version
+# of deploy/tg-api. This builds it on a clean machine whenever that folder changes, so a
+# version that does not build is found here and not during an installation.
+on:
+  push:
+    paths:
+      - deploy/tg-api/**
+      - .github/workflows/tg-api-image.yml
+  pull_request:
+    paths:
+      - deploy/tg-api/**
+      - .github/workflows/tg-api-image.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tg-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and start it
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the image
+        run: docker build -t relspot-tg-api:ci deploy/tg-api
+
+      - name: Ask it for its version
+        run: docker run --rm relspot-tg-api:ci --version

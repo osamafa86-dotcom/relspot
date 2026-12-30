@@ -284,4 +284,9 @@ describe("the stack's files", () => {
       expect(text, file).not.toMatch(/\/opt\/sites|\/srv\/sites|mahfaza|sk-ant-|AIza[0-9A-Za-z_-]{20}/);
     }
   });
+
+  it("the smoke run's overlay names the stand-ins' machine to the bot, and to the bot alone", () => {
+    const smoke = parse(read("deploy/smoke/compose.smoke.yml")) as { services: Record<string, unknown> };
+    expect(smoke).toEqual({ services: { bot: { extra_hosts: ["standins:host-gateway"] } } });
+  });
 });

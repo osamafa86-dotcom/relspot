@@ -49,3 +49,50 @@ jobs:
           # when the secret exists. A pull request, from a fork or not, gets an empty key and skips them.
           ANTHROPIC_API_KEY: ${{ github.event_name == 'push' && secrets.ANTHROPIC_API_KEY || '' }}
           GEMINI_API_KEY: ${{ github.event_name == 'push' && secrets.GEMINI_API_KEY || '' }}
+
+  stack:
+    name: The whole stack against stand-ins
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      # The image is built by the kit's own script, as on a server. This builder keeps its
+      # layers in the repository's cache, so a run that changes no dependency is a short one.
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Let the builder use the repository's cache
+        uses: actions/github-script@v8
+        with:
+          script: |
+            for (const name of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_URL"]) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
+
+      # Telegram and Claude are stand-ins on the runner: no secret is used, and nothing leaves it.
+      - name: Install, talk to the bot, fail a deploy, back up, stop
+        run: npm run stack-smoke
+        env:
+          RELSPOT_DOCKER_BUILD_FLAGS: >-
+            --load
+            --cache-from type=gha,scope=relspot-image
+            --cache-to type=gha,mode=max,scope=relspot-image,ignore-error=true
+          RELSPOT_SMOKE_LOGS: ${{ runner.temp }}/stack-smoke-logs
+
+      - name: Keep what the containers wrote
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stack-smoke-logs
+          path: ${{ runner.temp }}/stack-smoke-logs
+          if-no-files-found: ignore
