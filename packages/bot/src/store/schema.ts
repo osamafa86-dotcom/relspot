@@ -1,7 +1,14 @@
 /** Bumped whenever a table changes shape. */
 export const SCHEMA_VERSION = 1;
 
-/** Every table the bot keeps. Created on first start; an existing database is left as it is. */
+/**
+ * How a database of an older version becomes the next one: the statements under `n` take
+ * it from version n to n + 1. A database is brought up through them, in order and in one
+ * transaction, before the bot touches it.
+ */
+export const MIGRATIONS: Record<number, string> = {};
+
+/** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,

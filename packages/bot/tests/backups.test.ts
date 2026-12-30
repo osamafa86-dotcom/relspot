@@ -1,0 +1,225 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { BackupError, Backups, verifyBackup } from "../src/backups.ts";
+import { createLogger } from "../src/log.ts";
+import { Store } from "../src/store/store.ts";
+import { makeApp } from "./helpers/app.ts";
+import { FakeClock } from "./helpers/fake-clock.ts";
+import { repoRoot } from "./helpers/paths.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+/** 22:30 UTC on 30 December 2026: already the 31st in Riyadh. */
+const LATE = Date.UTC(2026, 11, 30, 22, 30);
+
+async function setup(opts: { store?: Pick<Store, "backup">; keepDays?: number } = {}) {
+  const dir = path.join(await tempDir(), "backups");
+  const store = new Store(":memory:");
+  onTestFinished(() => store.close());
+  const clock = new FakeClock(LATE);
+  const logs: string[] = [];
+  const backups = new Backups({
+    store: opts.store ?? store,
+    clock,
+    dir,
+    keepDays: opts.keepDays ?? 7,
+    timeZone: "Asia/Riyadh",
+    log: createLogger({ secrets: [], write: (line) => logs.push(line) }),
+  });
+  return { dir, store, clock, backups, logs };
+}
+
+describe("Backups", () => {
+  it("makes one backup a day, named by the team's date", async () => {
+    const t = await setup();
+    const first = await t.backups.run();
+    expect(first.made).toBe(path.join(t.dir, "relspot-2026-12-31.db"));
+    expect(existsSync(first.made as string)).toBe(true);
+    // Later the same day there is nothing to make.
+    t.clock.advance(3 * 60 * 60 * 1000);
+    expect((await t.backups.run()).made).toBeUndefined();
+    t.clock.advance(DAY);
+    expect((await t.backups.run()).made).toBe(path.join(t.dir, "relspot-2027-01-01.db"));
+    expect(readdirSync(t.dir).sort()).toEqual(["relspot-2026-12-31.db", "relspot-2027-01-01.db"]);
+  });
+
+  it("a backup holds what was written before it and passes the integrity check", async () => {
+    const t = await setup();
+    t.store.upsertUser({ telegramId: 5, name: "سلمى", username: "salma" });
+    const { made } = await t.backups.run();
+    t.store.upsertUser({ telegramId: 6, name: "خالد", username: null });
+
+    expect(() => verifyBackup(made as string)).not.toThrow();
+    const copy = new Store(made as string);
+    onTestFinished(() => copy.close());
+    expect(copy.getUser(5)?.name).toBe("سلمى");
+    expect(copy.getUser(6)).toBeUndefined();
+  });
+
+  it("drops its own files older than seven days and leaves other files alone", async () => {
+    const t = await setup();
+    mkdirSync(t.dir, { recursive: true });
+    const others = ["pre-deploy-abc1234.db", "notes.txt", "relspot-latest.db", "relspot-2026-12-01.db.txt"];
+    for (const name of [
+      "relspot-2026-12-20.db",
+      "relspot-2026-12-24.db",
+      "relspot-2026-12-25.db",
+      "relspot-2026-12-30.db",
+      ...others,
+    ]) {
+      writeFileSync(path.join(t.dir, name), "x");
+    }
+    const { dropped } = await t.backups.run();
+    // Seven days are kept, today among them: the 25th to the 31st.
+    expect(dropped.map((file) => path.basename(file)).sort()).toEqual([
+      "relspot-2026-12-20.db",
+      "relspot-2026-12-24.db",
+    ]);
+    expect(readdirSync(t.dir).sort()).toEqual(
+      ["relspot-2026-12-25.db", "relspot-2026-12-30.db", "relspot-2026-12-31.db", ...others].sort(),
+    );
+  });
+
+  it("leaves no partial file when the backup fails, and makes it at the next run", async () => {
+    let fail = true;
+    const real = new Store(":memory:");
+    onTestFinished(() => real.close());
+    const t = await setup({
+      store: {
+        backup: async (file) => {
+          if (!fail) return real.backup(file);
+          writeFileSync(file, "half a database");
+          throw new Error("no space left on device");
+        },
+      },
+    });
+    mkdirSync(t.dir, { recursive: true });
+    writeFileSync(path.join(t.dir, "relspot-2026-12-01.db"), "x");
+
+    await expect(t.backups.run()).rejects.toThrow("no space left on device");
+    // Nothing half-written, and nothing older dropped while there is no new one.
+    expect(readdirSync(t.dir)).toEqual(["relspot-2026-12-01.db"]);
+
+    fail = false;
+    const next = await t.backups.run();
+    expect(next.made).toBe(path.join(t.dir, "relspot-2026-12-31.db"));
+    expect(next.dropped.map((file) => path.basename(file))).toEqual(["relspot-2026-12-01.db"]);
+  });
+
+  it("does not keep a copy that is not a database", async () => {
+    const t = await setup({
+      store: {
+        backup: async (file) => writeFileSync(file, "this is not a database, only a file"),
+      },
+    });
+    await expect(t.backups.run()).rejects.toThrow(BackupError);
+    expect(existsSync(t.dir) ? readdirSync(t.dir) : []).toEqual([]);
+  });
+
+  it("clears a partial file an earlier run left behind", async () => {
+    const t = await setup();
+    mkdirSync(t.dir, { recursive: true });
+    writeFileSync(path.join(t.dir, "relspot-2026-12-29.db.partial"), "half");
+    await t.backups.run();
+    expect(readdirSync(t.dir)).toEqual(["relspot-2026-12-31.db"]);
+  });
+});
+
+describe("verifyBackup", () => {
+  it("refuses an empty file, which SQLite itself would open", async () => {
+    const file = path.join(await tempDir(), "empty.db");
+    writeFileSync(file, "");
+    expect(() => verifyBackup(file)).toThrow(BackupError);
+    expect(() => verifyBackup(path.join(path.dirname(file), "none.db"))).toThrow(BackupError);
+  });
+});
+
+describe("backup-now.ts", () => {
+  const SCRIPT = path.join(repoRoot, "packages/bot/src/backup-now.ts");
+  function backupNow(args: string[], env: Record<string, string>) {
+    const child = spawn(process.execPath, ["--import", "tsx", SCRIPT, ...args], {
+      cwd: repoRoot,
+      env: { ...process.env, RELSPOT_DATA_DIR: "", ...env },
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    return new Promise<{ code: number | null; stderr: string }>((resolve) =>
+      child.on("exit", (code) => resolve({ code, stderr })),
+    );
+  }
+
+  it("backup-now writes a verified copy beside a running store", async () => {
+    const dataDir = await tempDir();
+    const running = new Store(path.join(dataDir, "relspot.db"));
+    onTestFinished(() => running.close());
+    running.upsertUser({ telegramId: 5, name: "سلمى", username: null });
+    const target = path.join(dataDir, "backups", "pre-deploy-abc1234.db");
+
+    const result = await backupNow([target], { RELSPOT_DATA_DIR: dataDir });
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    expect(() => verifyBackup(target)).not.toThrow();
+    expect(readdirSync(path.dirname(target))).toEqual(["pre-deploy-abc1234.db"]);
+    const copy = new Store(target);
+    onTestFinished(() => copy.close());
+    expect(copy.getUser(5)?.name).toBe("سلمى");
+    // The running bot goes on writing.
+    running.upsertUser({ telegramId: 6, name: "خالد", username: null });
+    expect(running.getUser(6)).toBeDefined();
+  });
+
+  it("ends with 1 and says why: no file named, no data folder, no database", async () => {
+    const dataDir = await tempDir();
+    const none = await backupNow([], { RELSPOT_DATA_DIR: dataDir });
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain("backup-now.ts <file>");
+
+    const unset = await backupNow([path.join(dataDir, "x.db")], {});
+    expect(unset.code).toBe(1);
+    expect(unset.stderr).toContain("RELSPOT_DATA_DIR");
+
+    const empty = await backupNow([path.join(dataDir, "x.db")], { RELSPOT_DATA_DIR: dataDir });
+    expect(empty.code).toBe(1);
+    expect(empty.stderr).toContain("relspot.db");
+    expect(existsSync(path.join(dataDir, "x.db"))).toBe(false);
+  });
+});
+
+describe("the bot's backups", () => {
+  it("backs the database up at start and again with the hourly sweep on a new day", async () => {
+    const t = await makeApp({ env: { RELSPOT_TIME_ZONE: "UTC" } });
+    const dir = path.join(t.dataDir, "backups");
+    await t.app.start();
+    const first = readdirSync(dir);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatch(/^relspot-\d{4}-\d{2}-\d{2}\.db$/);
+    expect(() => verifyBackup(path.join(dir, first[0] as string))).not.toThrow();
+
+    t.clock.advance(DAY);
+    await t.app.settled();
+    expect(readdirSync(dir)).toHaveLength(2);
+    await t.app.stop();
+  });
+
+  it("keeps as many days as RELSPOT_BACKUP_KEEP_DAYS says, seven unless set", async () => {
+    expect((await makeApp()).config.backupKeepDays).toBe(7);
+    expect((await makeApp({ env: { RELSPOT_BACKUP_KEEP_DAYS: "30" } })).config.backupKeepDays).toBe(30);
+    await expect(makeApp({ env: { RELSPOT_BACKUP_KEEP_DAYS: "0" } })).rejects.toThrow(
+      "RELSPOT_BACKUP_KEEP_DAYS",
+    );
+  });
+
+  it("goes on listening when the backup cannot be made, and says so in the log", async () => {
+    const t = await makeApp();
+    // A file where the backups folder should be.
+    writeFileSync(path.join(t.dataDir, "backups"), "in the way");
+    await t.app.start();
+    expect(t.logs.join("\n")).toContain("the database could not be backed up");
+    expect(t.logs.join("\n")).toContain("the bot is listening");
+    await t.app.stop();
+  });
+});

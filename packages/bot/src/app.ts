@@ -5,6 +5,7 @@ import { Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
 import { registerJobActions, textRouter } from "./actions.ts";
+import { Backups } from "./backups.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
 import { publishCommands, registerCommands } from "./commands.ts";
@@ -250,18 +251,34 @@ export function createApp(deps: AppDeps): App {
   // A button nothing above knows is one of an older version, or not one of the bot's.
   bot.on("callback_query", (ctx) => ctx.answerCallbackQuery({ text: M.stale }));
 
-  // ----- the disk: a sweep at start and every hour after
+  // ----- the disk and the day's backup: a round at start and every hour after
   let stopHeartbeat: (() => void) | undefined;
   let sweeping = false;
   let cancelSweep: (() => void) | undefined;
+  const backups = new Backups({
+    store,
+    clock,
+    dir: path.join(config.dataDir, "backups"),
+    keepDays: config.backupKeepDays,
+    timeZone: config.timeZone,
+    log,
+  });
   async function sweep(): Promise<void> {
     if (sweeping) return;
     sweeping = true;
     try {
-      const { expired, evicted } = await storage.sweep();
-      if (expired.length + evicted.length > 0) log.info("the disk was swept", { expired, evicted });
-    } catch (error) {
-      log.error("the disk could not be swept", { error });
+      try {
+        const { expired, evicted } = await storage.sweep();
+        if (expired.length + evicted.length > 0) log.info("the disk was swept", { expired, evicted });
+      } catch (error) {
+        log.error("the disk could not be swept", { error });
+      }
+      // The day's backup, with the same hourly round: the first round of a new day makes it.
+      try {
+        await backups.run();
+      } catch (error) {
+        log.error("the database could not be backed up", { error });
+      }
     } finally {
       sweeping = false;
     }

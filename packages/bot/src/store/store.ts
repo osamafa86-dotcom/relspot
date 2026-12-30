@@ -4,7 +4,7 @@ import type { MediaKind } from "@relspot/core";
 import Database from "better-sqlite3";
 import type { ClaudeStep } from "../config.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
-import { SCHEMA, SCHEMA_VERSION } from "./schema.ts";
+import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 
 export interface UserRow {
   telegramId: number;
@@ -175,6 +175,14 @@ function toUser(row: Row): UserRow {
 /** Previews first, then the longest wait, then the lowest number. */
 const QUEUE_ORDER = "(state = 'preview_queued') DESC, queued_at ASC, id ASC";
 
+/** A database this version of the bot cannot read: written by a newer one, or with no way up to this one. */
+export class StoreVersionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreVersionError";
+  }
+}
+
 /**
  * Everything the bot must not forget: who may use it, every job and each of its moves,
  * what was sent and what Claude used. One SQLite file; every write is a single statement
@@ -183,19 +191,74 @@ const QUEUE_ORDER = "(state = 'preview_queued') DESC, queued_at ASC, id ASC";
 export class Store {
   readonly #db: Database.Database;
 
-  /** Opens the database file, creating it and its folder if needed. `":memory:"` keeps it in memory. */
-  constructor(file: string) {
+  /**
+   * Opens the database file, creating it and its folder if needed. `":memory:"` keeps it in
+   * memory. A database of an older version is brought up to this one first; one written by
+   * a newer version is refused and left untouched. `opts` is for tests of exactly that.
+   */
+  constructor(file: string, opts: { version?: number; migrations?: Record<number, string> } = {}) {
+    const version = opts.version ?? SCHEMA_VERSION;
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
     this.#db = new Database(file);
-    this.#db.pragma("journal_mode = WAL");
-    this.#db.pragma("synchronous = NORMAL");
-    this.#db.pragma("foreign_keys = ON");
-    this.#db.exec(SCHEMA);
-    if (this.getMeta("schema_version") === undefined) this.setMeta("schema_version", String(SCHEMA_VERSION));
+    try {
+      const found = this.#foundVersion();
+      if (found !== undefined && found > version) {
+        throw new StoreVersionError(
+          `the database is at version ${found}; this version reads up to ${version}`,
+        );
+      }
+      this.#db.pragma("journal_mode = WAL");
+      this.#db.pragma("synchronous = NORMAL");
+      this.#db.pragma("foreign_keys = ON");
+      if (found !== undefined && found < version) {
+        this.#migrate(found, version, opts.migrations ?? MIGRATIONS);
+      }
+      this.#db.exec(SCHEMA);
+      if (found === undefined) this.setMeta("schema_version", String(version));
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+  }
+
+  /** The version the file says it has. Undefined for a database nothing was written to yet. */
+  #foundVersion(): number | undefined {
+    const meta = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    if (meta === undefined) return undefined;
+    const value = this.getMeta("schema_version");
+    if (value === undefined) return undefined;
+    const version = Number(value);
+    if (!Number.isInteger(version) || version < 1) {
+      throw new StoreVersionError(`the database names its version as "${value}", which is not one`);
+    }
+    return version;
+  }
+
+  /** Every step from `from` to `to`, or none of them. */
+  #migrate(from: number, to: number, migrations: Record<number, string>): void {
+    const steps: string[] = [];
+    for (let at = from; at < to; at++) {
+      const step = migrations[at];
+      if (step === undefined) {
+        throw new StoreVersionError(
+          `the database is at version ${from}, and there is no way up from version ${at} to ${at + 1}`,
+        );
+      }
+      steps.push(step);
+    }
+    this.#db.transaction(() => {
+      for (const step of steps) this.#db.exec(step);
+      this.setMeta("schema_version", String(to));
+    })();
   }
 
   close(): void {
     this.#db.close();
+  }
+
+  /** Copies the whole database into `file` while it stays in use (SQLite's online backup). */
+  async backup(file: string): Promise<void> {
+    await this.#db.backup(file);
   }
 
   // ----- users

@@ -32,6 +32,8 @@ export interface BotConfig {
   rendererUrl?: string;
   /** A file the bot writes the time into while it listens, for a health check. Unset means none. */
   heartbeatFile?: string;
+  /** Days a daily backup of the database is kept. */
+  backupKeepDays: number;
   /** The platforms a delivery carries a post text for, in order. */
   platforms: Platform[];
   /** Sizes proposed when the editor names none. */
@@ -182,6 +184,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     albumWaitMs: integer(env, "RELSPOT_ALBUM_WAIT_MS", 1500, 100),
     fitAttempts: integer(env, "RELSPOT_FIT_ATTEMPTS", 2, 0),
     queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", machine.renderConcurrency, 1),
+    backupKeepDays: integer(env, "RELSPOT_BACKUP_KEEP_DAYS", 7, 1),
     timeZone,
     snapshotEdge: integer(env, "RELSPOT_SNAPSHOT_EDGE", 1568, 256),
     storage: {

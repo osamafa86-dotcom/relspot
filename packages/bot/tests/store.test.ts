@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type JobMediaRow, Store } from "../src/store/store.ts";
+import { type JobMediaRow, Store, StoreVersionError } from "../src/store/store.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const open: Store[] = [];
@@ -417,5 +417,71 @@ describe("Store: on disk", () => {
     const again = new Store(file);
     open.push(again);
     expect(again.getMeta("schema_version")).toBe("1");
+  });
+
+  it("refuses a database written by a newer version, and names both versions", async () => {
+    const file = path.join(await tempDir(), "relspot.db");
+    const newer = new Store(file);
+    newer.setMeta("schema_version", "9");
+    newer.close();
+    let error: unknown;
+    try {
+      open.push(new Store(file));
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(StoreVersionError);
+    expect((error as Error).message).toContain("version 9");
+    expect((error as Error).message).toContain("up to 1");
+    // Refused, not touched: the newer version still finds its database as it left it.
+    const still = new Store(file, { version: 9 });
+    open.push(still);
+    expect(still.getMeta("schema_version")).toBe("9");
+  });
+
+  it("brings an older database up through the migrations, with its rows intact", async () => {
+    const file = path.join(await tempDir(), "relspot.db");
+    const old = new Store(file);
+    old.upsertUser({ telegramId: 5, name: "سلمى", username: "salma" });
+    old.close();
+
+    const migrations = {
+      1: "ALTER TABLE users ADD COLUMN note TEXT",
+      2: "CREATE TABLE extra (id INTEGER PRIMARY KEY); UPDATE users SET note = 'kept'",
+    };
+    const store = new Store(file, { version: 3, migrations });
+    open.push(store);
+    expect(store.getMeta("schema_version")).toBe("3");
+    expect(store.getUser(5)).toMatchObject({ name: "سلمى", username: "salma" });
+    store.close();
+    open.pop();
+
+    // The migrations ran once: opening again finds nothing left to do.
+    const again = new Store(file, { version: 3, migrations });
+    open.push(again);
+    expect(again.getMeta("schema_version")).toBe("3");
+  });
+
+  it("leaves the database as it was when a migration fails", async () => {
+    const file = path.join(await tempDir(), "relspot.db");
+    const old = new Store(file);
+    old.upsertUser({ telegramId: 5, name: "سلمى", username: null });
+    old.close();
+
+    const broken = { 1: "ALTER TABLE users ADD COLUMN note TEXT", 2: "THIS IS NOT SQL" };
+    expect(() => new Store(file, { version: 3, migrations: broken })).toThrow();
+    // No step is kept without the others: the first one's column is not there either.
+    const good = { 1: "ALTER TABLE users ADD COLUMN note TEXT", 2: "CREATE TABLE extra (id INTEGER)" };
+    const store = new Store(file, { version: 3, migrations: good });
+    open.push(store);
+    expect(store.getMeta("schema_version")).toBe("3");
+    expect(store.getUser(5)?.name).toBe("سلمى");
+  });
+
+  it("names the version it has no way up from", async () => {
+    const file = path.join(await tempDir(), "relspot.db");
+    new Store(file).close();
+    expect(() => new Store(file, { version: 3, migrations: { 2: "SELECT 1" } })).toThrow(StoreVersionError);
+    expect(() => new Store(file, { version: 3, migrations: { 2: "SELECT 1" } })).toThrow(/version 1/);
   });
 });
