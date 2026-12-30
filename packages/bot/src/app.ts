@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { autoRetry } from "@grammyjs/auto-retry";
-import { Bot } from "grammy";
+import { Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
 import { registerJobActions, textRouter } from "./actions.ts";
@@ -46,13 +46,24 @@ export interface App {
   track(work: Promise<unknown>): void;
   /** Resolves when no tracked work is still running. */
   settled(): Promise<void>;
+  /**
+   * Resolves, with the reason, when the bot stops hearing while it should be listening:
+   * Telegram refused its token, or another process asks for its updates. It is logged when
+   * it happens; a bot in that state does nothing more, and its process should end with a
+   * failure so that whatever runs it starts it again. Never resolves otherwise.
+   */
+  failed: Promise<unknown>;
 }
 
 /** The disk is swept this often: old media goes, and the jobs are brought back within their budget. */
 const SWEEP_EVERY_MS = 3_600_000;
-/** How many times a refused or failed call to Telegram is sent again, and the longest wait it accepts. */
+/** How many times a call Telegram refused for the moment is sent again, and the longest wait it accepts. */
 const TELEGRAM_RETRIES = 3;
 const TELEGRAM_MAX_WAIT_S = 60;
+/** A call that never reached Telegram is made again after each of these waits, then given up. */
+const NETWORK_WAITS_MS = [1000, 2000, 4000];
+/** How long a stop waits for Telegram to hear which updates were handled. */
+const STOP_CONFIRM_MS = 10_000;
 /** How many handled updates are remembered, to tell a repeat delivery from a new update. */
 const REMEMBERED_UPDATES = 500;
 const UPDATES_KEY = "handled-updates";
@@ -72,7 +83,41 @@ export function createApp(deps: AppDeps): App {
     client: { apiRoot: config.telegram.apiRoot },
     ...(deps.botInfo ? { botInfo: deps.botInfo } : {}),
   });
-  bot.api.config.use(autoRetry({ maxRetryAttempts: TELEGRAM_RETRIES, maxDelaySeconds: TELEGRAM_MAX_WAIT_S }));
+  // The plugin repeats a call Telegram asked to have repeated. Left to itself it would also
+  // repeat one that never reached Telegram: for ever, up to an hour apart, and in silence.
+  bot.api.config.use(
+    autoRetry({
+      maxRetryAttempts: TELEGRAM_RETRIES,
+      maxDelaySeconds: TELEGRAM_MAX_WAIT_S,
+      rethrowHttpErrors: true,
+    }),
+  );
+  let unreachable = false;
+  const reach: Transformer = async (prev, method, payload, signal) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const answer = await prev(method, payload, signal);
+        if (unreachable && method === "getUpdates") {
+          unreachable = false;
+          log.info("Telegram is reachable again");
+        }
+        return answer;
+      } catch (error) {
+        if (!(error instanceof HttpError) || signal?.aborted) throw error;
+        if (method === "getUpdates") {
+          // The polling loop asks again by itself, every three seconds, for as long as it takes.
+          if (!unreachable) log.warn("Telegram cannot be reached: the bot keeps asking", { error });
+          unreachable = true;
+          throw error;
+        }
+        const wait = NETWORK_WAITS_MS[attempt - 1];
+        if (wait === undefined) throw error;
+        log.warn("Telegram could not be reached: the call is made again", { method, attempt, error });
+        await new Promise<void>((resolve) => clock.after(wait, resolve));
+      }
+    }
+  };
+  bot.api.config.use(reach);
 
   const running = new Set<Promise<void>>();
   const track = (work: Promise<unknown>): void => {
@@ -237,13 +282,20 @@ export function createApp(deps: AppDeps): App {
   });
 
   let polling: Promise<void> | undefined;
+  let lost: (reason: unknown) => void = () => {};
+  const failed = new Promise<unknown>((resolve) => {
+    lost = resolve;
+  });
 
   return {
     bot,
     track,
     settled,
+    failed,
     async start() {
-      await bot.init();
+      // Who the bot is. Asked directly: grammY's own way of asking tries for ever, in
+      // silence, while Telegram cannot be reached. A start that fails is seen and repeated.
+      if (!bot.isInited()) bot.botInfo = await bot.api.getMe();
       await engine.recover();
       intake.recover();
       await publishCommands(bot.api, config.adminIds, log);
@@ -256,6 +308,18 @@ export function createApp(deps: AppDeps): App {
         });
         polling.catch(reject);
       });
+      // From here on polling ends only at a stop. When Telegram ends it, the bot is deaf.
+      polling?.then(
+        () => undefined,
+        (error: unknown) => {
+          if (stopping !== undefined) {
+            log.error("polling ended with an error", { error });
+            return;
+          }
+          log.error("the bot no longer receives updates", { error });
+          lost(error);
+        },
+      );
       log.info("the bot is listening", { username: bot.botInfo.username, version: VERSION });
       for (const adminId of config.adminIds) {
         try {
@@ -271,8 +335,12 @@ export function createApp(deps: AppDeps): App {
         cancelSweep = undefined;
         intake.stop();
         engine.stop();
-        await bot.stop();
-        await polling?.catch((error: unknown) => log.error("polling ended with an error", { error }));
+        // Telegram is told which updates were handled. If it cannot be told, it delivers
+        // them again to the next run, which knows them by their numbers.
+        await within(STOP_CONFIRM_MS, bot.stop()).catch((error: unknown) =>
+          log.warn("Telegram could not be told which updates were handled", { error }),
+        );
+        await polling?.catch(() => undefined);
         await settled();
         await deps.renderer
           .close()
@@ -283,4 +351,12 @@ export function createApp(deps: AppDeps): App {
       return stopping;
     },
   };
+}
+
+/** `work`, or a failure when it takes longer than `ms`. By the real clock: this guards a stop, where nothing else moves time. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }

@@ -97,6 +97,13 @@ describe("run()", () => {
   });
 });
 
+/** The code the process ended with; "still running" when it has not ended in time. */
+const ended = (bot: ReturnType<typeof launch>, ms: number): Promise<number | null | "still running"> =>
+  Promise.race([
+    bot.exited,
+    new Promise<"still running">((resolve) => setTimeout(() => resolve("still running"), ms)),
+  ]);
+
 describe("the entry point, run directly", () => {
   it("says which setting is missing and ends with a failure", async () => {
     const dataDir = await tempDir();
@@ -118,6 +125,35 @@ describe("the entry point, run directly", () => {
     expect(await bot.exited).toBe(0);
     expect(bot.out.stdout).toContain("the bot stopped");
     expect(bot.out.stdout).not.toContain(TOKEN);
+    expect(bot.out.stderr).toBe("");
+  });
+
+  it("ends with a failure when Telegram ends its polling: whatever runs it starts it again", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const bot = launch(settings(dataDir, telegram.apiRoot));
+    await bot.said("the bot is listening");
+    // Another process asks for the same bot's updates.
+    telegram.refuse("getUpdates", 409, "Conflict: terminated by other getUpdates request");
+    expect(await ended(bot, 15_000)).toBe(1);
+    expect(bot.out.stdout).toContain("the bot no longer receives updates");
+    expect(bot.out.stdout).toContain("the bot stopped");
+    expect(bot.out.stdout + bot.out.stderr).not.toContain(TOKEN);
+  });
+
+  it("ends with a failure when Telegram cannot be reached at the start, and never shows the token", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    telegram.unplug();
+    const bot = launch(settings(dataDir, telegram.apiRoot));
+    expect(await ended(bot, 25_000)).toBe(1);
+    expect(bot.out.stdout).toContain("the bot could not start");
+    expect(bot.out.stdout).toContain("the bot stopped");
+    // The failed request's address carries the token: it is printed, with the token masked.
+    expect(bot.out.stdout).toContain("/bot***/getMe");
+    expect(bot.out.stdout + bot.out.stderr).not.toContain(TOKEN);
     expect(bot.out.stderr).toBe("");
   });
 

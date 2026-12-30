@@ -11,6 +11,10 @@ export interface TelegramServer {
    * that call has come in: the bot is then waiting inside it.
    */
   hold(method: string): { reached: Promise<void>; release(): void };
+  /** From now on every call to `method` is refused with this error. */
+  refuse(method: string, code: number, description: string): void;
+  /** From now on no call is answered: the connection is cut under each one. */
+  unplug(): void;
   close(): Promise<void>;
 }
 
@@ -22,7 +26,13 @@ export async function telegramServer(): Promise<TelegramServer> {
   const calls: TelegramServer["calls"] = [];
   let messageId = 0;
   const holds = new Map<string, { reached: () => void; released: Promise<void> }>();
+  const refusals = new Map<string, { code: number; description: string }>();
+  let unplugged = false;
   const server = createServer((req, res) => {
+    if (unplugged) {
+      req.socket.destroy();
+      return;
+    }
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -43,6 +53,12 @@ export async function telegramServer(): Promise<TelegramServer> {
           res.end(JSON.stringify({ ok: true, result }));
         });
       };
+      const refusal = refusals.get(method);
+      if (refusal !== undefined) {
+        res.writeHead(refusal.code, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error_code: refusal.code, description: refusal.description }));
+        return;
+      }
       switch (method) {
         case "getMe":
           reply({
@@ -90,6 +106,13 @@ export async function telegramServer(): Promise<TelegramServer> {
       });
       holds.set(method, { reached, released });
       return { reached: arrived, release };
+    },
+    refuse(method, code, description) {
+      refusals.set(method, { code, description });
+    },
+    unplug() {
+      unplugged = true;
+      server.closeAllConnections();
     },
     close: () =>
       new Promise<void>((resolve) => {

@@ -10,6 +10,13 @@ import { createLogger } from "./log.ts";
 import { createLocalRenderer } from "./renderer-port.ts";
 import { Store } from "./store/store.ts";
 
+/** Every secret the environment holds, as it stands there: what a log line must never show. */
+function secretsOf(env: NodeJS.ProcessEnv): string[] {
+  return [env.RELSPOT_BOT_TOKEN, env.ANTHROPIC_API_KEY, env.ANTHROPIC_AUTH_TOKEN].flatMap((secret) =>
+    secret === undefined ? [] : [secret, secret.trim()],
+  );
+}
+
 /**
  * Starts the bot from the environment's settings and resolves once it listens. The
  * settings are read first: with one missing or wrong, nothing is opened and nothing starts.
@@ -18,9 +25,7 @@ import { Store } from "./store/store.ts";
 export async function run(env: NodeJS.ProcessEnv): Promise<App> {
   const rendererConfig = loadRendererConfig(env);
   const config = loadBotConfig(env, { renderConcurrency: rendererConfig.concurrency });
-  const log = createLogger({
-    secrets: [config.token, env.ANTHROPIC_API_KEY ?? "", env.ANTHROPIC_AUTH_TOKEN ?? ""],
-  });
+  const log = createLogger({ secrets: [config.token, ...secretsOf(env)] });
 
   const renderer = await createLocalRenderer(rendererConfig, { snapshotEdge: config.snapshotEdge });
   for (const problem of renderer.problems) log.warn("a template folder could not be loaded", { problem });
@@ -51,17 +56,21 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Whatever ends the process is said through the mask: an error from Telegram carries the
+  // address it was sent to, and the token is part of that address.
+  const log = createLogger({ secrets: secretsOf(process.env) });
   let app: App | undefined;
   let asked = false;
+  let code = 0;
   // The work in hand is finished first; a second signal meanwhile changes nothing.
   const end = (): void => {
     asked = true;
     // Still starting: the start is finished first, then this is called again.
     if (app === undefined) return;
     app.stop().then(
-      () => process.exit(0),
+      () => process.exit(code),
       (error: unknown) => {
-        console.error(error);
+        log.error("the bot could not be stopped cleanly", { error });
         process.exit(1);
       },
     );
@@ -70,16 +79,27 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   // with the database and the browser open.
   process.on("SIGINT", end);
   process.on("SIGTERM", end);
+  for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+    process.on(event, (error: unknown) => {
+      log.error("the bot ended on an error nothing handled", { error });
+      process.exit(1);
+    });
+  }
   try {
     app = await run(process.env);
+    // A bot that no longer hears anything ends with a failure: whatever runs it starts it again.
+    void app.failed.then(() => {
+      code = 1;
+      end();
+    });
     if (asked) end();
   } catch (error) {
     // A setting that is missing or wrong is said in one line, not as a crash.
     if (error instanceof BotConfigError || error instanceof ConfigError || error instanceof BrandError) {
       console.error(error.message);
-      process.exitCode = 1;
     } else {
-      throw error;
+      log.error("the bot could not start", { error });
     }
+    process.exitCode = 1;
   }
 }
