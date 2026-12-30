@@ -23,9 +23,10 @@ const filesIn = (dir: string): [string, Buffer][] =>
     .sort()
     .map((name) => [name, readFileSync(path.join(dir, name))]);
 
-/** Starts the app, which sweeps at once, and stops it when the test ends. */
+/** Starts the app, waits for its first round, and stops it when the test ends. */
 async function started(t: TestApp): Promise<void> {
   await t.app.start();
+  await t.app.settled();
   onTestFinished(() => t.app.stop());
 }
 
@@ -48,6 +49,30 @@ async function archivedAndGone(archive: FakeArchive) {
 }
 
 describe("the permanent archive", () => {
+  it("listens while the archive is still taking what it is owed", async () => {
+    const archive = new FakeArchive();
+    const t = await delivered({ env: ONE_SIZE, archive });
+    // The day's backup is owed, and the storage takes its time over it.
+    const release = archive.hold();
+    onTestFinished(async () => {
+      release();
+      await t.app.stop();
+    });
+    const start = t.app.start();
+    const state = await Promise.race([
+      start.then(() => "listening"),
+      new Promise((resolve) => setTimeout(resolve, 1500, "still waiting for the archive")),
+    ]);
+    expect(state).toBe("listening");
+    expect(archive.keys("backups/")).toEqual([]);
+
+    // The round goes on beside the bot, and ends when the storage answers.
+    release();
+    await start;
+    await t.app.settled();
+    expect(archive.keys("backups/")).toHaveLength(1);
+  });
+
   it("archives a delivered job's inputs and finals, each round's finals under its own name", async () => {
     const archive = new FakeArchive();
     const t = await delivered({ env: ONE_SIZE, archive });

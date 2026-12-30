@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { type Archive, archiveKeys } from "./archive.ts";
 import type { Clock } from "./clock.ts";
 import type { Logger } from "./log.ts";
+import { SCHEMA_VERSION } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 
 /** A backup that could not be made, or a file that is not a backup of this bot's database. */
@@ -25,14 +26,14 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * check and names a schema version. An empty file passes the first two, so the third counts.
  */
 export function verifyBackup(file: string): void {
-  databaseVersion(file);
+  backupVersion(file);
 }
 
 /**
- * The schema version a database of this bot names, after the same check. The file is
- * opened for reading only and is left as it was.
+ * The schema version a backup names, after that check. A backup is a copy that nothing
+ * else has open, and it is left as it was found.
  */
-export function databaseVersion(file: string): string {
+function backupVersion(file: string): string {
   // Reading a copy of a database kept in WAL mode makes SQLite put two empty files beside
   // it. Those that were not there before are taken away again.
   const mine = SIDE_FILES.slice(1).filter((side) => !existsSync(file + side));
@@ -41,6 +42,16 @@ export function databaseVersion(file: string): string {
   } finally {
     for (const side of mine) rmSync(file + side, { force: true });
   }
+}
+
+/**
+ * The schema version the bot's own database names, after the same check. The file is
+ * opened for reading only, and nothing beside it is touched: a bot that opens the
+ * database while this looks has files of its own there, under the names SQLite would
+ * give this reading's.
+ */
+export function databaseVersion(file: string): string {
+  return check(file);
 }
 
 function check(file: string): string {
@@ -116,7 +127,15 @@ export async function restoreDatabase(
   stamp: string,
 ): Promise<string | undefined> {
   if (!existsSync(backup)) throw new BackupError(`there is no file "${backup}"`);
-  verifyBackup(backup);
+  // A database of a newer version would be put in place and then refused by the bot.
+  const named = backupVersion(backup);
+  const version = Number(named);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new BackupError(`"${backup}" names its version as "${named}", which is not one`);
+  }
+  if (version > SCHEMA_VERSION) {
+    throw new BackupError(`"${backup}" is at version ${version}; this version reads up to ${SCHEMA_VERSION}`);
+  }
   // The copy is finished and checked before anything is moved.
   const incoming = `${dbFile}.restoring`;
   try {

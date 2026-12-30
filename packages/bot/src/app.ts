@@ -326,7 +326,11 @@ export function createApp(deps: AppDeps): App {
       await engine.recover();
       intake.recover();
       await publishCommands(bot.api, config.adminIds, log);
-      await sweep();
+      // The first round. With an archive it lasts as long as the uploads it owes, which
+      // can be every delivery on the disk: it goes on beside the bot, as each later round
+      // does, and the bot listens meanwhile. Without one it is short, and done first.
+      if (deps.archive === undefined) await sweep();
+      else track(sweep());
       sweepHourly();
       await new Promise<void>((resolve, reject) => {
         polling = bot.start({

@@ -4,8 +4,8 @@
 
 **ما جُرّب وما لم يُجرَّب.** لم يُنفَّذ شيء من هذا الدليل على خادم بعد. ما جُرّب في بيئة البناء:
 
-- **على حاويات Docker حقيقية وشبكاتها**، أمام بديلين لتيليجرام و Claude يعملان على الجهاز نفسه (`npm run stack-smoke`): `settings.sh`، و`install`، وطلب كامل حتى الملفات النهائية، وتحديث يرفضه الفحص، وتغيير إعداد ثم `doctor` و`start`، و`backup` و`status` و`stop`. المخرجات المنقولة هنا من ذلك التشغيل، ولذلك اسم البوت فيها اسم البديل.
-- **ببديل عن Docker في الاختبارات**: `rollback` بنوعيه، و`restore`، و`telegram-logout`، و`doctor --live`، وكل طريق فشل في `deploy`.
+- **على حاويات Docker حقيقية وشبكاتها**، أمام بديلين لتيليجرام و Claude يعملان على الجهاز نفسه (`npm run stack-smoke`): `settings.sh`، و`install`، وطلب كامل حتى الملفات النهائية، وتحديث يرفضه الفحص، وتغيير إعداد ثم `doctor` و`start`، وتحديث يخدم، ونسخة لا تقوم فيرجع السكربت إلى التي قبلها ويعيد قاعدة البيانات، و`rollback` يرفضه الفحص ثم `rollback --restore-backup`، و`backup` و`status` و`stop`. المخرجات المنقولة هنا من ذلك التشغيل، ولذلك اسم البوت فيها اسم البديل.
+- **ببديل عن Docker في الاختبارات**: `restore`، و`telegram-logout`، و`doctor --live`، وبقية طرق الفشل في `deploy` و`rollback`.
 - **نص مهمة التثبيت في القسم 12** نُفّذ كما هو بمسارات مؤقتة وأسرار مختلَقة، فكتب ملف الإعدادات وبنى الصورة وتوقف عند فحص تيليجرام كما يُنتظر.
 
 لم يُجرَّب: خادم Bot API المحلي أمام تيليجرام نفسه، والأرشيف أمام حاوية سحابية، ومفتاح Claude حقيقي.
@@ -262,6 +262,8 @@ done: the bot is logged out, and stopped until it is started
 
 **قاعدة الدقائق العشر:** بعد الخروج من السحابة لا تقبل السحابة البوت عشر دقائق. فلا يُنفَّذ الخروج إلا والسرّان في الملف. والعودة إلى السحابة: `deploy/relspot.sh telegram-logout --local`، ثم `deploy/settings.sh RELSPOT_TELEGRAM_SERVER=cloud`، ثم `deploy/relspot.sh start` بعد مرور الدقائق العشر على الخروج من السحابة.
 
+**ما لم يُعالَج بعد:** خادم Bot API المحلي يحفظ كل ملف ينزّله في مجلده داخل مجلد البيانات (`tg-api/`)، ولا ينظّفه شيء، ولا يدخل حجمه في حساب مساحة البوت. يُراقَب حجمه بـ `status` ما دام هذا الوضع مستعملًا.
+
 ## 11. تجربة أولى على جهاز مشترك
 
 البرنامج نفسه يعمل على جهاز تشاركه خدمات أخرى، بأسقف على كل حاوية وعلى حصته من القرص. الأرقام مثال يُضبط بعد قياس الجهاز:
@@ -310,17 +312,18 @@ docker compose version --short
 ```bash
 set -uo pipefail
 CLONE=<clone>
+BRANCH=main
 export RELSPOT_ENV_FILE=<settings-file>
 export RELSPOT_DATA_DIR=<data-folder>
 
-[ -d "$CLONE/.git" ] || git clone --quiet https://github.com/osamafa86-dotcom/relspot.git "$CLONE" || exit 1
+[ -d "$CLONE/.git" ] || git clone --quiet --branch "$BRANCH" https://github.com/osamafa86-dotcom/relspot.git "$CLONE" || exit 1
 bash "$CLONE/deploy/settings.sh" RELSPOT_ADMIN_IDS=<ids> RELSPOT_TIME_ZONE=<zone> || exit 1
 bash "$CLONE/deploy/relspot.sh" install || exit 1
 bash "$CLONE/deploy/relspot.sh" doctor --live
 bash "$CLONE/deploy/relspot.sh" status
 ```
 
-`install` يثبّت ما في النسخة، أي الفرع الرئيسي بعد `git clone`. لتثبيت فرع آخر قبل دمجه يوضع مكان سطر `install`: `bash "$CLONE/deploy/relspot.sh" deploy origin/<branch>`.
+`install` يثبّت ما في النسخة، أي الفرع المسمّى في `BRANCH`. قبل دمج طلب الدمج لا يحمل الفرع الرئيسي العدّة، فيُكتب في `BRANCH` اسم فرع العمل، ويكون التحديث حينها `deploy origin/<branch>` بدل `deploy`.
 
 **التحديث:**
 

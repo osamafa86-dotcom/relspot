@@ -67,6 +67,9 @@ COPY --from=browsers / /ms-playwright
 COPY packages packages
 COPY brand brand
 COPY templates templates
+# git writes a version's files with the modes of whoever checks it out, and the deploy
+# script checks out under a closed umask. The user below must read all of it all the same.
+RUN find /app -path /app/node_modules -prune -o \( ! -perm -o=r -o -type d ! -perm -o=x \) -exec chmod a+rX {} +
 
 ARG RELSPOT_BUILD=
 # The file system is read-only when the stack runs it: whatever a program keeps for

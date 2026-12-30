@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { Archive } from "../src/archive.ts";
-import { BackupError, Backups, restoreDatabase, verifyBackup } from "../src/backups.ts";
+import { BackupError, Backups, databaseVersion, restoreDatabase, verifyBackup } from "../src/backups.ts";
 import { createLogger } from "../src/log.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store } from "../src/store/store.ts";
 import { makeApp } from "./helpers/app.ts";
 import { FakeArchive } from "./helpers/fake-archive.ts";
@@ -203,6 +205,27 @@ describe("verifyBackup", () => {
   });
 });
 
+describe("databaseVersion", () => {
+  it("takes nothing away from beside a database: a bot may have opened it meanwhile", async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, "relspot.db");
+    new Store(file).close();
+    // A bot that ended cleanly leaves the database alone in its folder.
+    expect(readdirSync(dir)).toEqual(["relspot.db"]);
+
+    expect(databaseVersion(file)).toBe(String(SCHEMA_VERSION));
+    // What SQLite put beside it for the reading has the names of a running bot's own
+    // files, and stays.
+    expect(readdirSync(dir).sort()).toEqual(["relspot.db", "relspot.db-shm", "relspot.db-wal"]);
+
+    // A backup is a copy nothing else has open: it is left as it was found.
+    const copy = path.join(dir, "copy.db");
+    copyFileSync(file, copy);
+    verifyBackup(copy);
+    expect(readdirSync(dir).filter((name) => name.startsWith("copy.db"))).toEqual(["copy.db"]);
+  });
+});
+
 describe("backup-now.ts", () => {
   const SCRIPT = path.join(repoRoot, "packages/bot/src/backup-now.ts");
   function backupNow(args: string[], env: Record<string, string>) {
@@ -311,6 +334,24 @@ describe("restoreDatabase", () => {
     await expect(
       restoreDatabase(t.dbFile, path.join(t.dataDir, "backups", "missing.db"), "20261230T220000Z"),
     ).rejects.toThrow(BackupError);
+    expect(readdirSync(t.dataDir).sort()).toEqual(before);
+    const still = new Store(t.dbFile);
+    onTestFinished(() => still.close());
+    expect(still.getUser(6)?.name).toBe("خالد");
+  });
+
+  it("refuses a backup of a newer version by both versions, and leaves the database as it was", async () => {
+    const t = await stoppedHard();
+    const newer = path.join(t.dataDir, "backups", "pre-rollback-def5678.db");
+    copyFileSync(t.backup, newer);
+    const db = new Database(newer);
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION + 1));
+    db.close();
+    const before = readdirSync(t.dataDir).sort();
+
+    await expect(restoreDatabase(t.dbFile, newer, "20261230T220000Z")).rejects.toThrow(
+      `is at version ${SCHEMA_VERSION + 1}; this version reads up to ${SCHEMA_VERSION}`,
+    );
     expect(readdirSync(t.dataDir).sort()).toEqual(before);
     const still = new Store(t.dbFile);
     onTestFinished(() => still.close());

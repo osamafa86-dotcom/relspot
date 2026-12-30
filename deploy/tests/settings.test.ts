@@ -190,6 +190,28 @@ describe("settings.sh", () => {
     expect(ran.out).not.toContain("the-token-in-the-file");
   });
 
+  it("takes a secret that was pasted with a line end or with blanks around it", async () => {
+    const w = world();
+    const ran = await w.run([], {
+      RELSPOT_BOT_TOKEN: "7000005:MARKER-token_of-the-channel\n",
+      RELSPOT_GEMINI_API_KEY: "  MARKER-gemini-key-of-the-channel\r\n",
+      // Nothing but blanks is a secret that was not handed over.
+      RELSPOT_ANTHROPIC_API_KEY: " \n",
+    });
+
+    expect(ran.code).toBe(0);
+    expect(w.lines()).toEqual([
+      "RELSPOT_BOT_TOKEN=7000005:MARKER-token_of-the-channel",
+      "GEMINI_API_KEY=MARKER-gemini-key-of-the-channel",
+    ]);
+    expect(ran.out).toContain("set from the environment: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
+
+    const inside = await w.run([], { RELSPOT_BOT_TOKEN: "7000005:MARKER token" });
+    expect(inside.code).toBe(1);
+    expect(inside.out).toContain("RELSPOT_BOT_TOKEN");
+    expect(inside.out).not.toContain("MARKER");
+  });
+
   it("takes a setting out of the file when it is given no value, a secret too", async () => {
     const w = world();
     w.start("RELSPOT_RENDERER_CPUS=4\nGEMINI_API_KEY=a-key-no-longer-used\nRELSPOT_TIME_ZONE=Asia/Riyadh\n");

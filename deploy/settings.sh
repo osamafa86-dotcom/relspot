@@ -108,6 +108,9 @@ for pair in "${secrets[@]}"; do
   from="${pair%% *}"
   to="${pair##* }"
   value="${!from:-}"
+  # A secret pasted into a channel's settings often carries a line end, or blanks around it.
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
   [ -n "$value" ] || continue
   writable "$value" || unwritable "$from"
   [ -n "${want[$to]+x}" ] || order+=("$to")

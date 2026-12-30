@@ -125,7 +125,11 @@ describe("the doctor", () => {
     expect(m.claude.calls.every((call) => call.method === "GET")).toBe(true);
     expect(readFileSync(file).equals(before.bytes)).toBe(true);
     expect(statSync(file).mtimeMs).toBe(before.at);
-    expect(readdirSync(m.dataDir)).toEqual(before.beside);
+    // Nothing is taken away from beside it either: what SQLite puts there for a reading
+    // has the names of a running bot's own files.
+    expect(readdirSync(m.dataDir).filter((name) => !/^relspot\.db-(wal|shm)$/.test(name))).toEqual(
+      before.beside,
+    );
   });
 
   it("fails settings by name and exits 1, and asks nothing with settings it could not read", async () => {

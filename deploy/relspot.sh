@@ -351,26 +351,37 @@ USAGE
       say "$tag is not ready to serve here: the lines above say why"
       back_out
     fi
-    has_database "$tag" || has=$?
-    case "$has" in
-      0)
-        backup="/data/backups/pre-deploy-$tag.db"
-        if ! backup_to "$tag" "$backup"; then
-          say "the database could not be backed up"
+    if [ "$commit" = "$from" ]; then
+      # The version that serves already. Its database is not changed by this, and the
+      # backup from before it was first installed stays the way back from it: made again
+      # now, it would hold the database as this version left it.
+      if [ -e "$state/pre-deploy-$tag" ]; then
+        say "$tag serves already: the backup from before it is kept, backups/pre-deploy-$tag.db in the data folder"
+      else
+        say "$tag serves already: no backup is made"
+      fi
+    else
+      has_database "$tag" || has=$?
+      case "$has" in
+        0)
+          backup="/data/backups/pre-deploy-$tag.db"
+          if ! backup_to "$tag" "$backup"; then
+            say "the database could not be backed up"
+            back_out
+          fi
+          : >"$state/pre-deploy-$tag"
+          say "the database as it is now: backups/pre-deploy-$tag.db in the data folder"
+          ;;
+        1)
+          rm -f "$state/pre-deploy-$tag"
+          say "there is no database yet: nothing to back up"
+          ;;
+        *)
+          say "the data folder $data/bot could not be looked into"
           back_out
-        fi
-        : >"$state/pre-deploy-$tag"
-        say "the database as it is now: backups/pre-deploy-$tag.db in the data folder"
-        ;;
-      1)
-        rm -f "$state/pre-deploy-$tag"
-        say "there is no database yet: nothing to back up"
-        ;;
-      *)
-        say "the data folder $data/bot could not be looked into"
-        back_out
-        ;;
-    esac
+          ;;
+      esac
+    fi
 
     record pending "$commit"
     show "$tag"

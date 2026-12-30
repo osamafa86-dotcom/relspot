@@ -269,6 +269,18 @@ describe("the stack's files", () => {
     for (const name of deploys) expect(asked.has(name), name).toBe(true);
   });
 
+  it("the image makes what it copied readable to its user, whatever the modes in the clone", () => {
+    // git writes a version's files with the modes of whoever checks it out, and the
+    // deploy script checks out under a closed umask.
+    const lines = read("deploy/Dockerfile").split("\n");
+    const lastCopy = lines.findLastIndex((line) => /^COPY (packages|brand|templates) /.test(line));
+    const user = lines.findIndex((line) => line.startsWith("USER "));
+    const opened = lines.findIndex((line) => /^RUN find \/app .*-exec chmod a\+rX \{\} \+$/.test(line));
+    expect(lastCopy).toBeGreaterThan(0);
+    expect(opened).toBeGreaterThan(lastCopy);
+    expect(opened).toBeLessThan(user);
+  });
+
   it("no file of the kit names a private path, a host or a key", () => {
     for (const { file, text } of [
       ...readdirSync(path.join(root, "deploy"), { recursive: true, encoding: "utf8" })

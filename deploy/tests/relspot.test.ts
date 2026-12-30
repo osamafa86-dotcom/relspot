@@ -450,6 +450,29 @@ describe("relspot.sh deploy", () => {
     expect(t.recorded("previous")).toBe(C1);
   });
 
+  it("deploying the version that already serves keeps the backup from before it, and makes no other", async () => {
+    // That backup is the way back from this version. Made again now, it would hold the
+    // database as this version left it, which the version before may not read.
+    const t = world({ current: C2, previous: C1 });
+    const marker = path.join(t.state, `pre-deploy-${T2}`);
+    writeFileSync(marker, "");
+    const again = await t.run(["deploy"]);
+    expect(again.code).toBe(0);
+    expect(again.last).toBe(`done: ${T2} is serving`);
+    expect(steps(t.fake.calls()).filter((s) => /^(backup|restore) /.test(s))).toEqual([]);
+    expect(existsSync(marker)).toBe(true);
+    expect(again.out).toContain(`backups/pre-deploy-${T2}.db`);
+
+    // When it does not come up, there is no older database to go back to either.
+    const u = world({ current: C2, previous: C1 });
+    writeFileSync(path.join(u.state, `pre-deploy-${T2}`), "");
+    u.behave({ docker: [fail(UP)] });
+    const down = await u.run(["deploy"]);
+    expect(down.code).toBe(2);
+    expect(steps(u.fake.calls()).filter((s) => /^(backup|restore) /.test(s))).toEqual([]);
+    expect(existsSync(path.join(u.state, `pre-deploy-${T2}`))).toBe(true);
+  });
+
   it("removes the images of versions it no longer needs, and only those it made", async () => {
     const t = world({ current: C1, previous: C0 });
     t.behave({ docker: [{ match: "^image ls", stdout: `${T0}\n${T1}\n${T2}\ndev\n<none>` }] });

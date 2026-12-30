@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8");
@@ -60,5 +69,72 @@ describe("the runbook", () => {
     expect(commands.has("install") && commands.has("telegram-logout") && commands.has("stop")).toBe(true);
     expect(used.size).toBeGreaterThan(8);
     expect([...used].filter((command) => !commands.has(command as string))).toEqual([]);
+  });
+
+  it("its first-installation text installs from the branch it names, also while main does not hold the kit", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "relspot-runbook-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    // A repository whose main holds a README alone, and whose branch "kit" holds the two scripts.
+    const origin = path.join(dir, "origin");
+    mkdirSync(origin);
+    const git = (...args: string[]): void => {
+      const ran = spawnSync(
+        "git",
+        ["-c", "user.name=runbook", "-c", "user.email=runbook@localhost", ...args],
+        {
+          cwd: origin,
+          encoding: "utf8",
+        },
+      );
+      if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
+    };
+    git("init", "--quiet", "-b", "main");
+    writeFileSync(path.join(origin, "README.md"), "relspot\n");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "A README");
+    git("checkout", "--quiet", "-b", "kit");
+    mkdirSync(path.join(origin, "deploy"));
+    for (const name of ["settings.sh", "relspot.sh"]) {
+      copyFileSync(path.join(repoRoot, "deploy", name), path.join(origin, "deploy", name));
+    }
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "The kit");
+    git("checkout", "--quiet", "main");
+    // A docker that does not answer: the installation ends at the script's first look.
+    const bin = path.join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "docker"), "#!/bin/sh\nexit 1\n");
+    chmodSync(path.join(bin, "docker"), 0o755);
+
+    const block = [...runbook.matchAll(/```bash\n([\s\S]*?)```/g)]
+      .map((match) => match[1] as string)
+      .find((text) => text.includes('relspot.sh" install'));
+    expect(block).toBeDefined();
+    const settings = path.join(dir, "etc", "relspot.env");
+    const text = (block as string)
+      .replace("<clone>", path.join(dir, "clone"))
+      .replace("<settings-file>", settings)
+      .replace("<data-folder>", path.join(dir, "data"))
+      .replace("<ids>", "111")
+      .replace("<zone>", "Asia/Riyadh")
+      .replace(/https:\/\/github\.com\/\S+\.git/, origin)
+      .replace(/^BRANCH=.*$/m, "BRANCH=kit");
+    expect(text).not.toMatch(/<[a-z-]+>/);
+
+    const ran = spawnSync("bash", ["-c", text], {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: dir,
+        RELSPOT_BOT_TOKEN: "7000009:MARKER-token-of-the-runbook",
+      },
+    });
+    const out = ran.stdout + ran.stderr;
+    // The settings script and the deploy script both ran, from the clone.
+    expect(out).toContain("done: the settings file is written");
+    expect(readFileSync(settings, "utf8")).toContain("RELSPOT_ADMIN_IDS=111");
+    expect(out).toContain("failed: nothing was changed, nothing is installed yet");
+    expect(ran.status).toBe(1);
+    expect(out).not.toContain("MARKER");
   });
 });

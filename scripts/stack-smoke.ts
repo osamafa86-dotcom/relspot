@@ -8,11 +8,21 @@
 //   RELSPOT_DOCKER_BUILD_FLAGS   flags for docker build, as deploy/relspot.sh takes them
 //   RELSPOT_SMOKE_LOGS           where a failed run leaves what the containers wrote
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { type Person, type Sent, type Standins, standins } from "../deploy/smoke/standins.ts";
+import { SCHEMA_VERSION as SCHEMA_NOW } from "../packages/bot/src/store/schema.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const PROJECT = "relspot-smoke";
@@ -22,6 +32,8 @@ const PHOTO = path.join(root, "examples/sample-job/input/photo.jpg");
 const TILED = path.join(root, "packages/renderer/tests/fixtures/tiled.heic");
 const KEY = "smoke-key-of-no-real-account";
 const GRACE_S = 60;
+/** How long a switch may wait for healthy containers in this run. */
+const SWITCH_S = 300;
 
 const NEWS = `افتتحت بلدية المدينة اليوم خط المترو الجديد الذي يربط وسط المدينة بالمطار.
 المصدر: المكتب الإعلامي للبلدية`;
@@ -143,7 +155,7 @@ async function relspot(...args: string[]): Promise<Ran> {
       RELSPOT_ENV_FILE: settings,
       RELSPOT_DATA_DIR: data,
       RELSPOT_COMPOSE_OVERRIDE: path.join(checkout, "deploy/smoke/compose.smoke.yml"),
-      RELSPOT_SWITCH_TIMEOUT_S: "300",
+      RELSPOT_SWITCH_TIMEOUT_S: String(SWITCH_S),
       COMPOSE_PROJECT_NAME: PROJECT,
     },
   });
@@ -158,6 +170,48 @@ async function relspot(...args: string[]): Promise<Ran> {
 }
 
 const lastLine = (ran: Ran): string => ran.out.trimEnd().split("\n").at(-1) ?? "";
+
+/** Changes one file of the clone. A change that finds nothing to change is a smoke out of date. */
+function edit(file: string, change: (text: string) => string): void {
+  const at = path.join(checkout, file);
+  const before = readFileSync(at, "utf8");
+  const after = change(before);
+  if (after === before) fail(`the smoke found nothing to change in ${file}`);
+  writeFileSync(at, after);
+}
+
+/** A database one version further: the number, and the step that takes a database there. */
+function newerDatabase(): void {
+  edit("packages/bot/src/store/schema.ts", (text) =>
+    text
+      .replace(
+        /export const SCHEMA_VERSION = (\d+);/,
+        (_, n: string) => `export const SCHEMA_VERSION = ${Number(n) + 1};`,
+      )
+      .replace(
+        /(export const MIGRATIONS: Record<number, string> = \{\n)/,
+        (_, head: string) => `${head}  ${SCHEMA_NOW}: "ALTER TABLE jobs ADD COLUMN smoke TEXT;",\n`,
+      ),
+  );
+}
+
+/** A new version of the bot in the clone: `base` with what `change` did to its files. */
+async function version(
+  base: string,
+  what: string,
+  change: () => void,
+): Promise<{ commit: string; tag: string }> {
+  await git("-C", checkout, "checkout", "--quiet", "--detach", base);
+  change();
+  await git("-C", checkout, "commit", "--quiet", "--all", "-m", what);
+  const commit = await git("-C", checkout, "rev-parse", "HEAD");
+  const tag = commit.slice(0, 12);
+  if ((await run("docker", ["image", "inspect", `relspot:${tag}`])).code !== 0) built.push(tag);
+  // As on a server: the clone is at the version that serves, and the kit's own checkout
+  // is what writes the files of the new one.
+  await git("-C", checkout, "checkout", "--quiet", "--detach", base);
+  return { commit, tag };
+}
 
 const containers = async (...filters: string[]): Promise<string[]> =>
   (await docker("ps", "-aq", "--filter", `label=com.docker.compose.project=${PROJECT}`, ...filters))
@@ -234,6 +288,18 @@ async function colours(picture: Buffer): Promise<Record<"red" | "green" | "blue"
 
 let s: Standins | undefined;
 const built: string[] = [];
+
+/** The bot that runs answers a command. */
+async function answers(s: Standins, what: string): Promise<void> {
+  const mark = s.sent.length;
+  s.text(admin, "/help");
+  await s.until(what, (sent) => (s.sent.length > mark ? sent : undefined), 120_000);
+}
+
+/** The line of status that names the database's version. */
+const databaseLine = (status: Ran): string =>
+  status.out.split("\n").find((line) => line.includes("schema version")) ??
+  "no line names the database's version";
 
 async function main(): Promise<void> {
   title("A place to install into");
@@ -394,6 +460,117 @@ async function main(): Promise<void> {
   );
   ok("the bot runs anew with the setting, the renderer went on as it was, and the admin was told");
 
+  title("An update that changes the program serves");
+  // Files that differ between two versions are written anew by the checkout, under the
+  // script's own closed umask. The image must not mind.
+  const second = await version(commit, "A version with changed programs", () => {
+    for (const file of [
+      "packages/bot/src/main.ts",
+      "packages/bot/src/doctor.ts",
+      "packages/bot/src/health.ts",
+      "packages/renderer/src/serve.ts",
+    ]) {
+      edit(file, (text) => `${text}\n// stack-smoke: another version\n`);
+    }
+  });
+  const update = await relspot("deploy", second.commit);
+  if (update.code !== 0) fail(`the update ended with ${update.code}`);
+  if (lastLine(update) !== `done: ${second.tag} is serving`)
+    fail(`the update's last line: ${lastLine(update)}`);
+  await s.waitFor(
+    "word that the new version started",
+    (m) => m.chatId === admin.id && (m.text ?? "").includes(`+${second.tag}`),
+  );
+  await answers(s, "an answer from the new version");
+  const after = await relspot("status");
+  for (const line of [`current   ${second.tag}`, `previous  ${build}`, `+${second.tag}`]) {
+    if (!after.out.includes(line)) fail(`after the update, status does not show "${line}"`);
+  }
+  if (!existsSync(path.join(data, "deploy", `pre-deploy-${second.tag}`))) {
+    fail("the update did not record the backup it made before the switch");
+  }
+  ok(
+    `${second.tag} serves in ${update.seconds.toFixed(0)} s, ${build} is the one before, and the bot answers`,
+  );
+
+  title("A version that does not start: the one before serves again, on its own database");
+  // This one takes the database one version further and then ends at its start, again
+  // and again. The version before cannot read that database.
+  const broken = await version(second.commit, "A version that does not start", () => {
+    newerDatabase();
+    edit("packages/bot/src/app.ts", (text) =>
+      text.replace(
+        /\n {4}async start\(\) \{\n/,
+        '\n    async start() {\n      if (Date.now() > 0) throw new Error("stack-smoke: this version does not start");\n',
+      ),
+    );
+  });
+  const failed = await relspot("deploy", broken.commit);
+  if (failed.code !== 1) fail(`the deploy of a version that does not start ended with ${failed.code}, not 1`);
+  const wentBack = `failed: the previous version, ${second.tag}, is serving, on the database as it was before the switch`;
+  if (lastLine(failed) !== wentBack) fail(`its last line: ${lastLine(failed)}`);
+  // A switch that waits out its whole time on a container that keeps restarting would
+  // take that time twice here: once for this version, once for the one before.
+  if (failed.seconds >= SWITCH_S) {
+    fail(`it took ${failed.seconds.toFixed(0)} s to see two versions that do not start`);
+  }
+  const kept = path.join(data, "deploy", `failed-${broken.tag}.log`);
+  if (!existsSync(kept) || !readFileSync(kept, "utf8").includes("this version does not start")) {
+    fail(`what the version that failed wrote is not in ${kept}`);
+  }
+  await answers(s, "an answer from the version that went on");
+  const back = await relspot("status");
+  for (const line of [`current   ${second.tag}`, `+${second.tag}`, `schema version ${SCHEMA_NOW}`]) {
+    if (!back.out.includes(line))
+      fail(`after the way back, status does not show "${line}": ${databaseLine(back)}`);
+  }
+  ok(
+    `exit 1 in ${failed.seconds.toFixed(0)} s, ${second.tag} serves on the database of before, and the bot answers`,
+  );
+
+  title("rollback across a change of the database");
+  const newer = await version(second.commit, "A version with a newer database", newerDatabase);
+  const forward = await relspot("deploy", newer.commit);
+  if (forward.code !== 0) fail(`the deploy of the newer database ended with ${forward.code}`);
+  await s.waitFor(
+    "word that the version with the newer database started",
+    (m) => m.chatId === admin.id && (m.text ?? "").includes(`+${newer.tag}`),
+  );
+  const moved = await relspot("status");
+  if (!moved.out.includes(`schema version ${SCHEMA_NOW + 1}`)) {
+    fail(`the database was not taken a version further: ${databaseLine(moved)}`);
+  }
+  const plain = await relspot("rollback");
+  if (plain.code !== 1) fail(`a rollback onto a database it cannot read ended with ${plain.code}, not 1`);
+  if (lastLine(plain) !== `failed: nothing was changed, ${newer.tag} goes on as it was`) {
+    fail(`its last line: ${lastLine(plain)}`);
+  }
+  for (const word of [
+    `at version ${SCHEMA_NOW + 1}`,
+    `reads up to ${SCHEMA_NOW}`,
+    "rollback --restore-backup",
+  ]) {
+    if (!plain.out.includes(word)) fail(`the refused rollback does not say "${word}"`);
+  }
+  await answers(s, "an answer from the version the rollback left");
+  const withBackup = await relspot("rollback", "--restore-backup");
+  if (withBackup.code !== 0) fail(`rollback --restore-backup ended with ${withBackup.code}`);
+  if (lastLine(withBackup) !== `done: ${second.tag} is serving`) {
+    fail(`its last line: ${lastLine(withBackup)}`);
+  }
+  if (!withBackup.out.includes(`pre-rollback-${newer.tag}.db`)) {
+    fail("the rollback does not name the backup of what was written since");
+  }
+  await answers(s, "an answer after the rollback");
+  const older = await relspot("status");
+  for (const line of [`current   ${second.tag}`, `previous  ${newer.tag}`, `schema version ${SCHEMA_NOW}`]) {
+    if (!older.out.includes(line))
+      fail(`after the rollback, status does not show "${line}": ${databaseLine(older)}`);
+  }
+  ok(
+    `refused by the doctor with the reason; with the backup, ${second.tag} serves on the database of before`,
+  );
+
   title("backup, status, stop");
   const backup = await relspot("backup");
   if (backup.code !== 0) fail(`backup ended with ${backup.code}`);
@@ -417,7 +594,7 @@ async function main(): Promise<void> {
       "none",
       "-v",
       `${data}/bot:/data`,
-      `relspot:${build}`,
+      `relspot:${second.tag}`,
       "node",
       "--input-type=module",
       "-e",
@@ -429,7 +606,7 @@ async function main(): Promise<void> {
 
   const status = await relspot("status");
   if (status.code !== 0) fail(`status ended with ${status.code}`);
-  for (const line of [`current   ${build}`, `+${build}`, found.names[0] ?? "the backup"]) {
+  for (const line of [`current   ${second.tag}`, `+${second.tag}`, found.names[0] ?? "the backup"]) {
     if (!status.out.includes(line)) fail(`status does not show "${line}"`);
   }
   ok("status shows the build, the bot's own report and the backup");
@@ -532,6 +709,7 @@ if (failure !== undefined) {
   process.exit(1);
 }
 say(
-  "\nstack-smoke passed: the stack installs, serves, refuses a bad deploy, takes a changed setting, backs up and stops.",
+  "\nstack-smoke passed: the stack installs, serves, refuses a bad deploy, takes a changed setting, updates,\n" +
+    "goes back from a version that does not start and across a change of the database, backs up and stops.",
 );
 process.exit(0);
