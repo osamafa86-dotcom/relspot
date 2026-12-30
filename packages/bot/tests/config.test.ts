@@ -150,6 +150,59 @@ describe("loadBotConfig", () => {
     expect(config.platforms.map((p) => p.id)).toEqual(["x"]);
   });
 
+  it("has no archive unless a bucket is named, and then needs both keys", () => {
+    const keys = {
+      RELSPOT_S3_ACCESS_KEY_ID: "AKIATEST",
+      RELSPOT_S3_SECRET_ACCESS_KEY: "s3-secret-of-a-test",
+    };
+    expect(load().archive).toBeUndefined();
+    // The keys alone turn nothing on.
+    expect(load(keys).archive).toBeUndefined();
+    expect(load({ RELSPOT_S3_BUCKET: " team-archive ", ...keys }).archive).toEqual({
+      region: "auto",
+      bucket: "team-archive",
+      prefix: "",
+      accessKeyId: "AKIATEST",
+      secretAccessKey: "s3-secret-of-a-test",
+      pathStyle: false,
+    });
+    expect(bad({ RELSPOT_S3_BUCKET: "team-archive", RELSPOT_S3_ACCESS_KEY_ID: "AKIATEST" })).toContain(
+      "RELSPOT_S3_SECRET_ACCESS_KEY",
+    );
+    expect(bad({ RELSPOT_S3_BUCKET: "team-archive", RELSPOT_S3_SECRET_ACCESS_KEY: "s" })).toContain(
+      "RELSPOT_S3_ACCESS_KEY_ID",
+    );
+  });
+
+  it("reads where the archive answers, its region, its prefix and how the bucket is named", () => {
+    const on = {
+      RELSPOT_S3_BUCKET: "team-archive",
+      RELSPOT_S3_ACCESS_KEY_ID: "AKIATEST",
+      RELSPOT_S3_SECRET_ACCESS_KEY: "s3-secret-of-a-test",
+    };
+    expect(
+      load({
+        ...on,
+        RELSPOT_S3_ENDPOINT: "https://s3.example.com/",
+        RELSPOT_S3_REGION: "eu-central-1",
+        RELSPOT_S3_PREFIX: "/relspot/team",
+      }).archive,
+    ).toMatchObject({
+      endpoint: "https://s3.example.com",
+      region: "eu-central-1",
+      prefix: "relspot/team/",
+      // A storage at an address of its own is asked by path.
+      pathStyle: true,
+    });
+    expect(load({ ...on, RELSPOT_S3_PREFIX: "team/" }).archive?.prefix).toBe("team/");
+    const off = load({ ...on, RELSPOT_S3_ENDPOINT: "https://s3.example.com", RELSPOT_S3_PATH_STYLE: "off" });
+    expect(off.archive?.pathStyle).toBe(false);
+    expect(load({ ...on, RELSPOT_S3_PATH_STYLE: "on" }).archive?.pathStyle).toBe(true);
+    expect(bad({ ...on, RELSPOT_S3_ENDPOINT: "s3.example.com" })).toContain("RELSPOT_S3_ENDPOINT");
+    expect(bad({ ...on, RELSPOT_S3_PATH_STYLE: "maybe" })).toContain("RELSPOT_S3_PATH_STYLE");
+    expect(bad({ ...on, RELSPOT_S3_PATH_STYLE: "maybe" })).not.toContain("s3-secret-of-a-test");
+  });
+
   it("never repeats the token in a refusal", () => {
     expect(bad({ RELSPOT_ADMIN_IDS: "x" })).not.toContain("123:ABC");
     expect(bad({ RELSPOT_BOT_TOKEN: "123:ABC", RELSPOT_QUEUE_SLOTS: "x" })).not.toContain("123:ABC");

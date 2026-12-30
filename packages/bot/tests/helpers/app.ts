@@ -1,5 +1,6 @@
 import { onTestFinished } from "vitest";
 import { type App, createApp } from "../../src/app.ts";
+import type { Archive } from "../../src/archive.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import { createLogger } from "../../src/log.ts";
 import type { RendererPort } from "../../src/renderer-port.ts";
@@ -51,6 +52,8 @@ export async function makeApp(
     /** The Telegram and the clock of an earlier app, for a bot that starts again. */
     tg?: FakeTelegram;
     clock?: FakeClock;
+    /** The permanent archive, for a bot that has one. */
+    archive?: Archive;
   } = {},
 ): Promise<TestApp> {
   const admin: FakeUser = { id: 1001, first_name: "ريم", username: "reem" };
@@ -88,6 +91,7 @@ export async function makeApp(
     disk,
     botInfo: tg.botInfo,
     fetch: tg.fetch,
+    ...(opts.archive === undefined ? {} : { archive: opts.archive }),
   });
   tg.attach(app.bot);
   // Work still running when a test ends would write into a folder that is being removed.

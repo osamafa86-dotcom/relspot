@@ -1,4 +1,5 @@
 import { onTestFinished } from "vitest";
+import type { Archive } from "../../src/archive.ts";
 import type { Draft } from "../../src/claude/schemas.ts";
 import { B } from "../../src/messages.ts";
 import { makeApp, type TestApp } from "./app.ts";
@@ -49,11 +50,16 @@ export interface FlowOptions {
   setup?: (t: TestApp) => void;
   /** How many pictures the request has. More than one is an album. */
   pictures?: number;
+  /** The permanent archive, for a bot that has one. */
+  archive?: Archive;
 }
 
 /** A request sent and worked on until the bot has nothing more to do: its card shows the proposal. */
 export async function requested(opts: FlowOptions = {}): Promise<TestApp & { card: Sent }> {
-  const t = await makeApp(opts.env === undefined ? {} : { env: opts.env });
+  const t = await makeApp({
+    ...(opts.env === undefined ? {} : { env: opts.env }),
+    ...(opts.archive === undefined ? {} : { archive: opts.archive }),
+  });
   opts.setup?.(t);
   const pictures = opts.pictures ?? 1;
   if (pictures === 1) {
@@ -96,7 +102,7 @@ export async function delivered(opts: FlowOptions = {}): Promise<TestApp & { car
  */
 export async function restarted(
   old: TestApp,
-  opts: { claude?: FakeClaude; renderer?: FakeRenderer } = {},
+  opts: { claude?: FakeClaude; renderer?: FakeRenderer; archive?: Archive } = {},
 ): Promise<TestApp> {
   old.drop();
   const next = await makeApp({
@@ -107,6 +113,7 @@ export async function restarted(
     clock: new FakeClock(old.clock.now()),
     claude: opts.claude ?? new FakeClaude(),
     renderer: opts.renderer ?? new FakeRenderer(),
+    ...(opts.archive === undefined ? {} : { archive: opts.archive }),
   });
   await next.app.start();
   onTestFinished(() => next.app.stop());

@@ -93,6 +93,12 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
           await dropPressed(ctx);
           return;
         }
+        if (outcome === "fetching") {
+          // The files are on their way from the archive: a message in the chat says how it ends.
+          await ctx.answerCallbackQuery({ text: M.fetching(jobId) });
+          await dropPressed(ctx);
+          return;
+        }
         done = outcome === "queued";
         if (done) await dropPressed(ctx);
         break;

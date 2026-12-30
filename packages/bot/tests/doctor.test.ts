@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { ArchiveError } from "../src/archive.ts";
 import { type Check, type DoctorOptions, diagnose, main } from "../src/doctor.ts";
 import { M } from "../src/messages.ts";
 import { Store } from "../src/store/store.ts";
 import { VERSION } from "../src/version.ts";
 import { claudeServer, geminiServer } from "./helpers/ai-servers.ts";
+import { FakeArchive } from "./helpers/fake-archive.ts";
 import { repoRoot } from "./helpers/paths.ts";
 import { rendererService } from "./helpers/renderer-service.ts";
 import { telegramServer } from "./helpers/telegram-server.ts";
@@ -16,6 +18,12 @@ import { tempDir } from "./helpers/temp.ts";
 const TOKEN = "7000003:TEST-token-of-the-doctor";
 const CLAUDE_KEY = "sk-ant-TEST-key-of-the-doctor";
 const GEMINI_KEY = "AIza-TEST-key-of-the-doctor";
+const S3_KEY = "s3-TEST-secret-of-the-doctor";
+const S3 = {
+  RELSPOT_S3_BUCKET: "team-archive",
+  RELSPOT_S3_ACCESS_KEY_ID: "AKIATESTDOCTOR",
+  RELSPOT_S3_SECRET_ACCESS_KEY: S3_KEY,
+};
 const DOCTOR = path.join(repoRoot, "packages/bot/src/doctor.ts");
 
 const DECODERS = `HEIC decoders:
@@ -112,7 +120,7 @@ describe("the doctor", () => {
 
     const checks = await diagnose(m.env, m.opts);
     expect(failed(checks)).toEqual([]);
-    expect(named(checks, "data").detail).toContain("database at version 1");
+    expect(named(checks, "data").detail).toContain("database at version 2");
     expect(m.telegram.calls.map((call) => call.method)).toEqual(["getMe"]);
     expect(m.claude.calls.every((call) => call.method === "GET")).toBe(true);
     expect(readFileSync(file).equals(before.bytes)).toBe(true);
@@ -318,6 +326,65 @@ describe("the doctor", () => {
     expect(code).toBe(0);
     expect(lines[6]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
+  });
+
+  it("checks the archive when one is set: it writes one small object and reads it back", async () => {
+    const archive = new FakeArchive();
+    const m = await machine(S3);
+    const checks = await diagnose(m.env, { ...m.opts, archive });
+    expect(checks.map((c) => `${c.status} ${c.name}`)).toEqual([
+      "ok settings",
+      "ok data",
+      "ok telegram",
+      "ok claude",
+      "ok renderer",
+      "ok archive",
+      "ok tools",
+      "ok time zone",
+    ]);
+    expect(named(checks, "archive").detail).toBe('the bucket "team-archive" takes a file and gives it back');
+    expect(archive.calls).toEqual([
+      { op: "put", key: "doctor/check.txt" },
+      { op: "get", key: "doctor/check.txt" },
+    ]);
+    // Nothing is ever deleted from the bucket: the one small object stays, and is written over next time.
+    expect(archive.keys()).toEqual(["doctor/check.txt"]);
+    await diagnose(m.env, { ...m.opts, archive });
+    expect(archive.keys()).toEqual(["doctor/check.txt"]);
+    // What it wrote and read is left nowhere on the disk.
+    expect(readdirSync(m.dataDir)).toEqual([]);
+  });
+
+  it("fails archive by name and exits 1: what the bucket answered is the finding, without a key", async () => {
+    const m = await machine(S3);
+    const refusing = new FakeArchive();
+    refusing.put = async () => {
+      throw new ArchiveError(
+        `putting "doctor/check.txt" into the bucket "team-archive" failed: the keys were refused (${S3_KEY})`,
+      );
+    };
+    const { code, lines } = await command([], m.env, { ...m.opts, archive: refusing });
+    expect(code).toBe(1);
+    const line = lines.find((l) => l.startsWith("fail archive"));
+    expect(line).toContain('the bucket "team-archive" failed: the keys were refused');
+    expect(line).not.toContain(S3_KEY);
+    expect(lines.at(-1)).toBe("not ready: 1 check failed");
+
+    // A storage that hands back something else than it was given is no archive.
+    const lying = new FakeArchive();
+    lying.get = async (_key, dest) => writeFileSync(dest, "something else");
+    const checks = await diagnose(m.env, { ...m.opts, archive: lying });
+    expect(failed(checks)).toEqual(["archive"]);
+    expect(named(checks, "archive").detail).toContain("gave back something else");
+  });
+
+  it("makes its own archive from the settings, and says so when it does not answer", async () => {
+    // Nothing listens on port 9: the settings are those the bot itself would use.
+    const m = await machine({ ...S3, RELSPOT_S3_ENDPOINT: "http://127.0.0.1:9" });
+    const checks = await diagnose(m.env, m.opts);
+    expect(failed(checks)).toEqual(["archive"]);
+    expect(named(checks, "archive").detail).toContain('the bucket "team-archive" failed');
+    expect(named(checks, "archive").detail).not.toContain(S3_KEY);
   });
 
   it("never shows the token or the key, also when a call fails with them in its address", async () => {

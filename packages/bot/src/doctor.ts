@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -14,6 +16,7 @@ import {
   loadRendererConfig,
   type RendererConfig,
 } from "@relspot/renderer";
+import { type Archive, archiveKeys, createS3Archive } from "./archive.ts";
 import { databaseVersion } from "./backups.ts";
 import { type AiCheck, ClaudeError, type ClaudePort, checkClaude, createClaude } from "./claude/client.ts";
 import { type BotConfig, BotConfigError, loadBotConfig } from "./config.ts";
@@ -40,6 +43,8 @@ export interface DoctorOptions {
   /** Runs a program and resolves with what it printed; rejects when it is missing or fails. */
   run?: (file: string, args: string[]) => Promise<string>;
   disk?: DiskProbe;
+  /** The permanent archive. Unset means one made from the settings, as the bot makes its own. */
+  archive?: Archive;
 }
 
 type Env = Record<string, string | undefined>;
@@ -295,6 +300,26 @@ function provider(
   };
 }
 
+/**
+ * Puts one small file in the archive and gets it back. The file is written over at the next
+ * check and never removed: nothing is ever deleted from the bucket, so the keys need no
+ * right to delete.
+ */
+async function checkArchive(archive: Archive, bucket: string): Promise<Finding> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "relspot-doctor-"));
+  try {
+    const written = `relspot doctor ${new Date().toISOString()} ${randomUUID()}\n`;
+    await writeFile(path.join(dir, "put.txt"), written);
+    await archive.put(archiveKeys.check, path.join(dir, "put.txt"));
+    await archive.get(archiveKeys.check, path.join(dir, "got.txt"));
+    return (await readFile(path.join(dir, "got.txt"), "utf8")) === written
+      ? { status: "ok", detail: `the bucket "${bucket}" takes a file and gives it back` }
+      : { status: "fail", detail: `the bucket "${bucket}" gave back something else than it was given` };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** One short request for a post's text, as the bot itself would make it. */
 async function askOnce(config: BotConfig, port: ClaudePort): Promise<Finding> {
   try {
@@ -315,8 +340,9 @@ async function askOnce(config: BotConfig, port: ClaudePort): Promise<Finding> {
 /**
  * Looks at everything the bot needs on this machine, in the order it needs it, and says
  * what it found. It asks and reads only: no update is taken from Telegram, and the
- * database is opened for reading. With `live` it also makes one real request to the
- * provider and sends each admin a line. No finding holds the token or a key.
+ * database is opened for reading. The one thing it writes is a small file in the archive,
+ * when there is one, which it reads back. With `live` it also makes one real request to
+ * the provider and sends each admin a line. No finding holds the token or a key.
  */
 export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Check[]> {
   const mask = maskOf(envSecrets(env));
@@ -364,6 +390,10 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
     return { status: ok ? "ok" : "fail", detail };
   });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));
+  const bucket = settings.archive;
+  if (bucket !== undefined) {
+    await look("archive", () => checkArchive(opts.archive ?? createS3Archive(bucket), bucket.bucket));
+  }
   await look("tools", () => checkTools(opts.run ?? runProgram));
   await look("time zone", () =>
     (env.RELSPOT_TIME_ZONE ?? "").trim() === ""

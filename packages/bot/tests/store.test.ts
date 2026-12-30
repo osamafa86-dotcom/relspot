@@ -1,7 +1,21 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { JobState } from "../src/job-states.ts";
 import { type JobMediaRow, Store, StoreVersionError } from "../src/store/store.ts";
 import { tempDir } from "./helpers/temp.ts";
+
+/** The states a job goes through from its first message to its delivery. */
+const TO_DELIVERED: JobState[] = [
+  "understanding",
+  "proposed",
+  "preview_queued",
+  "previewing",
+  "preview_ready",
+  "final_queued",
+  "rendering_final",
+  "delivering",
+  "delivered",
+];
 
 const open: Store[] = [];
 function memory(): Store {
@@ -416,7 +430,56 @@ describe("Store: on disk", () => {
     new Store(file).close();
     const again = new Store(file);
     open.push(again);
-    expect(again.getMeta("schema_version")).toBe("1");
+    expect(again.getMeta("schema_version")).toBe("2");
+  });
+
+  it("lists the delivered jobs that are not in the archive, and marks one only in the round it was archived in", () => {
+    const store = memory();
+    /** A job delivered at this time. */
+    const delivered = (at: number): number => {
+      const { id } = store.createJob({ ownerId: 5, chatId: 5, now: at });
+      let from: JobState = "collecting";
+      for (const to of TO_DELIVERED) {
+        store.moveJob(id, from, to, { actor: "test", now: at });
+        from = to;
+      }
+      return id;
+    };
+    const later = delivered(2000);
+    const earlier = delivered(1000);
+    const cancelled = store.createJob({ ownerId: 5, chatId: 5, now: 1 }).id;
+    store.moveJob(cancelled, "collecting", "cancelled", { actor: "test", now: 1 });
+    expect(store.getJob(later)?.archivedAt).toBeNull();
+    // The longest delivered first; a job that was never delivered has nothing to archive.
+    expect(store.unarchived().map((job) => job.id)).toEqual([earlier, later]);
+
+    // Archived in another round than the job is in now: the files are not those of its last delivery.
+    expect(store.markArchived(earlier, 2, 3000)).toBe(false);
+    expect(store.markArchived(earlier, 1, 3000)).toBe(true);
+    expect(store.getJob(earlier)).toMatchObject({ archivedAt: 3000, updatedAt: 1000 });
+    expect(store.markArchived(earlier, 1, 4000)).toBe(false);
+    expect(store.unarchived().map((job) => job.id)).toEqual([later]);
+
+    // Opened again in the meantime: it is not marked, and not listed until it is delivered anew.
+    store.moveJob(later, "delivered", "preview_queued", { actor: "test", now: 5000 }, { round: 2 });
+    expect(store.markArchived(later, 1, 5000)).toBe(false);
+    expect(store.unarchived()).toEqual([]);
+
+    // A job whose media is gone cannot be archived any more.
+    const gone = delivered(6000);
+    store.dropMedia(gone, 7000);
+    expect(store.unarchived()).toEqual([]);
+  });
+
+  it("puts a job's media back on record", () => {
+    const store = memory();
+    const { id } = store.createJob({ ownerId: 5, chatId: 5, now: 1000 });
+    store.moveJob(id, "collecting", "cancelled", { actor: "test", now: 1000 });
+    expect(store.restoreMedia(id, 500, 2000)).toBe(false);
+    store.dropMedia(id, 2000);
+    expect(store.restoreMedia(id, 500, 3000)).toBe(true);
+    expect(store.getJob(id)).toMatchObject({ mediaDeletedAt: null, bytes: 500, updatedAt: 3000 });
+    expect(store.finishedWithMedia().map((job) => job.id)).toEqual([id]);
   });
 
   it("refuses a database written by a newer version, and names both versions", async () => {
@@ -432,7 +495,7 @@ describe("Store: on disk", () => {
     }
     expect(error).toBeInstanceOf(StoreVersionError);
     expect((error as Error).message).toContain("version 9");
-    expect((error as Error).message).toContain("up to 1");
+    expect((error as Error).message).toContain("up to 2");
     // Refused, not touched: the newer version still finds its database as it left it.
     const still = new Store(file, { version: 9 });
     open.push(still);
@@ -441,7 +504,7 @@ describe("Store: on disk", () => {
 
   it("brings an older database up through the migrations, with its rows intact", async () => {
     const file = path.join(await tempDir(), "relspot.db");
-    const old = new Store(file);
+    const old = new Store(file, { version: 1 });
     old.upsertUser({ telegramId: 5, name: "سلمى", username: "salma" });
     old.close();
 
@@ -464,7 +527,7 @@ describe("Store: on disk", () => {
 
   it("leaves the database as it was when a migration fails", async () => {
     const file = path.join(await tempDir(), "relspot.db");
-    const old = new Store(file);
+    const old = new Store(file, { version: 1 });
     old.upsertUser({ telegramId: 5, name: "سلمى", username: null });
     old.close();
 
@@ -480,7 +543,7 @@ describe("Store: on disk", () => {
 
   it("names the version it has no way up from", async () => {
     const file = path.join(await tempDir(), "relspot.db");
-    new Store(file).close();
+    new Store(file, { version: 1 }).close();
     expect(() => new Store(file, { version: 3, migrations: { 2: "SELECT 1" } })).toThrow(StoreVersionError);
     expect(() => new Store(file, { version: 3, migrations: { 2: "SELECT 1" } })).toThrow(/version 1/);
   });

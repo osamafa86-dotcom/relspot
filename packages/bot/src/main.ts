@@ -10,6 +10,7 @@ import {
   type RendererService,
 } from "@relspot/renderer";
 import { type App, createApp } from "./app.ts";
+import { createS3Archive } from "./archive.ts";
 import { createClaude } from "./claude/client.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
@@ -59,6 +60,7 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
         : // Claude's client finds its credential in the environment itself.
           createClaude({ client: new Anthropic(), settings: config.claude }),
     renderer,
+    ...(config.archive === undefined ? {} : { archive: createS3Archive(config.archive) }),
   });
   try {
     await app.start();

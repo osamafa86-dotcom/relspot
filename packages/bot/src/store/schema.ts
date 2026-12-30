@@ -1,12 +1,15 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
  */
-export const MIGRATIONS: Record<number, string> = {};
+export const MIGRATIONS: Record<number, string> = {
+  // The permanent archive: when a delivered job's files last went into it.
+  1: "ALTER TABLE jobs ADD COLUMN archived_at INTEGER;",
+};
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
 export const SCHEMA = `
@@ -46,7 +49,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   updated_at         INTEGER NOT NULL,
   finished_at        INTEGER,
   media_deleted_at   INTEGER,
-  bytes              INTEGER NOT NULL DEFAULT 0
+  bytes              INTEGER NOT NULL DEFAULT 0,
+  archived_at        INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs (owner_id, id);

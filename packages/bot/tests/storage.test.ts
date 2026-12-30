@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { BotConfig } from "../src/config.ts";
 import { folderBytes, jobDir } from "../src/job-files.ts";
+import type { JobState } from "../src/job-states.ts";
 import { createLogger } from "../src/log.ts";
 import { B, M } from "../src/messages.ts";
 import { estimateJobBytes, Storage, systemDisk } from "../src/storage.ts";
@@ -19,8 +20,21 @@ import { tempDir } from "./helpers/temp.ts";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
+/** The states a job goes through from its first message to its delivery. */
+const TO_DELIVERED: JobState[] = [
+  "understanding",
+  "proposed",
+  "preview_queued",
+  "previewing",
+  "preview_ready",
+  "final_queued",
+  "rendering_final",
+  "delivering",
+  "delivered",
+];
+
 /** A storage over a disk of 1000 bytes: the budget is 700, and 50 must stay free. */
-async function setup(settings: Partial<BotConfig["storage"]> = {}) {
+async function setup(settings: Partial<BotConfig["storage"]> = {}, opts: { archive?: boolean } = {}) {
   const dataDir = await tempDir();
   const store = new Store(":memory:");
   const clock = new FakeClock();
@@ -35,9 +49,10 @@ async function setup(settings: Partial<BotConfig["storage"]> = {}) {
     dataDir,
     settings: { budgetPct: 70, retentionDays: 30, ...settings },
     log: createLogger({ secrets: [], write: (line) => logs.push(line) }),
+    ...(opts.archive ? { archive: true } : {}),
   });
-  /** A job whose files take this many bytes. */
-  const job = async (bytes: number, as: "running" | "finished"): Promise<number> => {
+  /** A job whose files take this many bytes. A finished one was cancelled, unless it was delivered. */
+  const job = async (bytes: number, as: "running" | "finished" | "delivered"): Promise<number> => {
     const { id } = store.createJob({ ownerId: 1, chatId: 1, now: clock.now() });
     const dir = jobDir(dataDir, id);
     for (const folder of ["input", "work", "output"])
@@ -46,6 +61,13 @@ async function setup(settings: Partial<BotConfig["storage"]> = {}) {
     await writeFile(path.join(dir, "job.json"), "{}");
     store.patchJob(id, { bytes }, clock.now());
     if (as === "finished") store.moveJob(id, "collecting", "cancelled", { actor: "test", now: clock.now() });
+    if (as === "delivered") {
+      let from: JobState = "collecting";
+      for (const to of TO_DELIVERED) {
+        store.moveJob(id, from, to, { actor: "test", now: clock.now() });
+        from = to;
+      }
+    }
     clock.advance(1000);
     return id;
   };
@@ -231,6 +253,48 @@ describe("Storage.sweep", () => {
     h.store.moveJob(id, "cancelled", "preview_queued", { actor: "test", now: h.clock.now() });
     expect(await h.storage.sweep()).toEqual({ expired: [], evicted: [] });
     expect(h.hasMedia(id)).toBe(true);
+  });
+});
+
+describe("Storage with a permanent archive", () => {
+  it("keeps a delivered job past its retention until it is in the archive", async () => {
+    const h = await setup({}, { archive: true });
+    const delivered = await h.job(100, "delivered");
+    const cancelled = await h.job(100, "finished");
+    h.clock.advance(31 * DAY);
+    // What was never delivered has nothing to archive: it goes as before.
+    expect(await h.storage.sweep()).toEqual({ expired: [cancelled], evicted: [] });
+    expect(h.hasMedia(delivered)).toBe(true);
+
+    h.store.markArchived(delivered, 1, h.clock.now());
+    expect(await h.storage.sweep()).toEqual({ expired: [delivered], evicted: [] });
+    expect(h.hasMedia(delivered)).toBe(false);
+    expect(h.logs.join("\n")).not.toContain("before it was archived");
+  });
+
+  it("lets a delivered job go at its retention when there is no archive", async () => {
+    const h = await setup();
+    const delivered = await h.job(100, "delivered");
+    h.clock.advance(31 * DAY);
+    expect(await h.storage.sweep()).toEqual({ expired: [delivered], evicted: [] });
+    expect(h.logs.join("\n")).not.toContain("before it was archived");
+  });
+
+  it("makes room with what is in the archive first, and says so when an unarchived delivery has to go", async () => {
+    const h = await setup({}, { archive: true });
+    const first = await h.job(400, "delivered");
+    const second = await h.job(400, "delivered");
+    h.store.markArchived(second, 1, h.clock.now());
+    // Over the budget by 100: the older job is not in the archive yet, so the newer one goes.
+    expect(await h.storage.sweep()).toEqual({ expired: [], evicted: [second] });
+    expect(h.hasMedia(first)).toBe(true);
+    expect(h.logs.join("\n")).not.toContain("before it was archived");
+
+    // Room for the work in hand comes before the archive.
+    expect(await h.storage.admit(700)).toEqual({ ok: true });
+    expect(h.hasMedia(first)).toBe(false);
+    const warned = h.logs.filter((line) => line.includes("media removed before it was archived"));
+    expect(warned.map((line) => JSON.parse(line))).toMatchObject([{ level: "warn", jobId: first }]);
   });
 });
 

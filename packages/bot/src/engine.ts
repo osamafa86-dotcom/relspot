@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { JobSpec, MediaItem, SizeId, TemplateManifest } from "@relspot/core";
@@ -11,6 +11,7 @@ import {
 } from "@relspot/renderer";
 import { type Api, GrammyError, HttpError, InlineKeyboard } from "grammy";
 import type { AppDeps } from "./app.ts";
+import { ArchiveError, archiveKeys } from "./archive.ts";
 import {
   type Card,
   failureCard,
@@ -24,7 +25,7 @@ import {
 import { ClaudeError, type StepResult } from "./claude/client.ts";
 import type { EditInput, MediaBrief, Picture, TextsInput, UnderstandInput } from "./claude/prompts.ts";
 import { type Draft, draftSchema } from "./claude/schemas.ts";
-import { StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
+import { finalFileName, StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
 import { buildJobSpec } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
@@ -40,7 +41,15 @@ export type EngineDeps = AppDeps & {
   track(work: Promise<unknown>): void;
   /** The team's style guide, which the platform texts follow. */
   voice: string;
+  /**
+   * Whether the disk has room for a request with inputs of this size, as for a new request.
+   * Asked before a job's inputs are fetched from the archive; without it they always are.
+   */
+  admit?(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget">;
 };
+
+/** Where a job's inputs are gathered while they come from the archive: below its temporary files. */
+const FETCH_FOLDER = path.join("work", "from-archive");
 
 /** Where an edit found the job, which is where the job returns when the edit changes nothing. */
 type Origin =
@@ -237,6 +246,10 @@ export class JobEngine {
    * and the wait for the next look while one runs.
    */
   #left = new Map<number, Left>();
+  /** Jobs whose inputs are on their way back from the archive. */
+  #fetching = new Set<number>();
+  /** The deliveries on their way into the archive. Each resolves with whether the archive took it. */
+  #archiving = new Map<number, Promise<boolean>>();
   #stopped = false;
 
   constructor(deps: EngineDeps) {
@@ -398,35 +411,206 @@ export class JobEngine {
     return "queued";
   }
 
-  /** A finished job can be opened again while it has a design and its media. */
+  /** A finished job can be opened again while it has a design and its media, here or in the archive. */
   reopenable(job: JobRow): boolean {
-    return REOPENABLE.includes(job.state) && job.mediaDeletedAt === null && this.#design(job) !== undefined;
+    return (
+      REOPENABLE.includes(job.state) &&
+      this.#design(job) !== undefined &&
+      (job.mediaDeletedAt === null || this.#fetchable(job))
+    );
+  }
+
+  /** The job's media is gone from the disk, and the archive has its inputs. */
+  #fetchable(job: JobRow): boolean {
+    return this.#deps.archive !== undefined && job.mediaDeletedAt !== null && job.archivedAt !== null;
   }
 
   /**
    * [إعادة فتح]: a finished job gets a new round. Its last design is previewed again, and
    * can be edited and approved like any preview; what the earlier rounds delivered stays
-   * on record.
+   * on record. A job whose media is no longer on the disk gets its inputs back from the
+   * archive first, when it is in it: "fetching", and a message in the chat says how that ends.
    */
-  async reopen(jobId: number, by: number): Promise<"queued" | "media_gone" | "not_finished"> {
-    const { store, clock } = this.#deps;
+  async reopen(jobId: number, by: number): Promise<"queued" | "fetching" | "media_gone" | "not_finished"> {
+    const { store, track } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined || !REOPENABLE.includes(job.state) || this.#design(job) === undefined) {
       return "not_finished";
     }
-    if (job.mediaDeletedAt !== null) return "media_gone";
+    if (job.mediaDeletedAt !== null) {
+      if (!this.#fetchable(job)) return "media_gone";
+      // A second press while the files are on their way starts nothing more.
+      if (!this.#fetching.has(jobId)) {
+        this.#fetching.add(jobId);
+        track(this.#fetch(job, by).finally(() => this.#fetching.delete(jobId)));
+      }
+      return "fetching";
+    }
+    if (!this.#newRound(job, by)) return "not_finished";
+    await this.#enqueued(jobId, "preview");
+    return "queued";
+  }
+
+  /** Gives a finished job its next round, waiting for a preview. False when it is no longer where it was. */
+  #newRound(job: JobRow, by: number): boolean {
+    const { store, clock } = this.#deps;
     const round = job.round + 1;
-    const moved = store.moveJob(
-      jobId,
+    return store.moveJob(
+      job.id,
       job.state,
       "preview_queued",
       { actor: `user:${by}`, now: clock.now(), note: "reopened", data: { round } },
       // The new round reports in messages of its own.
       { round, failure: null, pending: null, receiptMessageId: null, statusMessageId: null },
     );
-    if (!moved) return "not_finished";
-    await this.#enqueued(jobId, "preview");
-    return "queued";
+  }
+
+  /**
+   * Brings a job's inputs back from the archive, then opens it again. One message tells
+   * the editor that it is under way and then how it ended. The inputs are gathered beside
+   * their place and take it only when all of them are there.
+   */
+  async #fetch(job: JobRow, by: number): Promise<void> {
+    const { store, clock, api, archive, admit, config, log } = this.#deps;
+    if (archive === undefined) return;
+    let noticeId: number | undefined;
+    /** Says it in the one message; `again` puts [إعادة فتح] under it. */
+    const say = async (text: string, again = false): Promise<void> => {
+      const extra = again ? { reply_markup: new InlineKeyboard().text(B.reopen, `j:${job.id}:reopen`) } : {};
+      try {
+        if (noticeId !== undefined) {
+          try {
+            await api.editMessageText(job.chatId, noticeId, text, extra);
+            return;
+          } catch (error) {
+            if (unchanged(error)) return;
+            if (!gone(error)) throw error;
+          }
+        }
+        noticeId = (await api.sendMessage(job.chatId, text, extra)).message_id;
+      } catch (error) {
+        log.warn("an editor could not be told about the fetching of their job's files", {
+          jobId: job.id,
+          error,
+        });
+      }
+    };
+
+    await say(M.fetching(job.id));
+    const dir = jobDir(config.dataDir, job.id);
+    const gathered = path.join(dir, FETCH_FOLDER);
+    try {
+      const prefix = archiveKeys.inputs(job.id);
+      const listed = await archive.list(prefix);
+      if (listed.length === 0) throw new ArchiveError(`the archive holds no input of job ${job.id}`);
+      const inputBytes = listed.reduce((sum, entry) => sum + entry.bytes, 0);
+      if (admit !== undefined && (await admit(inputBytes)) !== "ok") {
+        log.info("a job's files were not fetched: the disk has no room for them", {
+          jobId: job.id,
+          inputBytes,
+        });
+        await say(M.fetchNoRoom(job.id), true);
+        return;
+      }
+      await rm(gathered, { recursive: true, force: true });
+      for (const { key } of listed) {
+        const dest = path.resolve(gathered, key.slice(prefix.length));
+        if (!dest.startsWith(`${gathered}${path.sep}`)) {
+          throw new ArchiveError(`the archive names a file outside the job's folder: "${key}"`);
+        }
+        await archive.get(key, dest);
+      }
+      await rm(path.join(dir, "input"), { recursive: true, force: true });
+      await rename(gathered, path.join(dir, "input"));
+      await rm(path.join(dir, "work"), { recursive: true, force: true });
+      const bytes = await folderBytes(dir);
+      // Back on record and into its new round in one step: a sweep in between would take
+      // the files of a job that finished long ago.
+      const current = store.getJob(job.id);
+      const opened =
+        current !== undefined &&
+        current.mediaDeletedAt !== null &&
+        store.restoreMedia(job.id, bytes, clock.now()) &&
+        this.#newRound(current, by);
+      if (!opened) throw new Error("the job was no longer waiting for its files");
+    } catch (error) {
+      // What was gathered so far is not kept: the job's media is gone until all of it is back.
+      await rm(path.join(dir, "work"), { recursive: true, force: true }).catch(() => undefined);
+      log.error("a job's files could not be fetched from the archive", { jobId: job.id, error });
+      await say(M.fetchFailed(job.id), true);
+      return;
+    }
+    await say(M.fetched(job.id));
+    await this.#enqueued(job.id, "preview");
+  }
+
+  /**
+   * Puts in the archive what was delivered and is not yet in it, the longest delivered
+   * first. An archive that does not answer is not asked again for each job in turn: the
+   * rest waits for the next round.
+   */
+  async archivePending(): Promise<void> {
+    const { store, archive } = this.#deps;
+    if (archive === undefined) return;
+    for (const job of store.unarchived()) {
+      if (this.#stopped || !(await this.#archive(job.id))) return;
+    }
+  }
+
+  /**
+   * Puts a delivery in the archive: the job's inputs and the finals of its round. One run
+   * at a time for a job. Never rejects; false when the archive did not take it.
+   */
+  #archive(jobId: number): Promise<boolean> {
+    const running = this.#archiving.get(jobId);
+    if (running !== undefined) return running;
+    const run = this.#archiveNow(jobId).finally(() => this.#archiving.delete(jobId));
+    this.#archiving.set(jobId, run);
+    return run;
+  }
+
+  async #archiveNow(jobId: number): Promise<boolean> {
+    const { store, clock, archive, config, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (archive === undefined || job?.state !== "delivered") return true;
+    if (job.archivedAt !== null || job.mediaDeletedAt !== null) return true;
+    const dir = jobDir(config.dataDir, jobId);
+    try {
+      const files: { key: string; file: string }[] = [];
+      const inputs = await readdir(path.join(dir, "input"), { recursive: true, withFileTypes: true });
+      for (const entry of inputs) {
+        if (!entry.isFile()) continue;
+        const file = path.join(entry.parentPath, entry.name);
+        const name = path.relative(path.join(dir, "input"), file).split(path.sep).join("/");
+        files.push({ key: archiveKeys.inputs(jobId) + name, file });
+      }
+      const listed = await readFile(path.join(dir, "output", "final", "result.json"), "utf8");
+      const { outputs } = JSON.parse(listed) as JobResult;
+      // A delivery always has both: a folder without them is not what was delivered.
+      if (files.length === 0 || outputs.length === 0) throw new Error("the job's files are not all there");
+      for (const output of outputs) {
+        const ext = path.extname(output.file).slice(1) || "jpg";
+        const name = finalFileName(jobId, output.pieceId, output.size, ext);
+        files.push({ key: archiveKeys.finals(jobId, job.round) + name, file: path.join(dir, output.file) });
+      }
+      // What an earlier round or an earlier try already put there is not sent again.
+      const there = new Map((await archive.list(`jobs/${jobId}/`)).map((entry) => [entry.key, entry.bytes]));
+      let sent = 0;
+      for (const { key, file } of files) {
+        if (there.get(key) === (await stat(file)).size) continue;
+        await archive.put(key, file);
+        sent += 1;
+      }
+      // Not marked when the job was opened again meanwhile: its next delivery is archived in its turn.
+      if (store.markArchived(jobId, job.round, clock.now())) {
+        log.info("a job was archived", { jobId, round: job.round, files: files.length, sent });
+      }
+      return true;
+    } catch (error) {
+      log.warn("a job could not be archived: it is tried again with the next sweep", { jobId, error });
+      // Only the archive's own refusal ends a round: a job whose files are not right does not hold the others back.
+      return !(error instanceof ArchiveError);
+    }
   }
 
   /**
@@ -1451,6 +1635,8 @@ export class JobEngine {
       log.warn("the status could not be updated", { jobId: job.id, error });
     const working = renderingCard(job.id, M.finalWorking(job.id));
     if (this.#saidToWait.delete(job.id)) await this.#show(job.id, working).catch(quiet);
+    // The finals of the round before may still be on their way to the archive: they are not written over meanwhile.
+    await this.#archiving.get(job.id);
 
     const status = new StatusMessage(api, store, clock, store.getJob(job.id) ?? job, {
       onError: quiet,
@@ -1547,9 +1733,12 @@ export class JobEngine {
       "delivering",
       "delivered",
       { actor: "bot", now: clock.now(), data: { files, round: job.round } },
-      { bytes, pending: null, receiptMessageId: null },
+      // Whatever the archive has of this job, it does not have this delivery yet.
+      { bytes, pending: null, receiptMessageId: null, archivedAt: null },
     );
     this.#texts.delete(jobId);
+    // Kept for good outside this machine. It does not hold the editor's next step back.
+    if (this.#deps.archive !== undefined) this.#deps.track(this.#archive(jobId));
   }
 
   /** Starts writing the job's platform texts. The work never rejects: a failure is texts that are not complete. */

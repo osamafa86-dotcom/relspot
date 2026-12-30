@@ -75,6 +75,22 @@ export interface BotConfig {
     /** Free space below which no new request is accepted. Unset means 5% of the disk. */
     minFreeBytes?: number;
   };
+  /**
+   * The permanent archive, an S3-compatible bucket. Unset means there is none. Both keys
+   * are secrets: they never appear in a log line or an error message.
+   */
+  archive?: {
+    /** Where the storage answers. Unset means Amazon's own, by region. */
+    endpoint?: string;
+    region: string;
+    bucket: string;
+    /** Put before every key: empty, or ending in a slash. */
+    prefix: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    /** The bucket is named in the path, not in the host name. */
+    pathStyle: boolean;
+  };
 }
 
 export class BotConfigError extends Error {
@@ -121,6 +137,42 @@ function list(env: Env, name: string): string[] | undefined {
     .filter((item) => item !== "");
   if (items.length === 0) throw new BotConfigError(`${name} names nothing`);
   return [...new Set(items)];
+}
+
+/** A setting that is on or off. */
+function flag(env: Env, name: string, fallback: boolean): boolean {
+  const raw = text(env, name)?.toLowerCase();
+  if (raw === undefined) return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  throw new BotConfigError(`${name} must be on or off, got "${raw}"`);
+}
+
+/** The archive's settings. RELSPOT_S3_BUCKET turns it on, and then both keys are required. */
+function archive(env: Env): BotConfig["archive"] {
+  const bucket = text(env, "RELSPOT_S3_BUCKET");
+  if (bucket === undefined) return undefined;
+  const key = (name: string): string => {
+    const value = text(env, name);
+    if (value === undefined) throw new BotConfigError(`${name} is required when RELSPOT_S3_BUCKET is set`);
+    return value;
+  };
+  const endpoint = text(env, "RELSPOT_S3_ENDPOINT")?.replace(/\/+$/, "");
+  if (endpoint !== undefined && !/^https?:\/\/[^/]/.test(endpoint)) {
+    throw new BotConfigError("RELSPOT_S3_ENDPOINT must be an http or https address");
+  }
+  // Keys never start with a slash, and a prefix is a folder: it ends in one.
+  const prefix = (text(env, "RELSPOT_S3_PREFIX") ?? "").replace(/^\/+|\/+$/g, "");
+  return {
+    ...(endpoint === undefined ? {} : { endpoint }),
+    region: text(env, "RELSPOT_S3_REGION") ?? "auto",
+    bucket,
+    prefix: prefix === "" ? "" : `${prefix}/`,
+    accessKeyId: key("RELSPOT_S3_ACCESS_KEY_ID"),
+    secretAccessKey: key("RELSPOT_S3_SECRET_ACCESS_KEY"),
+    // A storage at an address of its own is asked by path unless the setting says otherwise.
+    pathStyle: flag(env, "RELSPOT_S3_PATH_STYLE", endpoint !== undefined),
+  };
 }
 
 function perStep<T>(read: (suffix: string) => T): Record<ClaudeStep, T> {
@@ -243,6 +295,8 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
   if (heartbeatFile !== undefined) config.heartbeatFile = path.resolve(heartbeatFile);
   const filesDir = text(env, "RELSPOT_TG_FILES_DIR");
   if (filesDir !== undefined) config.telegram.filesDir = path.resolve(filesDir);
+  const archived = archive(env);
+  if (archived !== undefined) config.archive = archived;
   const minFreeMb = text(env, "RELSPOT_MIN_FREE_MB");
   if (minFreeMb !== undefined) config.storage.minFreeBytes = integer(env, "RELSPOT_MIN_FREE_MB", 0, 1) * MB;
   return config;

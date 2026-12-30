@@ -44,6 +44,8 @@ export interface JobRow {
   updatedAt: number;
   finishedAt: number | null;
   mediaDeletedAt: number | null;
+  /** When the files of the job's last delivery went into the permanent archive. Null until then. */
+  archivedAt: number | null;
   /** Disk space the job's folder takes. */
   bytes: number;
 }
@@ -91,6 +93,7 @@ export type JobPatch = Partial<
     | "queuedAt"
     | "finishedAt"
     | "mediaDeletedAt"
+    | "archivedAt"
     | "bytes"
   >
 >;
@@ -130,6 +133,7 @@ const PATCH_COLUMNS: Record<keyof JobPatch, { column: string; json: boolean }> =
   queuedAt: { column: "queued_at", json: false },
   finishedAt: { column: "finished_at", json: false },
   mediaDeletedAt: { column: "media_deleted_at", json: false },
+  archivedAt: { column: "archived_at", json: false },
   bytes: { column: "bytes", json: false },
 };
 
@@ -158,6 +162,7 @@ function toJob(row: Row): JobRow {
     updatedAt: row.updated_at as number,
     finishedAt: row.finished_at as number | null,
     mediaDeletedAt: row.media_deleted_at as number | null,
+    archivedAt: row.archived_at as number | null,
     bytes: row.bytes as number,
   };
 }
@@ -464,6 +469,47 @@ export class Store {
          WHERE id = ? AND media_deleted_at IS NULL AND state IN (${marks(FINISHED.length)})`,
       )
       .run(now, now, id, ...FINISHED);
+    return done.changes === 1;
+  }
+
+  // ----- the permanent archive
+
+  /** Delivered jobs whose files are on the disk and not yet in the archive, the longest delivered first. */
+  unarchived(): JobRow[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM jobs WHERE state = 'delivered' AND archived_at IS NULL AND media_deleted_at IS NULL
+         ORDER BY finished_at, id`,
+      )
+      .all() as Row[];
+    return rows.map(toJob);
+  }
+
+  /**
+   * Records that the files of this round's delivery are in the archive. False, and nothing
+   * is recorded, when the job has moved on since: it was opened again, or delivered anew.
+   */
+  markArchived(id: number, round: number, now: number): boolean {
+    const done = this.#db
+      .prepare(
+        `UPDATE jobs SET archived_at = ?
+         WHERE id = ? AND state = 'delivered' AND round = ? AND archived_at IS NULL`,
+      )
+      .run(now, id, round);
+    return done.changes === 1;
+  }
+
+  /**
+   * Records that a job's inputs are back on the disk, taking this many bytes. False, and
+   * nothing is recorded, when its media was not gone.
+   */
+  restoreMedia(id: number, bytes: number, now: number): boolean {
+    const done = this.#db
+      .prepare(
+        `UPDATE jobs SET media_deleted_at = NULL, bytes = ?, updated_at = ?
+         WHERE id = ? AND media_deleted_at IS NOT NULL`,
+      )
+      .run(bytes, now, id);
     return done.changes === 1;
   }
 

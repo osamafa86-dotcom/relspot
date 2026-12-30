@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import type { Archive } from "../src/archive.ts";
 import { BackupError, Backups, restoreDatabase, verifyBackup } from "../src/backups.ts";
 import { createLogger } from "../src/log.ts";
 import { Store } from "../src/store/store.ts";
 import { makeApp } from "./helpers/app.ts";
+import { FakeArchive } from "./helpers/fake-archive.ts";
 import { FakeClock } from "./helpers/fake-clock.ts";
 import { repoRoot } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -14,7 +16,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 22:30 UTC on 30 December 2026: already the 31st in Riyadh. */
 const LATE = Date.UTC(2026, 11, 30, 22, 30);
 
-async function setup(opts: { store?: Pick<Store, "backup">; keepDays?: number } = {}) {
+async function setup(opts: { store?: Pick<Store, "backup">; keepDays?: number; archive?: Archive } = {}) {
   const dir = path.join(await tempDir(), "backups");
   const store = new Store(":memory:");
   onTestFinished(() => store.close());
@@ -27,6 +29,7 @@ async function setup(opts: { store?: Pick<Store, "backup">; keepDays?: number } 
     keepDays: opts.keepDays ?? 7,
     timeZone: "Asia/Riyadh",
     log: createLogger({ secrets: [], write: (line) => logs.push(line) }),
+    ...(opts.archive === undefined ? {} : { archive: opts.archive }),
   });
   return { dir, store, clock, backups, logs };
 }
@@ -124,6 +127,70 @@ describe("Backups", () => {
     writeFileSync(path.join(t.dir, "relspot-2026-12-29.db.partial"), "half");
     await t.backups.run();
     expect(readdirSync(t.dir)).toEqual(["relspot-2026-12-31.db"]);
+  });
+});
+
+describe("Backups with a permanent archive", () => {
+  const puts = (archive: FakeArchive): string[] =>
+    archive.calls.filter((call) => call.op === "put").map((call) => call.key);
+
+  it("puts the day's backup in the archive, once", async () => {
+    const archive = new FakeArchive();
+    const t = await setup({ archive });
+    const { made } = await t.backups.run();
+    expect(archive.objects.get("backups/relspot-2026-12-31.db")).toEqual(readFileSync(made as string));
+    t.clock.advance(60 * 60 * 1000);
+    await t.backups.run();
+    expect(puts(archive)).toEqual(["backups/relspot-2026-12-31.db"]);
+    t.clock.advance(DAY);
+    await t.backups.run();
+    expect(puts(archive)).toEqual(["backups/relspot-2026-12-31.db", "backups/relspot-2027-01-01.db"]);
+  });
+
+  it("keeps the backup when the archive cannot be reached, and puts it there at the next run", async () => {
+    const archive = new FakeArchive();
+    archive.down = true;
+    const t = await setup({ archive });
+    const { made } = await t.backups.run();
+    expect(existsSync(made as string)).toBe(true);
+    expect(archive.keys()).toEqual([]);
+    expect(t.logs.join("\n")).toContain("the backup could not be put in the archive");
+
+    archive.down = false;
+    t.clock.advance(60 * 60 * 1000);
+    expect((await t.backups.run()).made).toBeUndefined();
+    expect(archive.keys()).toEqual(["backups/relspot-2026-12-31.db"]);
+  });
+
+  it("does not put a backup again that a run before this one already put there", async () => {
+    const archive = new FakeArchive();
+    const first = await setup({ archive });
+    const { made } = await first.backups.run();
+    // The bot starts again the same day: another Backups over the same folder.
+    const again = new Backups({
+      store: first.store,
+      clock: first.clock,
+      dir: first.dir,
+      keepDays: 7,
+      timeZone: "Asia/Riyadh",
+      log: createLogger({ secrets: [], write: () => {} }),
+      archive,
+    });
+    await again.run();
+    expect(puts(archive)).toEqual(["backups/relspot-2026-12-31.db"]);
+    // A backup that is not the one in the archive is put there: the same name, other bytes.
+    writeFileSync(made as string, "not what the archive holds");
+    const third = new Backups({
+      store: first.store,
+      clock: first.clock,
+      dir: first.dir,
+      keepDays: 7,
+      timeZone: "Asia/Riyadh",
+      log: createLogger({ secrets: [], write: () => {} }),
+      archive,
+    });
+    await third.run();
+    expect(puts(archive)).toHaveLength(2);
   });
 });
 

@@ -5,6 +5,7 @@ import { Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
 import { registerJobActions, textRouter } from "./actions.ts";
+import type { Archive } from "./archive.ts";
 import { Backups } from "./backups.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
@@ -34,6 +35,8 @@ export interface AppDeps {
   fetch?: typeof fetch;
   /** Reads the data disk's size and free space. Without it, the operating system is asked. */
   disk?: DiskProbe;
+  /** The permanent archive. Without it deliveries are kept on this machine only, for their retention. */
+  archive?: Archive;
 }
 
 export interface App {
@@ -195,11 +198,6 @@ export function createApp(deps: AppDeps): App {
   } catch (error) {
     log.warn("the style guide could not be read: the platform texts are written without it", { error });
   }
-  const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice });
-  registerCommands(bot, deps, engine);
-  registerJobActions(bot, deps, engine);
-
-  // After the commands and the buttons: it takes every message nothing above answered.
   const storage = new Storage({
     store,
     disk: deps.disk ?? systemDisk,
@@ -207,6 +205,7 @@ export function createApp(deps: AppDeps): App {
     dataDir: config.dataDir,
     settings: config.storage,
     log,
+    archive: deps.archive !== undefined,
   });
   /** The admins have been told that the disk is nearly full, and it has not had room since. */
   let shortageTold = false;
@@ -242,6 +241,11 @@ export function createApp(deps: AppDeps): App {
     return verdict.reason;
   }
 
+  const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice, admit });
+  registerCommands(bot, deps, engine);
+  registerJobActions(bot, deps, engine);
+
+  // After the commands and the buttons: it takes every message nothing above answered.
   const intake = registerIntake(
     bot,
     { ...deps, track },
@@ -262,11 +266,18 @@ export function createApp(deps: AppDeps): App {
     keepDays: config.backupKeepDays,
     timeZone: config.timeZone,
     log,
+    ...(deps.archive === undefined ? {} : { archive: deps.archive }),
   });
   async function sweep(): Promise<void> {
     if (sweeping) return;
     sweeping = true;
     try {
+      // The archive first: what it takes in this round, the disk may let go in the same round.
+      try {
+        await engine.archivePending();
+      } catch (error) {
+        log.error("the deliveries could not be archived", { error });
+      }
       try {
         const { expired, evicted } = await storage.sweep();
         if (expired.length + evicted.length > 0) log.info("the disk was swept", { expired, evicted });

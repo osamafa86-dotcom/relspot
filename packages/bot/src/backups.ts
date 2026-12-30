@@ -1,7 +1,8 @@
 import { existsSync, rmSync } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { type Archive, archiveKeys } from "./archive.ts";
 import type { Clock } from "./clock.ts";
 import type { Logger } from "./log.ts";
 import type { Store } from "./store/store.ts";
@@ -161,6 +162,7 @@ const OWN_PARTIAL = /^relspot-\d{4}-\d{2}-\d{2}\.db\.partial(-wal|-shm)?$/;
 /**
  * The daily backups of the database: one file a day in `dir`, named by the team's date,
  * the last `keepDays` days kept. Other files in the folder are not its own and are left.
+ * With an archive, each day's backup is also put there, where it stays.
  */
 export class Backups {
   readonly #deps: {
@@ -170,7 +172,10 @@ export class Backups {
     keepDays: number;
     timeZone: string;
     log: Logger;
+    archive?: Archive;
   };
+  /** The name of the backup this run of the bot knows to be in the archive. */
+  #archived: string | undefined;
 
   constructor(deps: {
     store: Pick<Store, "backup">;
@@ -179,6 +184,8 @@ export class Backups {
     keepDays: number;
     timeZone: string;
     log: Logger;
+    /** The permanent archive: each day's backup is also put there, and never dropped from it. */
+    archive?: Archive;
   }) {
     this.#deps = deps;
   }
@@ -193,7 +200,7 @@ export class Backups {
    * than `keepDays`. Nothing is dropped unless today's backup is there.
    */
   async run(): Promise<{ made?: string; dropped: string[] }> {
-    const { store, clock, dir, keepDays, timeZone, log } = this.#deps;
+    const { store, clock, dir, keepDays, timeZone, log, archive } = this.#deps;
     await mkdir(dir, { recursive: true });
     for (const name of await readdir(dir)) {
       if (OWN_PARTIAL.test(name)) await rm(path.join(dir, name), { force: true });
@@ -206,6 +213,25 @@ export class Backups {
       await writeVerified(file, (partial) => store.backup(partial));
       made = file;
       log.info("the database was backed up", { file });
+    }
+    // One that did not get into the archive is put there with the next round.
+    if (archive !== undefined && this.#archived !== today) {
+      try {
+        const key = archiveKeys.backup(path.basename(file));
+        const { size } = await stat(file);
+        // After a restart the same day, what is there already is not sent again.
+        const there = (await archive.list(key)).some((entry) => entry.key === key && entry.bytes === size);
+        if (!there) {
+          await archive.put(key, file);
+          log.info("the backup was put in the archive", { key });
+        }
+        this.#archived = today;
+      } catch (error) {
+        log.warn("the backup could not be put in the archive: it is tried again with the next round", {
+          file,
+          error,
+        });
+      }
     }
 
     const firstKept = shiftDate(today, -(keepDays - 1));

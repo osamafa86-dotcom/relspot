@@ -236,6 +236,14 @@ export const M = {
   nothingToCancel: "لا طلب جارٍ لإلغائه.",
   mediaGone: "حُذفت مواد هذا الطلب بعد انتهاء مدة حفظها، فلا يمكن فتحه من جديد. أرسله طلباً جديداً.",
 
+  // ----- the permanent archive: a job whose media is no longer on the disk is fetched from it
+  fetching: (jobId: number): string => `الطلب #${jobId} · أجلب مواده من الأرشيف…`,
+  fetched: (jobId: number): string => `الطلب #${jobId} · عادت مواده من الأرشيف.`,
+  fetchFailed: (jobId: number): string =>
+    `الطلب #${jobId}: تعذّر جلب مواده من الأرشيف الآن. حاول مرة أخرى بعد قليل.`,
+  fetchNoRoom: (jobId: number): string =>
+    `الطلب #${jobId}: لا تتسع مساحة التخزين الآن لمواده. حاول لاحقاً، أو أخبر المشرف.`,
+
   // ----- the finals
   finalWorking: (jobId: number): string => `الطلب #${jobId} · اعتُمد · أجهّز الملفات النهائية…`,
   /** `ahead` counts the jobs that will be rendered before this one. */

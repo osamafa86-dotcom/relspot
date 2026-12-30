@@ -42,6 +42,21 @@ jobs:
       - name: Check the deploy script
         run: shellcheck deploy/relspot.sh
 
+      # The archive's tests put, list and get against a real S3-compatible server. It lives
+      # for this job only, and its keys are made up here: they open nothing else.
+      - name: Start an S3-compatible server
+        run: |
+          docker run -d --name s3 -p 127.0.0.1:7070:7070 \
+            -e ROOT_ACCESS_KEY=relspot-test -e ROOT_SECRET_KEY=relspot-test-secret-of-no-real-store \
+            versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
+            posix /tmp
+          for try in $(seq 1 30); do
+            curl --silent --output /dev/null http://127.0.0.1:7070/ && exit 0
+            sleep 1
+          done
+          docker logs s3
+          exit 1
+
       - name: Test
         run: npm test
         env:
@@ -49,6 +64,9 @@ jobs:
           # when the secret exists. A pull request, from a fork or not, gets an empty key and skips them.
           ANTHROPIC_API_KEY: ${{ github.event_name == 'push' && secrets.ANTHROPIC_API_KEY || '' }}
           GEMINI_API_KEY: ${{ github.event_name == 'push' && secrets.GEMINI_API_KEY || '' }}
+          RELSPOT_TEST_S3_ENDPOINT: http://127.0.0.1:7070
+          RELSPOT_TEST_S3_ACCESS_KEY_ID: relspot-test
+          RELSPOT_TEST_S3_SECRET_ACCESS_KEY: relspot-test-secret-of-no-real-store
 
   stack:
     name: The whole stack against stand-ins

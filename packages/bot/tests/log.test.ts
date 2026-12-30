@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLogger } from "../src/log.ts";
+import { createLogger, envSecrets } from "../src/log.ts";
 
 function capture(secrets: string[]) {
   const lines: string[] = [];
@@ -17,6 +17,23 @@ describe("createLogger", () => {
     expect(new Date(first.time).toISOString()).toBe(first.time);
     expect(JSON.parse(lines[1] as string)).toMatchObject({ level: "warn", msg: "slow" });
     expect(lines.every((line) => !line.includes("\n"))).toBe(true);
+  });
+
+  it("takes the archive's two keys among the secrets of the environment", () => {
+    const secrets = envSecrets({
+      RELSPOT_BOT_TOKEN: "123:ABC",
+      RELSPOT_S3_ACCESS_KEY_ID: " AKIATESTKEY ",
+      RELSPOT_S3_SECRET_ACCESS_KEY: "s3-secret-of-a-test",
+      RELSPOT_S3_BUCKET: "team-archive",
+    });
+    const { lines, log } = capture(secrets);
+    log.warn("a job could not be archived", {
+      error: new Error("AKIATESTKEY was refused with s3-secret-of-a-test in team-archive"),
+    });
+    expect(lines[0]).not.toContain("AKIATESTKEY");
+    expect(lines[0]).not.toContain("s3-secret-of-a-test");
+    // The bucket's name is no secret: it is what the line is about.
+    expect(lines[0]).toContain("team-archive");
   });
 
   it("masks every secret wherever it appears", () => {
