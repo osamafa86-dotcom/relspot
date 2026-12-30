@@ -5,6 +5,7 @@ import { createLogger } from "../../src/log.ts";
 import { Store } from "../../src/store/store.ts";
 import { FakeClaude } from "./fake-claude.ts";
 import { FakeClock } from "./fake-clock.ts";
+import { FakeDisk } from "./fake-disk.ts";
 import { FakeRenderer } from "./fake-renderer.ts";
 import { FakeTelegram, type FakeUser } from "./fake-telegram.ts";
 import { tempDir } from "./temp.ts";
@@ -16,6 +17,8 @@ export interface TestApp {
   renderer: FakeRenderer;
   store: Store;
   clock: FakeClock;
+  /** The data disk as the bot sees it. */
+  disk: FakeDisk;
   config: BotConfig;
   dataDir: string;
   /** Every line the bot logged. */
@@ -61,6 +64,7 @@ export async function makeApp(
   const clock = new FakeClock();
   const claude = opts.claude ?? new FakeClaude();
   const renderer = opts.renderer ?? new FakeRenderer();
+  const disk = new FakeDisk();
   const logs: string[] = [];
   const log = createLogger({ secrets: [config.token], write: (line) => logs.push(line) });
 
@@ -71,6 +75,7 @@ export async function makeApp(
     clock,
     claude,
     renderer,
+    disk,
     botInfo: tg.botInfo,
     fetch: tg.fetch,
   });
@@ -88,5 +93,20 @@ export async function makeApp(
     store.setUserStatus(editor.id, "allowed", admin.id, clock.now());
   }
 
-  return { app, tg, claude, renderer, store, clock, config, dataDir, logs, admin, admin2, editor, stranger };
+  return {
+    app,
+    tg,
+    claude,
+    renderer,
+    store,
+    clock,
+    disk,
+    config,
+    dataDir,
+    logs,
+    admin,
+    admin2,
+    editor,
+    stranger,
+  };
 }

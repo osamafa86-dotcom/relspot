@@ -43,6 +43,7 @@ async function setup(env: Record<string, string> = {}) {
         offered.push(text);
         return hooks.claim;
       },
+      admit: async () => "ok" as const,
     },
   );
   tg.attach(bot);

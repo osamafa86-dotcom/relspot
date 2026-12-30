@@ -371,6 +371,39 @@ export class Store {
     return (this.#db.prepare(sql).all(...values) as Row[]).map(toJob);
   }
 
+  // ----- the disk
+
+  /** Disk space the jobs' folders take, as recorded on the jobs. */
+  usedBytes(): number {
+    const row = this.#db.prepare("SELECT COALESCE(SUM(bytes), 0) AS total FROM jobs").get() as Row;
+    return row.total as number;
+  }
+
+  /** Finished jobs that still have their media, the longest finished first. */
+  finishedWithMedia(): JobRow[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT * FROM jobs WHERE state IN (${marks(FINISHED.length)}) AND media_deleted_at IS NULL
+         ORDER BY finished_at, id`,
+      )
+      .all(...FINISHED) as Row[];
+    return rows.map(toJob);
+  }
+
+  /**
+   * Records that a finished job's media was deleted. False, and nothing is recorded, when
+   * the job is not finished (it was opened again) or its media is already gone.
+   */
+  dropMedia(id: number, now: number): boolean {
+    const done = this.#db
+      .prepare(
+        `UPDATE jobs SET media_deleted_at = ?, bytes = 0, updated_at = ?
+         WHERE id = ? AND media_deleted_at IS NULL AND state IN (${marks(FINISHED.length)})`,
+      )
+      .run(now, now, id, ...FINISHED);
+    return done.changes === 1;
+  }
+
   // ----- the render queue: derived from the jobs' states, so it survives a restart
 
   /** The job to render next: previews before finals, the longest wait first within each. */

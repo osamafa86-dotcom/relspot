@@ -97,9 +97,15 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
         if (done) await dropPressed(ctx);
         break;
       }
-      case "retry":
-        done = await engine.retry(jobId, by);
+      case "retry": {
+        const outcome = await engine.retry(jobId, by);
+        if (outcome === "media_gone") {
+          await ctx.answerCallbackQuery({ text: M.mediaGone });
+          return;
+        }
+        done = outcome;
         break;
+      }
     }
     await ctx.answerCallbackQuery(done ? {} : { text: M.stale });
   });

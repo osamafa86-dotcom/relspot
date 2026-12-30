@@ -506,11 +506,12 @@ export class JobEngine {
     return true;
   }
 
-  /** Starts a failed job again at the piece of work that failed. */
-  async retry(jobId: number, by: number): Promise<boolean> {
+  /** Starts a failed job again at the piece of work that failed. "media_gone": its files were deleted since. */
+  async retry(jobId: number, by: number): Promise<boolean | "media_gone"> {
     const { store, clock } = this.#deps;
     const job = store.getJob(jobId);
     if (job?.state !== "failed" || job.failure === null) return false;
+    if (job.mediaDeletedAt !== null) return "media_gone";
     const event = { actor: `user:${by}`, now: clock.now(), note: `retry: ${job.failure.stage}` };
     switch (job.failure.stage) {
       case "download":
@@ -735,6 +736,7 @@ export class JobEngine {
       case "proposal": {
         const specRev = job.specRev + 1;
         await writeJobSpec(jobDir(config.dataDir, jobId), outcome.spec);
+        await this.#measure(jobId);
         await this.#show(jobId, proposalCard(jobId, outcome.draft, outcome.spec, outcome.manifest), specRev);
         moved = store.moveJob(
           jobId,
@@ -887,6 +889,7 @@ export class JobEngine {
       ...(notesOf(job).shortening === undefined ? {} : { note: M.shortened }),
     });
     for (const id of ids) store.linkMessage(job.chatId, id, job.id, "preview", job.specRev);
+    await this.#measure(job.id);
     const moved = store.moveJob(
       job.id,
       "previewing",
@@ -1400,6 +1403,17 @@ export class JobEngine {
     }
     const sent = await api.sendMessage(job.chatId, text, extra);
     store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
+  }
+
+  /** Records how much of the disk the job's folder takes now: the storage budget counts on it. */
+  async #measure(jobId: number): Promise<void> {
+    const { store, clock, config, log } = this.#deps;
+    try {
+      const bytes = await folderBytes(jobDir(config.dataDir, jobId));
+      store.patchJob(jobId, { bytes }, clock.now());
+    } catch (error) {
+      log.warn("a job's folder could not be measured", { jobId, error });
+    }
   }
 
   // ----- the card

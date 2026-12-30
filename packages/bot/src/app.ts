@@ -14,6 +14,7 @@ import { registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import type { RendererPort } from "./renderer-port.ts";
+import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
 
@@ -28,6 +29,8 @@ export interface AppDeps {
   botInfo?: BotFullInfo;
   /** Used to download files from the cloud Bot API. */
   fetch?: typeof fetch;
+  /** Reads the data disk's size and free space. Without it, the operating system is asked. */
+  disk?: DiskProbe;
 }
 
 export interface App {
@@ -42,6 +45,8 @@ export interface App {
   settled(): Promise<void>;
 }
 
+/** The disk is swept this often: old media goes, and the jobs are brought back within their budget. */
+const SWEEP_EVERY_MS = 3_600_000;
 /** How many times a refused or failed call to Telegram is sent again, and the longest wait it accepts. */
 const TELEGRAM_RETRIES = 3;
 const TELEGRAM_MAX_WAIT_S = 60;
@@ -55,7 +60,7 @@ const UPDATES_KEY = "handled-updates";
  * editor's request never holds up another's message.
  */
 export function createApp(deps: AppDeps): App {
-  const { config, store, log } = deps;
+  const { config, store, log, clock } = deps;
   const bot = new Bot(config.token, {
     client: { apiRoot: config.telegram.apiRoot },
     ...(deps.botInfo ? { botInfo: deps.botInfo } : {}),
@@ -137,14 +142,78 @@ export function createApp(deps: AppDeps): App {
   registerJobActions(bot, deps, engine);
 
   // After the commands and the buttons: it takes every message nothing above answered.
+  const storage = new Storage({
+    store,
+    disk: deps.disk ?? systemDisk,
+    clock,
+    dataDir: config.dataDir,
+    settings: config.storage,
+    log,
+  });
+  /** The admins have been told that the disk is nearly full, and it has not had room since. */
+  let shortageTold = false;
+  /** Asks the storage whether a new request may come in, before anything of it is recorded. */
+  async function admit(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget"> {
+    const verdict = await storage.admit(
+      estimateJobBytes({
+        inputBytes,
+        pictures: 1,
+        sizes: config.defaultSizes,
+        imageScale: deps.renderer.imageScale,
+      }),
+    );
+    if (verdict.ok) {
+      shortageTold = false;
+      return "ok";
+    }
+    if (verdict.reason === "over_budget") return verdict.reason;
+    log.warn("the data disk is nearly full: new requests are refused", {
+      freeBytes: verdict.freeBytes,
+      minFreeBytes: verdict.minFreeBytes,
+    });
+    if (!shortageTold) {
+      shortageTold = true;
+      for (const adminId of config.adminIds) {
+        try {
+          await bot.api.sendMessage(adminId, M.diskFullAdmins(verdict.freeBytes, verdict.minFreeBytes));
+        } catch (error) {
+          log.warn("an admin could not be told that the disk is nearly full", { adminId, error });
+        }
+      }
+    }
+    return verdict.reason;
+  }
+
   registerIntake(
     bot,
     { ...deps, track },
-    { ready: (jobId) => engine.accept(jobId), text: textRouter(deps, engine) },
+    { ready: (jobId) => engine.accept(jobId), text: textRouter(deps, engine), admit },
   );
 
   // A button nothing above knows is one of an older version, or not one of the bot's.
   bot.on("callback_query", (ctx) => ctx.answerCallbackQuery({ text: M.stale }));
+
+  // ----- the disk: a sweep at start and every hour after
+  let sweeping = false;
+  let cancelSweep: (() => void) | undefined;
+  async function sweep(): Promise<void> {
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      const { expired, evicted } = await storage.sweep();
+      if (expired.length + evicted.length > 0) log.info("the disk was swept", { expired, evicted });
+    } catch (error) {
+      log.error("the disk could not be swept", { error });
+    } finally {
+      sweeping = false;
+    }
+  }
+  function sweepHourly(): void {
+    cancelSweep = clock.after(SWEEP_EVERY_MS, () => {
+      track(sweep());
+      sweepHourly();
+    });
+  }
 
   bot.catch((failure) => {
     log.error("an update could not be handled", {
@@ -162,6 +231,8 @@ export function createApp(deps: AppDeps): App {
     async start() {
       await bot.init();
       await publishCommands(bot.api, config.adminIds, log);
+      await sweep();
+      sweepHourly();
       await new Promise<void>((resolve, reject) => {
         polling = bot.start({
           allowed_updates: ["message", "callback_query"],
@@ -172,6 +243,8 @@ export function createApp(deps: AppDeps): App {
       log.info("the bot is listening", { username: bot.botInfo.username });
     },
     async stop() {
+      cancelSweep?.();
+      cancelSweep = undefined;
       await bot.stop();
       await polling?.catch((error: unknown) => log.error("polling ended with an error", { error }));
       await settled();

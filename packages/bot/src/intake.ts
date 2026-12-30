@@ -13,6 +13,8 @@ export interface IntakeHooks {
   ready(jobId: number): void | Promise<void>;
   /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
   text(ctx: Context, text: string): Promise<boolean>;
+  /** Whether the disk has room for a new request whose first file is this large. */
+  admit(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget">;
 }
 
 /** A request holds as many pictures as an album does. */
@@ -82,6 +84,8 @@ interface Album {
   others: number;
   /** A picture of it was turned away, and its sender was told why. */
   refused: boolean;
+  /** The disk had no room for it: the rest of it is turned away without another word. */
+  noRoom: boolean;
   cancel(): void;
 }
 
@@ -164,12 +168,15 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     return { ...job, editorText: text };
   }
 
-  /** Records a picture in its job. Gives the job's number, or nothing when the picture was not taken. */
+  /**
+   * Records a picture in its job. Gives the job's number; nothing when the picture was not
+   * taken; "no_room" when it would have begun a request the disk has no room for.
+   */
   async function takePicture(
     ctx: Context,
     msg: Message,
     picture: Incoming & { kind: "image" },
-  ): Promise<number | undefined> {
+  ): Promise<number | "no_room" | undefined> {
     const chatId = msg.chat.id;
     const groupId = msg.media_group_id;
     let job: JobRow | undefined;
@@ -189,6 +196,14 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       if (job !== undefined && store.listMedia(job.id).length >= MAX_MEDIA) {
         await ctx.reply(M.tooMany(MAX_MEDIA));
         return undefined;
+      }
+      if (job === undefined) {
+        // Asked before anything of the request is recorded: a refused request leaves no trace.
+        const room = await hooks.admit(picture.bytes ?? 0);
+        if (room !== "ok") {
+          await ctx.reply(room === "disk_guard" ? M.diskFull : M.noRoom);
+          return "no_room";
+        }
       }
       job ??= store.createJob({
         ownerId: msg.from?.id ?? chatId,
@@ -243,7 +258,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         return;
       }
       const jobId = await takePicture(ctx, msg, incoming);
-      if (jobId !== undefined) await settle(jobId);
+      if (typeof jobId === "number") await settle(jobId);
       return;
     }
 
@@ -254,6 +269,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       videos: 0,
       others: 0,
       refused: false,
+      noRoom: false,
       cancel: () => {},
     };
     albums.set(key, album);
@@ -261,10 +277,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     album.cancel = clock.after(config.albumWaitMs, () => deps.track(albumDone(key)));
     if (incoming.kind === "video") album.videos += 1;
     else if (incoming.kind === "other") album.others += 1;
-    else {
+    else if (!album.noRoom) {
       const jobId = await takePicture(ctx, msg, incoming);
-      if (jobId === undefined) album.refused = true;
-      else album.jobId = jobId;
+      if (jobId === "no_room") album.noRoom = true;
+      if (typeof jobId === "number") album.jobId = jobId;
+      else album.refused = true;
     }
   }
 

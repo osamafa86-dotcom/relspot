@@ -65,6 +65,12 @@ const ORDINALS = [
 /** A place in a line, counted from one. */
 const ordinal = (place: number): string => ORDINALS[place - 1] ?? `رقم ${place}`;
 
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
+/** A number of bytes as people read it. */
+const size = (bytes: number): string =>
+  bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / MB)} MB`;
+
 /** A number of files, as Arabic counts them. */
 const fileCount = (n: number): string =>
   n === 1 ? "ملف واحد" : n === 2 ? "ملفان" : n <= 10 ? `${n} ملفات` : `${n} ملفاً`;
@@ -160,6 +166,13 @@ export const M = {
     delivery: (jobId: number): string =>
       `الطلب #${jobId}: تعذّر إكمال إرسال الملفات. ما وصل منها سليم، والزر يرسل الباقي.`,
   },
+
+  // ----- the disk
+  noRoom:
+    "لا تتوفر الآن مساحة كافية لهذا الطلب على الخادم. أعد إرساله بعد انتهاء الطلبات الجارية، وإن تكرر فأخبر المسؤول.",
+  diskFull: "مساحة التخزين على الخادم شبه ممتلئة، فلا أستطيع استلام طلبات جديدة الآن. أُبلغ المسؤولون.",
+  diskFullAdmins: (freeBytes: number, minFreeBytes: number): string =>
+    `تنبيه: المساحة الحرة على قرص البيانات ${size(freeBytes)}، وهي دون الحد الأدنى ${size(minFreeBytes)}. توقّف استلام الطلبات الجديدة إلى أن تتوفر مساحة.`,
 
   // ----- the commands
   /** What Telegram's menu says beside each command. */
