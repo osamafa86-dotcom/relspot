@@ -51,20 +51,28 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let app: App | undefined;
+  let asked = false;
+  // The work in hand is finished first; a second signal meanwhile changes nothing.
+  const end = (): void => {
+    asked = true;
+    // Still starting: the start is finished first, then this is called again.
+    if (app === undefined) return;
+    app.stop().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        console.error(error);
+        process.exit(1);
+      },
+    );
+  };
+  // Before the start, not after it: a signal that finds no handler ends the process at once,
+  // with the database and the browser open.
+  process.on("SIGINT", end);
+  process.on("SIGTERM", end);
   try {
-    const app = await run(process.env);
-    // The work in hand is finished first; a second signal meanwhile changes nothing.
-    const end = (): void => {
-      app.stop().then(
-        () => process.exit(0),
-        (error: unknown) => {
-          console.error(error);
-          process.exit(1);
-        },
-      );
-    };
-    process.on("SIGINT", end);
-    process.on("SIGTERM", end);
+    app = await run(process.env);
+    if (asked) end();
   } catch (error) {
     // A setting that is missing or wrong is said in one line, not as a crash.
     if (error instanceof BotConfigError || error instanceof ConfigError || error instanceof BrandError) {

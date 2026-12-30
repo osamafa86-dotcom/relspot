@@ -6,6 +6,11 @@ export interface TelegramServer {
   apiRoot: string;
   /** Every call the bot made, in order. */
   calls: { method: string; payload: Record<string, unknown> }[];
+  /**
+   * Keeps the next call to `method` unanswered until `release()`. `reached` resolves when
+   * that call has come in: the bot is then waiting inside it.
+   */
+  hold(method: string): { reached: Promise<void>; release(): void };
   close(): Promise<void>;
 }
 
@@ -16,6 +21,7 @@ export interface TelegramServer {
 export async function telegramServer(): Promise<TelegramServer> {
   const calls: TelegramServer["calls"] = [];
   let messageId = 0;
+  const holds = new Map<string, { reached: () => void; released: Promise<void> }>();
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -28,9 +34,14 @@ export async function telegramServer(): Promise<TelegramServer> {
         // A call without a readable body is answered like one without a body.
       }
       calls.push({ method, payload });
+      const held = holds.get(method);
+      holds.delete(method);
+      held?.reached();
       const reply = (result: unknown): void => {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, result }));
+        void (held?.released ?? Promise.resolve()).then(() => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result }));
+        });
       };
       switch (method) {
         case "getMe":
@@ -68,6 +79,18 @@ export async function telegramServer(): Promise<TelegramServer> {
   return {
     apiRoot: `http://127.0.0.1:${port}`,
     calls,
+    hold(method) {
+      let reached = (): void => {};
+      let release = (): void => {};
+      const arrived = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      holds.set(method, { reached, released });
+      return { reached: arrived, release };
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

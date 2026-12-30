@@ -120,4 +120,20 @@ describe("the entry point, run directly", () => {
     expect(bot.out.stdout).not.toContain(TOKEN);
     expect(bot.out.stderr).toBe("");
   });
+
+  it("stops cleanly when the signal comes while it is still starting", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    // The first thing a start does is ask Telegram who the bot is. The answer is kept back,
+    // so the signal finds a bot that has opened its database and browser and listens to nothing yet.
+    const whoAmI = telegram.hold("getMe");
+    const bot = launch(settings(dataDir, telegram.apiRoot));
+    await whoAmI.reached;
+    bot.child.kill("SIGTERM");
+    whoAmI.release();
+    expect(await bot.exited).toBe(0);
+    expect(bot.out.stdout).toContain("the bot stopped");
+    expect(bot.out.stderr).toBe("");
+  });
 });
