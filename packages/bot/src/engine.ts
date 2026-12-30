@@ -27,7 +27,7 @@ import { type Draft, draftSchema } from "./claude/schemas.ts";
 import { StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
 import { buildJobSpec } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
-import { type JobState, MOVES, type Stage } from "./job-states.ts";
+import { FINISHED, type JobState, MOVES, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
@@ -138,6 +138,8 @@ class Stop extends Error {
   }
 }
 
+/** The finished states a job can be opened again from. */
+const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
 
 /** Only the engine writes these notes, so they are read back as they were written. */
@@ -357,6 +359,37 @@ export class JobEngine {
     // The texts are written while the files render.
     this.#writeTexts(job);
     await this.#enqueued(jobId, "final");
+    return "queued";
+  }
+
+  /** A finished job can be opened again while it has a design and its media. */
+  reopenable(job: JobRow): boolean {
+    return REOPENABLE.includes(job.state) && job.mediaDeletedAt === null && this.#design(job) !== undefined;
+  }
+
+  /**
+   * [إعادة فتح]: a finished job gets a new round. Its last design is previewed again, and
+   * can be edited and approved like any preview; what the earlier rounds delivered stays
+   * on record.
+   */
+  async reopen(jobId: number, by: number): Promise<"queued" | "media_gone" | "not_finished"> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined || !REOPENABLE.includes(job.state) || this.#design(job) === undefined) {
+      return "not_finished";
+    }
+    if (job.mediaDeletedAt !== null) return "media_gone";
+    const round = job.round + 1;
+    const moved = store.moveJob(
+      jobId,
+      job.state,
+      "preview_queued",
+      { actor: `user:${by}`, now: clock.now(), note: "reopened", data: { round } },
+      // The new round reports in messages of its own.
+      { round, failure: null, pending: null, receiptMessageId: null, statusMessageId: null },
+    );
+    if (!moved) return "not_finished";
+    await this.#enqueued(jobId, "preview");
     return "queued";
   }
 

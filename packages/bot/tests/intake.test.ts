@@ -329,11 +329,11 @@ describe("what is not a picture", () => {
     expect(said()).toEqual([M.unsupportedKind]);
   });
 
-  it("does not take a command it does not know for a text", async () => {
+  it("does not take a command it does not know for a text: it answers with the help", async () => {
     const { tg, store, said, ready } = await setup();
     await tg.photo(editor, { file: photo });
     await tg.text(editor, "/nosuch");
-    expect(said().at(-1)).toBe(M.unknownCommand);
+    expect(said().at(-1)).toBe(M.help);
     expect(ready).toEqual([]);
     expect(store.getJob(1)?.state).toBe("collecting");
   });

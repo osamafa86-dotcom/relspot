@@ -270,7 +270,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   async function onText(ctx: Context, msg: Message, raw: string): Promise<void> {
     if (raw.startsWith("/")) {
-      await ctx.reply(M.unknownCommand);
+      // The commands the bot knows were handled before this: the help lists them.
+      await ctx.reply(M.help);
       return;
     }
     const text = raw.trim();

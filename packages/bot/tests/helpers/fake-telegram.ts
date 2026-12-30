@@ -302,6 +302,16 @@ export class FakeTelegram {
           from: this.botInfo,
           ...(shown?.text !== undefined ? { text: shown.text } : {}),
           ...(shown?.caption !== undefined ? { caption: shown.caption } : {}),
+          // Telegram sends the keyboard the message has now along with a press.
+          ...(shown !== undefined && shown.buttons.length > 0
+            ? {
+                reply_markup: {
+                  inline_keyboard: shown.buttons.map((row) =>
+                    row.map((button) => ({ text: button.label, callback_data: button.data })),
+                  ),
+                },
+              }
+            : {}),
         },
       },
     } as unknown as Update);

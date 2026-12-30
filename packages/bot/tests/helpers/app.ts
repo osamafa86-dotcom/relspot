@@ -52,6 +52,7 @@ export async function makeApp(
       RELSPOT_BOT_TOKEN: tg.token,
       RELSPOT_ADMIN_IDS: `${admin.id},${admin2.id}`,
       RELSPOT_DATA_DIR: dataDir,
+      RELSPOT_TIME_ZONE: "UTC",
       ...opts.env,
     },
     { renderConcurrency: 2 },

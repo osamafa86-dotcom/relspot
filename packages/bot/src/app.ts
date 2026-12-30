@@ -7,6 +7,7 @@ import { registerAccess } from "./access.ts";
 import { registerJobActions, textRouter } from "./actions.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
+import { publishCommands, registerCommands } from "./commands.ts";
 import type { BotConfig } from "./config.ts";
 import { JobEngine } from "./engine.ts";
 import { registerIntake } from "./intake.ts";
@@ -132,6 +133,7 @@ export function createApp(deps: AppDeps): App {
     log.warn("the style guide could not be read: the platform texts are written without it", { error });
   }
   const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice });
+  registerCommands(bot, deps, engine);
   registerJobActions(bot, deps, engine);
 
   // After the commands and the buttons: it takes every message nothing above answered.
@@ -159,6 +161,7 @@ export function createApp(deps: AppDeps): App {
     settled,
     async start() {
       await bot.init();
+      await publishCommands(bot.api, config.adminIds, log);
       await new Promise<void>((resolve, reject) => {
         polling = bot.start({
           allowed_updates: ["message", "callback_query"],

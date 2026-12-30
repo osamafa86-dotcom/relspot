@@ -1,4 +1,4 @@
-import type { Bot } from "grammy";
+import type { Bot, Context } from "grammy";
 import type { AppDeps } from "./app.ts";
 import type { JobEngine, Said } from "./engine.ts";
 import type { IntakeHooks } from "./intake.ts";
@@ -10,7 +10,30 @@ import { M } from "./messages.ts";
  * button whose moment has passed is answered "no longer valid" and changes nothing.
  */
 export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): void {
-  const { store, config } = deps;
+  const { store, config, log } = deps;
+
+  /**
+   * A button of a list (/history, /cancel) that has done its work goes, and the rest of
+   * the list stays. A job's own messages are left alone: the engine redraws those.
+   */
+  async function dropPressed(ctx: Context): Promise<void> {
+    const message = ctx.callbackQuery?.message;
+    if (message === undefined || !("reply_markup" in message)) return;
+    if (store.jobOfMessage(message.chat.id, message.message_id) !== undefined) return;
+    const rows = message.reply_markup?.inline_keyboard ?? [];
+    const left = rows
+      .map((row) =>
+        row.filter(
+          (button) => !("callback_data" in button) || button.callback_data !== ctx.callbackQuery?.data,
+        ),
+      )
+      .filter((row) => row.length > 0);
+    try {
+      await ctx.editMessageReplyMarkup(left.length > 0 ? { reply_markup: { inline_keyboard: left } } : {});
+    } catch (error) {
+      log.warn("a used button could not be removed", { messageId: message.message_id, error });
+    }
+  }
 
   // The button under a platform's text only carries its label.
   bot.callbackQuery("n", (ctx) => ctx.answerCallbackQuery());
@@ -61,7 +84,19 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
         break;
       case "cancel":
         done = await engine.cancel(jobId, by);
+        if (done) await dropPressed(ctx);
         break;
+      case "reopen": {
+        const outcome = await engine.reopen(jobId, by);
+        if (outcome === "media_gone") {
+          await ctx.answerCallbackQuery({ text: M.mediaGone });
+          await dropPressed(ctx);
+          return;
+        }
+        done = outcome === "queued";
+        if (done) await dropPressed(ctx);
+        break;
+      }
       case "retry":
         done = await engine.retry(jobId, by);
         break;

@@ -1,3 +1,5 @@
+import type { JobState } from "./job-states.ts";
+
 /**
  * Everything an editor or an admin reads, in one place. The button labels are fixed by the
  * design; the rest is wording.
@@ -47,6 +49,21 @@ const described = (head: string[], design: Design): string => {
   );
   return [first.join(" · "), ...lines].join("\n");
 };
+
+const ORDINALS = [
+  "الأول",
+  "الثاني",
+  "الثالث",
+  "الرابع",
+  "الخامس",
+  "السادس",
+  "السابع",
+  "الثامن",
+  "التاسع",
+  "العاشر",
+];
+/** A place in a line, counted from one. */
+const ordinal = (place: number): string => ORDINALS[place - 1] ?? `رقم ${place}`;
 
 /** A number of files, as Arabic counts them. */
 const fileCount = (n: number): string =>
@@ -99,7 +116,6 @@ export const M = {
   videoSkipped: (count: number): string =>
     `تجاوزتُ مقاطع الفيديو في الألبوم (${count}): الفيديو يُدعم في نسخة لاحقة.`,
   filesSkipped: (count: number): string => `تجاوزتُ ملفات في الألبوم ليست صوراً (${count}).`,
-  unknownCommand: "أمر غير معروف. أرسل /help للشرح.",
 
   // ----- understanding and the proposal
   receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
@@ -144,6 +160,67 @@ export const M = {
     delivery: (jobId: number): string =>
       `الطلب #${jobId}: تعذّر إكمال إرسال الملفات. ما وصل منها سليم، والزر يرسل الباقي.`,
   },
+
+  // ----- the commands
+  /** What Telegram's menu says beside each command. */
+  commands: {
+    start: "بدء الاستخدام",
+    help: "شرح الاستخدام",
+    templates: "القوالب المتاحة",
+    status: "الطلبات الجارية",
+    history: "آخر طلباتي",
+    cancel: "إلغاء طلب جارٍ",
+    users: "المصرّح لهم",
+  },
+  /** Under a template's picture. Telegram takes a caption of 1024 characters. */
+  templateCaption: (name: string, description: string): string => {
+    const caption = `«${name}» — ${description}`;
+    return caption.length > 1024 ? `${caption.slice(0, 1023)}…` : caption;
+  },
+  noTemplates: "لا قوالب متاحة الآن.",
+  /** Where a job stands, in a list. Worded for whoever reads the list: the owner or an admin. */
+  state: {
+    collecting: "أستلم المواد",
+    understanding: "أقرأ الطلب",
+    asking: "بانتظار الإجابة عن سؤال",
+    proposed: "بانتظار القرار على المقترح",
+    preview_queued: "ينتظر دوره للمعاينة",
+    previewing: "أجهّز المعاينة",
+    preview_ready: "المعاينة جاهزة بانتظار الاعتماد",
+    editing: "أطبّق التعديل",
+    final_queued: "ينتظر دوره للإخراج النهائي",
+    rendering_final: "الإخراج النهائي",
+    delivering: "أرسل الملفات",
+    delivered: "سُلّم",
+    failed: "تعذّر",
+    cancelled: "أُلغي",
+    expired: "انتهت مهلته",
+  } satisfies Record<JobState, string>,
+  noRunning: "لا طلبات جارية الآن.",
+  statusHead: "الطلبات الجارية:",
+  /** `place` counts from one among the jobs waiting for a render; `owner` is given in an admin's list. */
+  statusLine: (line: { jobId: number; state: JobState; place?: number; owner?: string }): string =>
+    [
+      `#${line.jobId}`,
+      ...(line.owner === undefined ? [] : [short(line.owner)]),
+      M.state[line.state],
+      ...(line.place === undefined ? [] : [`${ordinal(line.place)} في الطابور`]),
+    ].join(" · "),
+  andMore: (hidden: number): string => `… و${hidden} أخرى`,
+  noHistory: "لا طلبات سابقة بعد.",
+  historyHead: "آخر طلباتك:",
+  historyLine: (line: { jobId: number; state: JobState; date: string; template?: string }): string =>
+    [
+      `#${line.jobId}`,
+      line.template === undefined ? "—" : `«${line.template}»`,
+      M.state[line.state],
+      line.date,
+    ].join(" · "),
+  reopenButton: (jobId: number): string => `${B.reopen} #${jobId}`,
+  cancelButton: (jobId: number): string => `${B.cancel} #${jobId}`,
+  chooseCancel: "أيّ طلب تريد إلغاءه؟",
+  nothingToCancel: "لا طلب جارٍ لإلغائه.",
+  mediaGone: "حُذفت مواد هذا الطلب بعد انتهاء مدة حفظها، فلا يمكن فتحه من جديد. أرسله طلباً جديداً.",
 
   // ----- the finals
   finalWorking: (jobId: number): string => `الطلب #${jobId} · اعتُمد · أجهّز الملفات النهائية…`,

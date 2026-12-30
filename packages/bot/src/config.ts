@@ -40,6 +40,8 @@ export interface BotConfig {
   fitAttempts: number;
   /** How many jobs render at the same time. */
   queueSlots: number;
+  /** The time zone the editors read dates in. */
+  timeZone: string;
   /** Longer edge of the snapshot Claude sees of each picture. */
   snapshotEdge: number;
   storage: {
@@ -143,6 +145,15 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     },
   );
 
+  const timeZone = text(env, "RELSPOT_TIME_ZONE") ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone });
+  } catch {
+    throw new BotConfigError(
+      `RELSPOT_TIME_ZONE must be a time zone such as Asia/Riyadh or Europe/Istanbul, got "${timeZone}"`,
+    );
+  }
+
   const config: BotConfig = {
     token,
     adminIds,
@@ -167,6 +178,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     albumWaitMs: integer(env, "RELSPOT_ALBUM_WAIT_MS", 1500, 100),
     fitAttempts: integer(env, "RELSPOT_FIT_ATTEMPTS", 2, 0),
     queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", machine.renderConcurrency, 1),
+    timeZone,
     snapshotEdge: integer(env, "RELSPOT_SNAPSHOT_EDGE", 1568, 256),
     storage: {
       budgetPct: integer(env, "RELSPOT_DISK_BUDGET_PCT", 70, 1, 100),
