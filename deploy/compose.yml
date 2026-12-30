@@ -1,0 +1,98 @@
+# The stack: the bot, which talks to Telegram and to the provider, and the renderer, which
+# draws and has no way out. It publishes no port and shares no network with anything else.
+#
+# These values come from whoever runs it (deploy/relspot.sh), never from this file:
+#   RELSPOT_BUILD       the image to run (relspot:<build>)
+#   RELSPOT_HOST_DATA   the folder on the server that holds the stack's data
+#   RELSPOT_ENV_FILE    the server's settings file (see env.example)
+#   RELSPOT_TG_API_TAG  the image of Telegram's own server, when that is used
+# Every other ${...} is a line of that settings file, given as compose's --env-file.
+name: relspot
+
+x-service: &service
+  image: relspot:${RELSPOT_BUILD:?RELSPOT_BUILD is not set}
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:mode=1777,size=${RELSPOT_TMP_SIZE:-2g}
+  logging:
+    driver: json-file
+    options:
+      max-size: ${RELSPOT_LOG_MAX_SIZE:-20m}
+      max-file: "${RELSPOT_LOG_MAX_FILES:-5}"
+
+services:
+  renderer:
+    <<: *service
+    command: ["node", "packages/renderer/src/serve.ts"]
+    networks: [internal]
+    volumes:
+      - ${RELSPOT_HOST_DATA:?RELSPOT_HOST_DATA is not set}/bot:/data
+    # The renderer's own settings, each by its name. It is given no settings file: no
+    # token and no key reaches it.
+    environment:
+      RELSPOT_DATA_DIR: /data
+      RELSPOT_RENDERER_HOST: 0.0.0.0
+      RELSPOT_RENDERER_PORT: "8080"
+      RELSPOT_RENDER_CONCURRENCY: ${RELSPOT_RENDER_CONCURRENCY:-}
+      RELSPOT_IMAGE_SCALE: ${RELSPOT_IMAGE_SCALE:-}
+      RELSPOT_IMAGE_FORMAT: ${RELSPOT_IMAGE_FORMAT:-}
+      RELSPOT_JPEG_QUALITY: ${RELSPOT_JPEG_QUALITY:-}
+      RELSPOT_MAX_INPUT_EDGE: ${RELSPOT_MAX_INPUT_EDGE:-}
+      RELSPOT_MAX_INPUT_PIXELS: ${RELSPOT_MAX_INPUT_PIXELS:-}
+      RELSPOT_MEDIA_TIMEOUT_MS: ${RELSPOT_MEDIA_TIMEOUT_MS:-}
+      RELSPOT_PAGE_TIMEOUT_MS: ${RELSPOT_PAGE_TIMEOUT_MS:-}
+      RELSPOT_TEMPLATE_MAX_FILES: ${RELSPOT_TEMPLATE_MAX_FILES:-}
+      RELSPOT_TEMPLATE_MAX_MB: ${RELSPOT_TEMPLATE_MAX_MB:-}
+      RELSPOT_TEMPLATE_ROOTS: ${RELSPOT_TEMPLATE_ROOTS:-}
+      RELSPOT_BRAND_DIR: ${RELSPOT_BRAND_DIR:-}
+      RELSPOT_SHARED_DIR: ${RELSPOT_SHARED_DIR:-}
+      RELSPOT_CHROMIUM_PATH: ${RELSPOT_CHROMIUM_PATH:-}
+    healthcheck:
+      test: ["CMD", "node", "packages/renderer/src/serve.ts", "--check"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    # 0 is no limit. With a limit, the renderer derives how many renders run at once and
+    # how large a picture may be from the limit, not from the machine.
+    cpus: ${RELSPOT_RENDERER_CPUS:-0}
+    mem_limit: ${RELSPOT_RENDERER_MEMORY:-0}
+    shm_size: ${RELSPOT_RENDERER_SHM:-1gb}
+
+  bot:
+    <<: *service
+    networks: [internal, egress]
+    volumes:
+      - ${RELSPOT_HOST_DATA:?RELSPOT_HOST_DATA is not set}/bot:/data
+    env_file:
+      - ${RELSPOT_ENV_FILE:?RELSPOT_ENV_FILE is not set}
+    environment:
+      RELSPOT_DATA_DIR: /data
+      RELSPOT_RENDERER_URL: http://renderer:8080
+      RELSPOT_HEARTBEAT_FILE: /tmp/relspot-bot.heartbeat
+      # The keys of Telegram's own server are for that server alone.
+      TELEGRAM_API_ID: ""
+      TELEGRAM_API_HASH: ""
+    healthcheck:
+      test: ["CMD", "node", "packages/bot/src/health.ts"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      renderer:
+        condition: service_healthy
+    # A stop lets the renders that are running finish.
+    stop_grace_period: ${RELSPOT_STOP_GRACE:-15m}
+    cpus: ${RELSPOT_BOT_CPUS:-0}
+    mem_limit: ${RELSPOT_BOT_MEMORY:-0}
+
+networks:
+  # Between the services only: nothing on it reaches the internet.
+  internal:
+    internal: true
+  egress: {}

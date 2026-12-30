@@ -1,0 +1,54 @@
+# Added to compose.yml when the settings file says RELSPOT_TELEGRAM_SERVER=local: Telegram's
+# own Bot API server runs beside the bot, and the bot receives files up to 2 GB through it.
+# It needs the api_id and api_hash of an application registered at my.telegram.org.
+services:
+  tg-api:
+    # Named after what it was built from, not after the bot's build: a deploy that does
+    # not change the server leaves it running.
+    image: relspot-tg-api:${RELSPOT_TG_API_TAG:?RELSPOT_TG_API_TAG is not set}
+    user: "10001:10001"
+    command: ["--local", "--dir=/tg-api", "--temp-dir=/tmp", "--http-port=8081"]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777,size=${RELSPOT_TMP_SIZE:-2g}
+    logging:
+      driver: json-file
+      options:
+        max-size: ${RELSPOT_LOG_MAX_SIZE:-20m}
+        max-file: "${RELSPOT_LOG_MAX_FILES:-5}"
+    # The bot reaches it on a network of their own; the renderer is not on it.
+    networks: [telegram, egress]
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?TELEGRAM_API_ID is not set}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?TELEGRAM_API_HASH is not set}
+    volumes:
+      - ${RELSPOT_HOST_DATA:?RELSPOT_HOST_DATA is not set}/tg-api:/tg-api
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    cpus: ${RELSPOT_TG_API_CPUS:-0}
+    mem_limit: ${RELSPOT_TG_API_MEMORY:-0}
+
+  bot:
+    networks: [telegram]
+    environment:
+      RELSPOT_TG_API_ROOT: http://tg-api:8081
+      # The server names the files it received by their path on its own disk: the bot
+      # sees the same folder at the same path, and cannot change it.
+      RELSPOT_TG_FILES_DIR: /tg-api
+    volumes:
+      - ${RELSPOT_HOST_DATA:?RELSPOT_HOST_DATA is not set}/tg-api:/tg-api:ro
+    depends_on:
+      tg-api:
+        condition: service_healthy
+
+networks:
+  telegram:
+    internal: true

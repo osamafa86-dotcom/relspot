@@ -1,0 +1,9 @@
+*
+# What the image is built from, and nothing else of the working folder.
+!package.json
+!package-lock.json
+!packages
+!brand
+!templates
+packages/*/tests
+**/node_modules
