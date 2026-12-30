@@ -1,0 +1,119 @@
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { BotConfigError, loadBotConfig } from "../src/config.ts";
+
+const base = { RELSPOT_BOT_TOKEN: "123:ABC", RELSPOT_ADMIN_IDS: "12, 34" };
+const load = (env: Record<string, string> = {}, machine = { renderConcurrency: 3 }) =>
+  loadBotConfig({ ...base, ...env }, machine);
+const bad = (env: Record<string, string>): string => {
+  try {
+    load(env);
+    return "";
+  } catch (error) {
+    if (!(error instanceof BotConfigError)) throw error;
+    return error.message;
+  }
+};
+
+describe("loadBotConfig", () => {
+  it("reads the token and the admins, and fills every other setting with its default", () => {
+    const config = load();
+    expect(config).toMatchObject({
+      token: "123:ABC",
+      adminIds: [12, 34],
+      telegram: { apiRoot: "https://api.telegram.org" },
+      defaultSizes: ["9:16", "1:1"],
+      pendingTextMs: 600_000,
+      albumWaitMs: 1500,
+      fitAttempts: 2,
+      queueSlots: 3,
+      snapshotEdge: 1568,
+      claude: {
+        models: { understand: "claude-opus-5-6", edit: "claude-opus-5-6", texts: "claude-opus-5-6" },
+        effort: { understand: "high", edit: "high", texts: "high" },
+        timeoutMs: 120_000,
+      },
+      storage: { budgetPct: 70, retentionDays: 30 },
+    });
+    expect(config.platforms.map((p) => p.id)).toEqual(["x", "instagram", "facebook", "telegram"]);
+    expect(config.telegram.filesDir).toBeUndefined();
+    expect(config.storage.minFreeBytes).toBeUndefined();
+    expect(path.isAbsolute(config.dataDir)).toBe(true);
+    expect(path.basename(config.dataDir)).toBe("data");
+  });
+
+  it("derives the queue's slots from the renderer and lets a setting fix them", () => {
+    expect(load({}, { renderConcurrency: 8 }).queueSlots).toBe(8);
+    expect(load({ RELSPOT_QUEUE_SLOTS: "2" }, { renderConcurrency: 8 }).queueSlots).toBe(2);
+    expect(bad({ RELSPOT_QUEUE_SLOTS: "0" })).toContain("RELSPOT_QUEUE_SLOTS");
+  });
+
+  it("takes every setting from the environment", () => {
+    const config = load({
+      RELSPOT_DATA_DIR: "/srv/relspot-data",
+      RELSPOT_TG_API_ROOT: "http://tg-api:8081/",
+      RELSPOT_TG_FILES_DIR: "/srv/tg-files",
+      RELSPOT_MODEL_UNDERSTAND: "claude-fable-5-2",
+      RELSPOT_EFFORT_TEXTS: "low",
+      RELSPOT_CLAUDE_TIMEOUT_MS: "300000",
+      RELSPOT_PLATFORMS: "telegram, x",
+      RELSPOT_DEFAULT_SIZES: "4:5,16:9",
+      RELSPOT_PENDING_TEXT_MINUTES: "3",
+      RELSPOT_ALBUM_WAIT_MS: "800",
+      RELSPOT_FIT_ATTEMPTS: "4",
+      RELSPOT_SNAPSHOT_EDGE: "1024",
+      RELSPOT_DISK_BUDGET_PCT: "50",
+      RELSPOT_RETENTION_DAYS: "7",
+      RELSPOT_MIN_FREE_MB: "2048",
+    });
+    expect(config).toMatchObject({
+      dataDir: "/srv/relspot-data",
+      telegram: { apiRoot: "http://tg-api:8081", filesDir: "/srv/tg-files" },
+      defaultSizes: ["4:5", "16:9"],
+      pendingTextMs: 180_000,
+      albumWaitMs: 800,
+      fitAttempts: 4,
+      snapshotEdge: 1024,
+      storage: { budgetPct: 50, retentionDays: 7, minFreeBytes: 2048 * 1024 * 1024 },
+    });
+    expect(config.claude.models.understand).toBe("claude-fable-5-2");
+    expect(config.claude.models.edit).toBe("claude-opus-5-6");
+    expect(config.claude.effort.texts).toBe("low");
+    expect(config.claude.timeoutMs).toBe(300_000);
+    expect(config.platforms.map((p) => p.id)).toEqual(["telegram", "x"]);
+  });
+
+  it("refuses a bad value by the name of its variable", () => {
+    expect(bad({ RELSPOT_BOT_TOKEN: "" })).toContain("RELSPOT_BOT_TOKEN");
+    expect(bad({ RELSPOT_BOT_TOKEN: "  " })).toContain("RELSPOT_BOT_TOKEN");
+    expect(bad({ RELSPOT_ADMIN_IDS: "12,abc" })).toContain("RELSPOT_ADMIN_IDS");
+    expect(bad({ RELSPOT_ADMIN_IDS: " " })).toContain("RELSPOT_ADMIN_IDS");
+    expect(bad({ RELSPOT_ADMIN_IDS: "12,-5" })).toContain("RELSPOT_ADMIN_IDS");
+    expect(bad({ RELSPOT_ADMIN_IDS: "12,1.5" })).toContain("RELSPOT_ADMIN_IDS");
+    expect(bad({ RELSPOT_DEFAULT_SIZES: "3:2" })).toContain("RELSPOT_DEFAULT_SIZES");
+    expect(bad({ RELSPOT_DEFAULT_SIZES: "," })).toContain("RELSPOT_DEFAULT_SIZES");
+    expect(bad({ RELSPOT_PLATFORMS: "x,myspace" })).toContain("myspace");
+    expect(bad({ RELSPOT_PLATFORMS: "x,myspace" })).toContain("RELSPOT_PLATFORMS");
+    expect(bad({ RELSPOT_EFFORT_EDIT: "extreme" })).toContain("RELSPOT_EFFORT_EDIT");
+    expect(bad({ RELSPOT_DISK_BUDGET_PCT: "0" })).toContain("RELSPOT_DISK_BUDGET_PCT");
+    expect(bad({ RELSPOT_DISK_BUDGET_PCT: "101" })).toContain("RELSPOT_DISK_BUDGET_PCT");
+    expect(bad({ RELSPOT_TG_API_ROOT: "tg-api:8081" })).toContain("RELSPOT_TG_API_ROOT");
+    expect(bad({ RELSPOT_PENDING_TEXT_MINUTES: "soon" })).toContain("RELSPOT_PENDING_TEXT_MINUTES");
+  });
+
+  it("drops repeated admins, sizes and platforms", () => {
+    const config = load({
+      RELSPOT_ADMIN_IDS: "12,12,34",
+      RELSPOT_DEFAULT_SIZES: "1:1,1:1",
+      RELSPOT_PLATFORMS: "x,x",
+    });
+    expect(config.adminIds).toEqual([12, 34]);
+    expect(config.defaultSizes).toEqual(["1:1"]);
+    expect(config.platforms.map((p) => p.id)).toEqual(["x"]);
+  });
+
+  it("never repeats the token in a refusal", () => {
+    expect(bad({ RELSPOT_ADMIN_IDS: "x" })).not.toContain("123:ABC");
+    expect(bad({ RELSPOT_BOT_TOKEN: "123:ABC", RELSPOT_QUEUE_SLOTS: "x" })).not.toContain("123:ABC");
+  });
+});

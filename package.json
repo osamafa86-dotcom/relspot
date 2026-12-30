@@ -11,7 +11,8 @@
   "scripts": {
     "check": "biome check . && tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "render": "tsx packages/renderer/src/cli.ts"
+    "render": "tsx packages/renderer/src/cli.ts",
+    "bot": "tsx packages/bot/src/main.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2",

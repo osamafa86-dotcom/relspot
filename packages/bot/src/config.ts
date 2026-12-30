@@ -1,0 +1,181 @@
+import path from "node:path";
+import { SIZE_IDS, type SizeId } from "@relspot/core";
+import { PLATFORMS, type Platform } from "./platforms.ts";
+
+/** The three things the bot asks Claude for. Each has its own model and effort setting. */
+export const CLAUDE_STEPS = ["understand", "edit", "texts"] as const;
+export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export interface BotConfig {
+  /** The bot's Telegram token. A secret: it never appears in a log line or an error message. */
+  token: string;
+  /** Telegram ids of the admins. They are always allowed and decide who else is. */
+  adminIds: number[];
+  /** Where the database and the jobs' files live. */
+  dataDir: string;
+  telegram: {
+    /** Root of the Bot API: Telegram's own, or a local Bot API server. */
+    apiRoot: string;
+    /** Set when a local Bot API server hands out paths on this disk: files are copied from under it. */
+    filesDir?: string;
+  };
+  claude: {
+    models: Record<ClaudeStep, string>;
+    effort: Record<ClaudeStep, Effort>;
+    /** The time one request to Claude may take. */
+    timeoutMs: number;
+  };
+  /** The platforms a delivery carries a post text for, in order. */
+  platforms: Platform[];
+  /** Sizes proposed when the editor names none. */
+  defaultSizes: SizeId[];
+  /** How long media sent without text waits for its text. */
+  pendingTextMs: number;
+  /** How long the bot waits for the rest of an album, or of a text Telegram split. */
+  albumWaitMs: number;
+  /** How many times the bot asks for a shorter text when it does not fit the design. */
+  fitAttempts: number;
+  /** How many jobs render at the same time. */
+  queueSlots: number;
+  /** Longer edge of the snapshot Claude sees of each picture. */
+  snapshotEdge: number;
+  storage: {
+    /** Share of the data disk the jobs' files may fill. */
+    budgetPct: number;
+    /** Days a finished job keeps its media. */
+    retentionDays: number;
+    /** Free space below which no new request is accepted. Unset means 5% of the disk. */
+    minFreeBytes?: number;
+  };
+}
+
+export class BotConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BotConfigError";
+  }
+}
+
+const MB = 1024 ** 2;
+const repoRoot = path.resolve(import.meta.dirname, "../../..");
+
+type Env = Record<string, string | undefined>;
+
+function text(env: Env, name: string): string | undefined {
+  const value = env[name]?.trim();
+  return value === undefined || value === "" ? undefined : value;
+}
+
+function integer(
+  env: Env,
+  name: string,
+  fallback: number,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
+  const raw = text(env, name);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    const range = max === Number.MAX_SAFE_INTEGER ? `${min} or more` : `from ${min} to ${max}`;
+    throw new BotConfigError(`${name} must be a whole number ${range}, got "${raw}"`);
+  }
+  return value;
+}
+
+/** A comma-separated list without its blanks and repeats. Undefined when the variable is unset. */
+function list(env: Env, name: string): string[] | undefined {
+  const raw = text(env, name);
+  if (raw === undefined) return undefined;
+  const items = raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+  if (items.length === 0) throw new BotConfigError(`${name} names nothing`);
+  return [...new Set(items)];
+}
+
+function perStep<T>(read: (suffix: string) => T): Record<ClaudeStep, T> {
+  return { understand: read("UNDERSTAND"), edit: read("EDIT"), texts: read("TEXTS") };
+}
+
+/**
+ * Builds the bot's settings from the environment. Every operational limit is a setting;
+ * `machine.renderConcurrency` is how many renders the renderer runs at once on this machine.
+ */
+export function loadBotConfig(env: Env, machine: { renderConcurrency: number }): BotConfig {
+  const token = text(env, "RELSPOT_BOT_TOKEN");
+  if (token === undefined) throw new BotConfigError("RELSPOT_BOT_TOKEN is not set");
+
+  const adminIds = (list(env, "RELSPOT_ADMIN_IDS") ?? []).map((raw) => {
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new BotConfigError(`RELSPOT_ADMIN_IDS must hold Telegram user ids, got "${raw}"`);
+    }
+    return id;
+  });
+  if (adminIds.length === 0) throw new BotConfigError("RELSPOT_ADMIN_IDS must name at least one admin");
+
+  const apiRoot = (text(env, "RELSPOT_TG_API_ROOT") ?? "https://api.telegram.org").replace(/\/+$/, "");
+  if (!/^https?:\/\/[^/]+/.test(apiRoot)) {
+    throw new BotConfigError("RELSPOT_TG_API_ROOT must be an http or https address");
+  }
+
+  const defaultSizes = (list(env, "RELSPOT_DEFAULT_SIZES") ?? ["9:16", "1:1"]).map((raw) => {
+    const size = SIZE_IDS.find((id) => id === raw);
+    if (size === undefined) {
+      throw new BotConfigError(`RELSPOT_DEFAULT_SIZES knows ${SIZE_IDS.join(", ")}, got "${raw}"`);
+    }
+    return size;
+  });
+
+  const platforms = (list(env, "RELSPOT_PLATFORMS") ?? ["x", "instagram", "facebook", "telegram"]).map(
+    (id) => {
+      const platform = PLATFORMS[id];
+      if (platform === undefined) {
+        const known = Object.keys(PLATFORMS).join(", ");
+        throw new BotConfigError(`RELSPOT_PLATFORMS knows ${known}, got "${id}"`);
+      }
+      return platform;
+    },
+  );
+
+  const config: BotConfig = {
+    token,
+    adminIds,
+    dataDir: path.resolve(text(env, "RELSPOT_DATA_DIR") ?? path.join(repoRoot, "data")),
+    telegram: { apiRoot },
+    claude: {
+      models: perStep((suffix) => text(env, `RELSPOT_MODEL_${suffix}`) ?? "claude-opus-5-6"),
+      effort: perStep((suffix) => {
+        const name = `RELSPOT_EFFORT_${suffix}`;
+        const raw = text(env, name) ?? "high";
+        const effort = EFFORTS.find((level) => level === raw);
+        if (effort === undefined) {
+          throw new BotConfigError(`${name} must be one of ${EFFORTS.join(", ")}, got "${raw}"`);
+        }
+        return effort;
+      }),
+      timeoutMs: integer(env, "RELSPOT_CLAUDE_TIMEOUT_MS", 120_000, 1000),
+    },
+    platforms,
+    defaultSizes,
+    pendingTextMs: integer(env, "RELSPOT_PENDING_TEXT_MINUTES", 10, 1) * 60_000,
+    albumWaitMs: integer(env, "RELSPOT_ALBUM_WAIT_MS", 1500, 100),
+    fitAttempts: integer(env, "RELSPOT_FIT_ATTEMPTS", 2, 0),
+    queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", machine.renderConcurrency, 1),
+    snapshotEdge: integer(env, "RELSPOT_SNAPSHOT_EDGE", 1568, 256),
+    storage: {
+      budgetPct: integer(env, "RELSPOT_DISK_BUDGET_PCT", 70, 1, 100),
+      retentionDays: integer(env, "RELSPOT_RETENTION_DAYS", 30, 1),
+    },
+  };
+  const filesDir = text(env, "RELSPOT_TG_FILES_DIR");
+  if (filesDir !== undefined) config.telegram.filesDir = path.resolve(filesDir);
+  const minFreeMb = text(env, "RELSPOT_MIN_FREE_MB");
+  if (minFreeMb !== undefined) config.storage.minFreeBytes = integer(env, "RELSPOT_MIN_FREE_MB", 0, 1) * MB;
+  return config;
+}
