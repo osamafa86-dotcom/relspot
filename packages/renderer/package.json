@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "bin": {
+    "relspot-render": "./src/cli.ts"
+  },
   "dependencies": {
     "@relspot/core": "*",
     "playwright": "1.63.0",
