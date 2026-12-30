@@ -12,6 +12,12 @@ expectTemplateFits("frame", [
   { name: "longest wide letters", fields: { caption: fill("m", 120) }, media: { main: "landscape" } },
   { name: "longest Arabic", lang: "ar", fields: { caption: fill("ع", 120) }, media: { main: "square" } },
   { name: "Arabic", lang: "ar", fields: { caption: TEXT.arShort }, media: { main: "landscape" } },
+  {
+    name: "Arabic that opens with a Latin name",
+    lang: "ar",
+    fields: { caption: "Reuters: صورة من موقع الحدث" },
+    media: { main: "landscape" },
+  },
   { name: "English", fields: { caption: TEXT.latin }, media: { main: "tiny" } },
   {
     name: "mixed scripts on plain bars",

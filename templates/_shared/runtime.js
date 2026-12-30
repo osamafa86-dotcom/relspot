@@ -7,6 +7,12 @@
   const report = { overflow: [], lowRes: [] };
   const TOLERANCE = 1;
   const RTL = /^(ar|he|fa|ur|ps|sd|ug|yi|dv|ckb)(-|$)/i;
+  const LETTER = /\p{L}/u;
+  /** Letters written right to left: Hebrew, Arabic and their relatives. */
+  const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+  const LTR_ISOLATE = "\u2066";
+  const RTL_ISOLATE = "\u2067";
+  const END_ISOLATE = "\u2069";
 
   window.RELSPOT_READY = false;
   window.RELSPOT_REPORT = () => report;
@@ -40,11 +46,33 @@
     for (const el of document.querySelectorAll("[data-if-not]")) if (present(el.dataset.ifNot)) el.remove();
   }
 
+  /**
+   * A field reads in the direction of the piece's language, so an Arabic sentence that opens
+   * with a Latin name still starts at the right. A line written wholly in the other direction
+   * is set apart by isolate marks: it keeps its own order and stays aligned with the page.
+   */
+  function directed(text) {
+    const pageRtl = root.dir === "rtl";
+    return text
+      .split("\n")
+      .map((line) => {
+        let rtl = false;
+        let ltr = false;
+        for (const letter of line) {
+          if (!LETTER.test(letter)) continue;
+          if (RTL_LETTER.test(letter)) rtl = true;
+          else ltr = true;
+        }
+        const followsPage = pageRtl ? rtl || !ltr : ltr || !rtl;
+        return followsPage ? line : `${pageRtl ? LTR_ISOLATE : RTL_ISOLATE}${line}${END_ISOLATE}`;
+      })
+      .join("\n");
+  }
+
   function fillFields() {
     for (const el of document.querySelectorAll("[data-field]")) {
       const value = data.fields[el.dataset.field];
-      el.textContent = value === undefined || value === null ? "" : String(value);
-      el.setAttribute("dir", "auto");
+      el.textContent = value === undefined || value === null ? "" : directed(String(value));
     }
   }
 

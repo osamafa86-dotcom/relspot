@@ -61,6 +61,18 @@ expectTemplateFits("news", [
     media: { main: "landscape" },
   },
   {
+    name: "Arabic that opens with Latin names",
+    lang: "ar",
+    fields: {
+      category: "AA",
+      headline: "Apple تكشف",
+      highlight: "iPhone 16 الجديد",
+      description: "WHO: الوزارة تعلن 1,250 حالة جديدة اليوم.",
+      source: "Reuters",
+    },
+    media: { main: "landscape" },
+  },
+  {
     name: "English",
     fields: { headline: TEXT.latin, source: "Source: agencies" },
     media: { main: "landscape" },
@@ -198,6 +210,46 @@ describe('template "news"', () => {
     expect(logo.x + logo.width).toBe(1080 - 72);
     const red = await box(o, '[data-field="highlight"]');
     expect(red.x + red.width).toBe(1080 - 72);
+  });
+
+  it("keeps an Arabic card right to left when its lines open with Latin names", async () => {
+    const o = await open({
+      lang: "ar",
+      fields: {
+        headline: "Apple تكشف",
+        description: "WHO: الوزارة تعلن 1,250 حالة جديدة اليوم.",
+        source: "Reuters (AA).",
+      },
+    });
+    const xOf = (selector: string, part: string) =>
+      o.page.locator(selector).evaluate((el, needle) => {
+        const node = el.firstChild as Text;
+        const at = node.data.indexOf(needle);
+        if (at < 0) throw new Error(`"${needle}" is not there`);
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + needle.length);
+        return range.getBoundingClientRect().x;
+      }, part);
+    // Arabic sentences start at the right even when their first word is Latin.
+    expect(await xOf('[data-field="headline"]', "Apple")).toBeGreaterThan(
+      await xOf('[data-field="headline"]', "تكشف"),
+    );
+    expect(await xOf('[data-field="description"]', "WHO")).toBeGreaterThan(
+      await xOf('[data-field="description"]', "الوزارة"),
+    );
+    // A wholly Latin line keeps its own order and sits against the right edge with the rest.
+    expect(await xOf('[data-field="source"]', ".")).toBeGreaterThan(
+      await xOf('[data-field="source"]', "Reuters"),
+    );
+    for (const selector of ['[data-field="headline"]', '[data-field="source"]']) {
+      const right = await o.page.locator(selector).evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().right;
+      });
+      expect(Math.abs(right - (1080 - 72)), selector).toBeLessThan(3);
+    }
   });
 
   it("keeps the whole picture when asked, on a blurred copy of it", async () => {

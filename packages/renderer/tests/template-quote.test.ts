@@ -38,6 +38,12 @@ expectTemplateFits("quote", [
     fields: { quote: TEXT.arShort, speaker: "فلان الفلاني", role: "وزير الصحة" },
     media: { portrait: "portrait" },
   },
+  {
+    name: "Arabic that opens with Latin names",
+    lang: "ar",
+    fields: { quote: "UNICEF تحذّر: الوضع يزداد سوءًا في 2026.", speaker: "Dr. أحمد", role: "WHO" },
+    media: { portrait: "portrait" },
+  },
   { name: "English", fields: { quote: TEXT.latin, speaker: "Jane Doe", role: "Minister of Health" } },
   { name: "mixed scripts", fields: { quote: TEXT.mixed, speaker: "فلان" }, media: { portrait: "tiny" } },
   {

@@ -89,19 +89,74 @@ const loadedFonts = (o: Opened) =>
 const shownText = (o: Opened, selector: string) =>
   // biome-ignore lint/performance/useDomNodeTextContent: the test is about the transformed text
   o.page.locator(selector).evaluate((e) => (e as HTMLElement).innerText);
+/** Where the given part of the headline's text is drawn: its left edge. */
+const xOf = (o: Opened, part: string) =>
+  headline(o).evaluate((el, needle) => {
+    const node = el.firstChild as Text;
+    const at = node.data.indexOf(needle);
+    if (at < 0) throw new Error(`"${needle}" is not in the headline`);
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + needle.length);
+    return range.getBoundingClientRect().x;
+  }, part);
+/** The left and right edges of the headline's text and of its box. */
+const edges = (o: Opened) =>
+  headline(o).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const text = range.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { text: { left: text.left, right: text.right }, box: { left: box.left, right: box.right } };
+  });
 const root = (o: Opened, attribute: string) =>
   o.page.evaluate((name) => document.documentElement.getAttribute(name), attribute);
 
 describe("fields", () => {
-  it("fills a field and lets its text choose the direction", async () => {
+  it("fills a field with its text, in the direction of the piece's language", async () => {
     const AR = "عنوان قصير";
-    const o = await open({ fields: { headline: AR } });
+    const o = await open({ lang: "ar", fields: { headline: AR } });
     expect(await headline(o).textContent()).toBe(AR);
-    expect(await headline(o).getAttribute("dir")).toBe("auto");
+    expect(await headline(o).getAttribute("dir")).toBeNull();
     expect(await headline(o).evaluate((e) => getComputedStyle(e).direction)).toBe("rtl");
 
     const latin = await open({ fields: { headline: "Latin headline" } });
+    expect(await headline(latin).textContent()).toBe("Latin headline");
     expect(await headline(latin).evaluate((e) => getComputedStyle(e).direction)).toBe("ltr");
+  });
+
+  it("keeps an Arabic sentence right to left when it opens with a Latin name", async () => {
+    const SENTENCE = "Apple تعلن iPhone";
+    const o = await open({ lang: "ar", fields: { headline: SENTENCE } });
+    expect(await headline(o).textContent()).toBe(SENTENCE);
+    // One line, read from the right: the first word is the rightmost, the last the leftmost.
+    expect(await xOf(o, "Apple")).toBeGreaterThan(await xOf(o, "تعلن"));
+    expect(await xOf(o, "تعلن")).toBeGreaterThan(await xOf(o, "iPhone"));
+    const { text, box } = await edges(o);
+    expect(Math.abs(text.right - box.right)).toBeLessThan(2);
+  });
+
+  it("keeps the order of a line written wholly in the other direction, aligned with the page", async () => {
+    const latin = await open({ lang: "ar", fields: { headline: "Reuters (AA)." } });
+    // Read left to right: the full stop ends the line on the right, the brackets face each other.
+    expect(await xOf(latin, ".")).toBeGreaterThan(await xOf(latin, "Reuters"));
+    expect(await xOf(latin, "(")).toBeLessThan(await xOf(latin, ")"));
+    // …but it sits where the rest of an Arabic card sits: against the right edge.
+    const onArabic = await edges(latin);
+    expect(Math.abs(onArabic.text.right - onArabic.box.right)).toBeLessThan(2);
+    expect(await headline(latin).evaluate((e) => getComputedStyle(e).direction)).toBe("rtl");
+
+    const arabic = await open({ fields: { headline: "مرحبا بكم!" } });
+    // Read right to left: the exclamation mark ends the line on the left.
+    expect(await xOf(arabic, "!")).toBeLessThan(await xOf(arabic, "مرحبا"));
+    const onLatin = await edges(arabic);
+    expect(Math.abs(onLatin.text.left - onLatin.box.left)).toBeLessThan(2);
+  });
+
+  it("decides the direction of each line of a field on its own", async () => {
+    const o = await open({ lang: "ar", fields: { headline: "السطر الأول\nSecond line.\n2026" } });
+    // The Latin line is set apart by an isolate; the Arabic line and the digits follow the page.
+    expect(await headline(o).textContent()).toBe("السطر الأول\n\u2066Second line.\u2069\n2026");
   });
 
   it("treats field text as text, never as markup", async () => {
