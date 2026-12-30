@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <div class="photo" data-slot="main"></div>
+    <img class="logo" data-logo="on-dark" alt="" />
+
+    <div class="card">
+      <div class="dim"></div>
+
+      <p class="chip rs-heading" data-if="category">
+        <span class="play"></span><span data-field="category"></span>
+      </p>
+      <!-- With neither a chip nor a highlight, the brand's red square marks the headline. -->
+      <div data-if-not="category"><div class="mark" data-if-not="highlight"></div></div>
+
+      <!-- Headline and highlight share one size and shrink together. -->
+      <div class="title rs-heading" data-fit="56,102" data-fit-1x1="52,92" data-fit-16x9="52,116">
+        <h1 class="headline"><span data-field="headline"></span></h1>
+        <p class="highlight" data-if="highlight"><span data-field="highlight"></span></p>
+      </div>
+
+      <p
+        class="description"
+        data-if="description"
+        data-field="description"
+        data-fit="26,34"
+        data-fit-16x9="26,38"
+      ></p>
+      <p class="source" data-if="source"><span data-field="source"></span></p>
+    </div>
+  </body>
+</html>

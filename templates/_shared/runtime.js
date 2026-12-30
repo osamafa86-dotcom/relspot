@@ -106,8 +106,10 @@
   /** Sets the largest whole font size in [min, max] at which the element holds its text. */
   function fitText() {
     for (const el of document.querySelectorAll("[data-fit]")) {
-      const [min, max] = el.dataset.fit.split(",").map(Number);
-      if (!(min > 0 && max >= min)) throw new Error(`data-fit="${el.dataset.fit}" must be "min,max"`);
+      // A range written for the size being drawn (data-fit-16x9="…") replaces the general one.
+      const range = el.getAttribute(`data-fit-${data.size.slug}`) ?? el.dataset.fit;
+      const [min, max] = range.split(",").map(Number);
+      if (!(min > 0 && max >= min)) throw new Error(`data-fit="${range}" must be "min,max"`);
       let low = min;
       let high = max;
       let best = min;

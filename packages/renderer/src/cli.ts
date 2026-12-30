@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { BrandError, loadBrand } from "./brand.ts";
 import { ConfigError, loadRendererConfig } from "./config.ts";
 import { createRenderDeps, JobError, renderJob } from "./job-runner.ts";
+import { writePreviews } from "./previews.ts";
 import { loadCatalog } from "./templates.ts";
 
 const USAGE = `Usage:
@@ -10,6 +11,8 @@ const USAGE = `Usage:
       Render the job in <jobDir> (job.json and input/) into <jobDir>/output/.
   relspot-render check-templates
       Check every template and the brand; exit 1 if anything is wrong.
+  relspot-render previews
+      Draw preview.jpg into the folder of every built-in template.
 `;
 
 class UsageError extends Error {}
@@ -83,11 +86,26 @@ async function checkTemplatesCommand(args: string[]): Promise<number> {
   return problems.length === 0 && brandOk ? 0 : 1;
 }
 
+async function previewsCommand(args: string[]): Promise<number> {
+  parse({ args, options: {} });
+  const deps = await createRenderDeps(loadRendererConfig(process.env));
+  try {
+    for (const problem of deps.problems) {
+      console.error(`PROBLEM  ${problem.dir}: ${problem.code} — ${problem.message}`);
+    }
+    for (const preview of await writePreviews(deps)) console.log(`${preview.templateId}  ${preview.file}`);
+    return deps.problems.length === 0 ? 0 : 1;
+  } finally {
+    await deps.pool.close();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   try {
     if (command === "job") return await jobCommand(rest);
     if (command === "check-templates") return await checkTemplatesCommand(rest);
+    if (command === "previews") return await previewsCommand(rest);
     throw new UsageError(command ? `unknown command "${command}"` : "no command given");
   } catch (error) {
     if (error instanceof UsageError) {

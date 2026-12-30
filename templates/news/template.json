@@ -1,0 +1,35 @@
+{
+  "id": "news",
+  "name": "خبر",
+  "description": "خبر أو إعلان بصورة واحدة أو مقطع واحد. فوق الصورة: تصنيف صغير، عنوان قصير بحروف كبيرة، عبارة مميّزة داخل شريط بلون الهوية، ثم وصف من سطر أو سطرين ومصدر. اختره لكل منشور إخباري عادي.",
+  "version": 1,
+  "kinds": ["image", "video"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [
+    { "key": "category", "label": "التصنيف", "type": "text", "required": false, "maxChars": 24 },
+    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 60 },
+    { "key": "highlight", "label": "العبارة المميّزة", "type": "text", "required": false, "maxChars": 40 },
+    { "key": "description", "label": "الوصف", "type": "text", "required": false, "maxChars": 200 },
+    { "key": "source", "label": "المصدر", "type": "text", "required": false, "maxChars": 60 }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 1,
+      "max": 1,
+      "fits": ["cover", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "motion": { "inSec": 2.3, "outSec": 0.6 },
+  "example": {
+    "fields": {
+      "category": "Gündem",
+      "headline": "Şehirde",
+      "highlight": "Yeni dönem",
+      "description": "Belediye, toplu taşımada yeni hatların bu hafta hizmete gireceğini duyurdu.",
+      "source": "Kaynak: Belediye basın bürosu"
+    }
+  }
+}

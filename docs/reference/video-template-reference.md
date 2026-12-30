@@ -20,19 +20,19 @@ follows the whole timeline. All coordinates are on a 1080×1920 canvas.
 
 | Element | Position and size |
 |---|---|
-| Logo | left 72, top 300. Wordmark about 172 wide, block about 78 high |
+| Logo | left 72, top 289. Wordmark 171 wide, block 83 high |
 | Dim | gradient over the video: clear at the top, about 15% black at 35% height, 55% at 55%, about 92% from 72% down |
-| Category chip | left 72, top 760, height 48, width fits the text, radius about 4. Red, with a small white play triangle, then text about 26 px |
-| Headline line 1 | left 72, cap top 855, cap height about 70 (font size about 98 px), white |
-| Headline line 2 | red box: left 72, top 958, height 124, inline padding about 20. White text, same size as line 1 |
-| Description | left 72, top about 1110, about 33 px, line height about 46, up to 2 lines in the sample |
-| Source | left 72, top about 1220, about 23 px, slightly transparent white |
+| Category chip | left 72, top 760, height 48, width fits the text, radius about 4. Red, with a small white play triangle (12 wide, 14 from the edge), then text 11 further on: capitals 18 high (about 26 px), moderately condensed and letter-spaced |
+| Headline line 1 | left 72, capitals from 851 to the baseline at 925, white. 102 px in the stand-in typeface |
+| Headline line 2 | red box: left 72, top 958, height 124, inline padding about 20. White text, same size as line 1, baseline at 1053 |
+| Description | left 72, first line's ink from 1113, 34 px, lines 45 apart, two lines of even length in the sample |
+| Source | left 72, ink from 1222 to 1248, about 28 px in a condensed width, slightly transparent white |
 
 ## State 2: compact strip (most of the video)
 
 | Element | Position and size |
 |---|---|
-| Logo | unchanged: left 72, top 300 |
+| Logo | unchanged: left 72, top 289 |
 | Strip | red: left 72, top 403, height 60, width fits the text, inline padding about 18. Both headline lines joined on one line, white, about 34 px |
 | Source | left 72, top about 483, about 26 px, white with a soft shadow |
 | Video | full brightness, no dim |

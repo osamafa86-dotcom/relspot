@@ -176,6 +176,13 @@ describe("fonts and fitting", () => {
     expect(o.missing).toEqual([]);
   });
 
+  it("takes the fit range written for the size being drawn", async () => {
+    const wide = await open({ fields: { headline: "Short headline" } }, { size: "16:9" });
+    expect(await fontSize(wide)).toBe(60);
+    const square = await open({ fields: { headline: "Short headline" } }, { size: "1:1" });
+    expect(await fontSize(square)).toBe(96);
+  });
+
   it("uses the bundled Arabic face for Arabic text", async () => {
     const o = await open({ fields: { headline: "عنوان قصير" } });
     expect(await loadedFonts(o)).toContain("IBM Plex Sans Arabic");
