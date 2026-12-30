@@ -1,14 +1,21 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { BrandError, ConfigError, loadRendererConfig } from "@relspot/renderer";
+import {
+  BrandError,
+  ConfigError,
+  connectRenderer,
+  createLocalRenderer,
+  loadRendererConfig,
+  type RendererService,
+} from "@relspot/renderer";
 import { type App, createApp } from "./app.ts";
 import { createClaude } from "./claude/client.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
-import { createLocalRenderer } from "./renderer-port.ts";
 import { Store } from "./store/store.ts";
+import { VERSION } from "./version.ts";
 
 /** Every secret the environment holds, as it stands there: what a log line must never show. */
 function secretsOf(env: NodeJS.ProcessEnv): string[] {
@@ -23,11 +30,22 @@ function secretsOf(env: NodeJS.ProcessEnv): string[] {
  * The secrets come from the environment only, and the log masks them wherever they appear.
  */
 export async function run(env: NodeJS.ProcessEnv): Promise<App> {
-  const rendererConfig = loadRendererConfig(env);
-  const config = loadBotConfig(env, { renderConcurrency: rendererConfig.concurrency });
-  const log = createLogger({ secrets: [config.token, ...secretsOf(env)] });
+  // Every setting is read before anything is opened. How many renders run at once is the
+  // renderer's to say, so the settings are read again once the renderer is there.
+  const named = loadBotConfig(env, { renderConcurrency: 1 });
+  const rendererConfig = named.rendererUrl === undefined ? loadRendererConfig(env) : undefined;
+  const log = createLogger({ secrets: [named.token, ...secretsOf(env)] });
 
-  const renderer = await createLocalRenderer(rendererConfig, { snapshotEdge: config.snapshotEdge });
+  // A renderer service draws in a container of its own: no browser is started here.
+  const renderer: RendererService =
+    rendererConfig === undefined
+      ? await connectRenderer({
+          url: named.rendererUrl as string,
+          version: VERSION,
+          snapshotEdge: named.snapshotEdge,
+        })
+      : await createLocalRenderer(rendererConfig, { snapshotEdge: named.snapshotEdge });
+  const config = loadBotConfig(env, { renderConcurrency: renderer.concurrency });
   for (const problem of renderer.problems) log.warn("a template folder could not be loaded", { problem });
   let store: Store;
   try {

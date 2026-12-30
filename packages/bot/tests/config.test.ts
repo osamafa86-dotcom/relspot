@@ -101,6 +101,12 @@ describe("loadBotConfig", () => {
     expect(bad({ RELSPOT_PENDING_TEXT_MINUTES: "soon" })).toContain("RELSPOT_PENDING_TEXT_MINUTES");
   });
 
+  it("takes the renderer service's address, and refuses one that is not http", () => {
+    expect(load().rendererUrl).toBeUndefined();
+    expect(load({ RELSPOT_RENDERER_URL: "http://renderer:8080/" }).rendererUrl).toBe("http://renderer:8080");
+    expect(bad({ RELSPOT_RENDERER_URL: "renderer:8080" })).toContain("RELSPOT_RENDERER_URL");
+  });
+
   it("drops repeated admins, sizes and platforms", () => {
     const config = load({
       RELSPOT_ADMIN_IDS: "12,12,34",

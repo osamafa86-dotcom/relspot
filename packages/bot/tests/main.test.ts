@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { type RendererService, startRendererServer } from "@relspot/renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BotConfigError } from "../src/config.ts";
 import { run } from "../src/main.ts";
@@ -97,6 +98,77 @@ describe("run()", () => {
   });
 });
 
+/** A renderer service that draws nothing: enough for a bot to start against. */
+async function rendererService(version: string, concurrency: number) {
+  const service: RendererService = {
+    problems: [],
+    concurrency,
+    imageScale: 2,
+    brandDir: path.join(repoRoot, "brand"),
+    templates: () => [],
+    inspect: async () => [],
+    render: async () => {
+      throw new Error("this service draws nothing");
+    },
+    close: async () => {},
+  };
+  const server = await startRendererServer({
+    service,
+    dataDir: await tempDir(),
+    version,
+    host: "127.0.0.1",
+    port: 0,
+  });
+  onTestFinished(() => server.close());
+  return server;
+}
+
+describe("run() with a renderer service", () => {
+  it("starts with a renderer service: the queue takes its slots from the service", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const renderer = await rendererService(VERSION, 7);
+    const lines: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    onTestFinished(() => stdout.mockRestore());
+
+    const app = await run({ ...settings(dataDir, telegram.apiRoot), RELSPOT_RENDERER_URL: renderer.url });
+    await app.stop();
+    const listening = lines
+      .join("")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((line) => line.msg === "the bot is listening");
+    expect(listening).toMatchObject({ queueSlots: 7, renderer: renderer.url });
+  });
+
+  it("keeps a number of slots that the settings name", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const renderer = await rendererService(VERSION, 7);
+    const lines: string[] = [];
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    onTestFinished(() => stdout.mockRestore());
+
+    const app = await run({
+      ...settings(dataDir, telegram.apiRoot),
+      RELSPOT_RENDERER_URL: renderer.url,
+      RELSPOT_QUEUE_SLOTS: "2",
+    });
+    await app.stop();
+    expect(lines.join("")).toContain('"queueSlots":2');
+  });
+});
+
 /** The code the process ended with; "still running" when it has not ended in time. */
 const ended = (bot: ReturnType<typeof launch>, ms: number): Promise<number | null | "still running"> =>
   Promise.race([
@@ -105,6 +177,31 @@ const ended = (bot: ReturnType<typeof launch>, ms: number): Promise<number | nul
   ]);
 
 describe("the entry point, run directly", () => {
+  it("ends with a failure when the renderer service is not there, and says which address", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const bot = launch({
+      ...settings(dataDir, telegram.apiRoot),
+      RELSPOT_RENDERER_URL: "http://127.0.0.1:1",
+    });
+    expect(await ended(bot, 20_000)).toBe(1);
+    expect(bot.out.stdout).toContain("the bot could not start");
+    expect(bot.out.stdout).toContain("http://127.0.0.1:1");
+    expect(telegram.calls).toEqual([]);
+  });
+
+  it("ends with a failure when the renderer service runs another version", async () => {
+    const dataDir = await tempDir();
+    const telegram = await telegramServer();
+    onTestFinished(() => telegram.close());
+    const renderer = await rendererService("9.9.9", 2);
+    const bot = launch({ ...settings(dataDir, telegram.apiRoot), RELSPOT_RENDERER_URL: renderer.url });
+    expect(await ended(bot, 20_000)).toBe(1);
+    expect(bot.out.stdout).toContain("9.9.9");
+    expect(telegram.calls).toEqual([]);
+  });
+
   it("says which setting is missing and ends with a failure", async () => {
     const dataDir = await tempDir();
     const bot = launch({ RELSPOT_ADMIN_IDS: "1001", RELSPOT_DATA_DIR: dataDir });

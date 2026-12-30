@@ -28,6 +28,8 @@ export interface BotConfig {
     /** The time one request to Claude may take. */
     timeoutMs: number;
   };
+  /** Where the renderer service answers. Unset means the renderer runs inside this process. */
+  rendererUrl?: string;
   /** The platforms a delivery carries a post text for, in order. */
   platforms: Platform[];
   /** Sizes proposed when the editor names none. */
@@ -185,6 +187,13 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       retentionDays: integer(env, "RELSPOT_RETENTION_DAYS", 30, 1),
     },
   };
+  const rendererUrl = text(env, "RELSPOT_RENDERER_URL")?.replace(/\/+$/, "");
+  if (rendererUrl !== undefined) {
+    if (!/^https?:\/\//.test(rendererUrl)) {
+      throw new BotConfigError("RELSPOT_RENDERER_URL must be an http or https address");
+    }
+    config.rendererUrl = rendererUrl;
+  }
   const filesDir = text(env, "RELSPOT_TG_FILES_DIR");
   if (filesDir !== undefined) config.telegram.filesDir = path.resolve(filesDir);
   const minFreeMb = text(env, "RELSPOT_MIN_FREE_MB");

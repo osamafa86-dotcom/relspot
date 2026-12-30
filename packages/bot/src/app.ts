@@ -17,6 +17,7 @@ import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
+import { VERSION } from "./version.ts";
 
 export interface AppDeps {
   config: BotConfig;
@@ -67,10 +68,6 @@ const STOP_CONFIRM_MS = 10_000;
 /** How many handled updates are remembered, to tell a repeat delivery from a new update. */
 const REMEMBERED_UPDATES = 500;
 const UPDATES_KEY = "handled-updates";
-/** The version the admins are told at start. */
-const VERSION = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
-).version;
 
 /**
  * The bot: one grammY instance with its handlers. An update is handled quickly and in
@@ -320,7 +317,12 @@ export function createApp(deps: AppDeps): App {
           lost(error);
         },
       );
-      log.info("the bot is listening", { username: bot.botInfo.username, version: VERSION });
+      log.info("the bot is listening", {
+        username: bot.botInfo.username,
+        version: VERSION,
+        queueSlots: config.queueSlots,
+        renderer: config.rendererUrl ?? "in this process",
+      });
       for (const adminId of config.adminIds) {
         try {
           await bot.api.sendMessage(adminId, M.started(VERSION));
