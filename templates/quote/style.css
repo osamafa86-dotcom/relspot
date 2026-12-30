@@ -178,7 +178,12 @@ html[data-size="16x9"] body:has(.portrait) .stage {
 }
 
 /* Where the logo lies on the photo, a soft dark edge keeps it readable on a bright one. */
-html[data-size="16x9"] body:has(.portrait) .logo,
+html[data-identity-only] .logo,
+html[data-size="16x9"] body:has(.portrait) .logo {
+  filter: drop-shadow(0 0 26px color-mix(in srgb, var(--ground) 55%, transparent))
+    drop-shadow(0 1px 5px color-mix(in srgb, var(--ground) 38%, transparent));
+}
+
 /* A slide that carries the brand only: the photo takes the whole frame under the logo,
    and the mark, the words and the name are not drawn. */
 html[data-identity-only] .mark,
