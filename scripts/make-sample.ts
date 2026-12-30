@@ -8,6 +8,8 @@ import sharp from "sharp";
 
 const WIDTH = 2400;
 const HEIGHT = 3200;
+/** Drawn this much larger on every side and then cut off: a blur fades toward the edge of what is drawn. */
+const MARGIN = 120;
 const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../templates/_shared/sample.jpg");
 
 /** A small seeded generator, so the file comes out the same on every run. */
@@ -30,12 +32,12 @@ function ridge(base: number, height: number): string {
     shift: random() * Math.PI * 2,
   }));
   const points: string[] = [];
-  // The shape runs past both sides and the bottom, so its blurred edge stays outside the picture.
-  for (let x = -90; x <= WIDTH + 90; x += 30) {
+  // The shape runs past both sides and the bottom, into the margin that is cut off.
+  for (let x = -MARGIN; x <= WIDTH + MARGIN; x += 30) {
     const y = waves.reduce((sum, w) => sum + Math.sin((x / w.length) * Math.PI * 2 + w.shift) * w.size, base);
     points.push(`${x},${y.toFixed(1)}`);
   }
-  return `M-90,${HEIGHT + 90} L${points.join(" L")} L${WIDTH + 90},${HEIGHT + 90} Z`;
+  return `M${-MARGIN},${HEIGHT + MARGIN} L${points.join(" L")} L${WIDTH + MARGIN},${HEIGHT + MARGIN} Z`;
 }
 
 const ridges = [
@@ -46,9 +48,12 @@ const ridges = [
   { base: 3000, height: 160, color: "#120e19" },
 ];
 
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">
+const drawnWidth = WIDTH + MARGIN * 2;
+const drawnHeight = HEIGHT + MARGIN * 2;
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${drawnWidth}" height="${drawnHeight}"
+  viewBox="${-MARGIN} ${-MARGIN} ${drawnWidth} ${drawnHeight}">
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${HEIGHT}">
       <stop offset="0" stop-color="#162441"/>
       <stop offset="0.3" stop-color="#3d3b6e"/>
       <stop offset="0.5" stop-color="#a8526f"/>
@@ -62,7 +67,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${
     </radialGradient>
     <filter id="soft" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="6"/></filter>
   </defs>
-  <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#sky)"/>
+  <rect x="${-MARGIN}" y="${-MARGIN}" width="${drawnWidth}" height="${drawnHeight}" fill="url(#sky)"/>
   <circle cx="1560" cy="1930" r="760" fill="url(#sun)"/>
   <g filter="url(#soft)">
     ${ridges.map((r) => `<path d="${ridge(r.base, r.height)}" fill="${r.color}"/>`).join("\n    ")}
@@ -80,7 +85,12 @@ const grainLayer = await sharp(grain, { raw: { width: grainWidth, height: grainH
   .png()
   .toBuffer();
 
-await sharp(Buffer.from(svg))
+const drawn = await sharp(Buffer.from(svg))
+  .extract({ left: MARGIN, top: MARGIN, width: WIDTH, height: HEIGHT })
+  .png()
+  .toBuffer();
+
+await sharp(drawn)
   .composite([{ input: grainLayer, blend: "soft-light" }])
   .removeAlpha()
   .jpeg({ quality: 80, mozjpeg: true })

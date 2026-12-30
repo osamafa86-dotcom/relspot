@@ -1,0 +1,27 @@
+{
+  "id": "frame",
+  "name": "إطار",
+  "description": "تصميم جاهز أو صورة يجب أن تبقى كاملة بلا قصّ ولا تغطية، يُضاف تحتها شريط الهوية بالشعار وسطر اختياري فقط. اختره حين يرسل المحرر تصميمًا منتهيًا أو صورة لا يصحّ اقتطاع شيء منها.",
+  "version": 1,
+  "kinds": ["image", "video"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [
+    { "key": "caption", "label": "سطر تحت الصورة", "type": "text", "required": false, "maxChars": 120 }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 1,
+      "max": 1,
+      "fits": ["contain-blur", "contain"],
+      "defaultFit": "contain-blur"
+    }
+  ],
+  "motion": { "inSec": 0.5, "outSec": 0.3 },
+  "example": {
+    "fields": {
+      "caption": "Görselin altına eklenen kısa bir açıklama satırı"
+    }
+  }
+}

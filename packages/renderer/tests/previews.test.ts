@@ -29,6 +29,27 @@ describe("the repository's templates", () => {
     expect([meta.width, meta.height, meta.format]).toEqual([2400, 3200, "jpeg"]);
     expect(statSync(file).size).toBeLessThan(400 * 1024);
   });
+
+  it("has no line along the sample photo's edges", async () => {
+    // A picture shown whole shows its own edges: a bright rim there reads as a border.
+    const { data, info } = await sharp(path.join(repoShared, "sample.jpg"))
+      .greyscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const grey = (x: number, y: number) => data[y * info.width + x] ?? 0;
+    const last = { x: info.width - 1, y: info.height - 1 };
+    for (const along of [200, 1200, 2200]) {
+      expect(Math.abs(grey(along, last.y) - grey(along, last.y - 16)), `bottom at x ${along}`).toBeLessThan(
+        16,
+      );
+    }
+    for (const along of [2500, 2800, 3100]) {
+      expect(Math.abs(grey(0, along) - grey(16, along)), `left at y ${along}`).toBeLessThan(16);
+      expect(Math.abs(grey(last.x, along) - grey(last.x - 16, along)), `right at y ${along}`).toBeLessThan(
+        16,
+      );
+    }
+  });
 });
 
 describe("relspot-render previews", () => {

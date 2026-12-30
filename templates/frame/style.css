@@ -1,0 +1,67 @@
+/* «إطار»: a finished design or a photo that must stay whole. The picture takes
+   the frame above a strip in the brand's dark colour; the strip carries the
+   logo and, when there is one, a line of text behind a red rule. */
+
+:root {
+  --edge: 72px;
+  --pad: 30px; /* above and below the strip's content */
+  --safe-bottom: 0px; /* room left under the content for the apps' own buttons */
+  --logo-width: 132px;
+  --caption-room: 150px; /* the most height the line may take */
+  --ground: var(--brand-primary);
+  --on-ground: var(--brand-on-primary);
+}
+
+/* A story or a reel is covered at the bottom by the app: the strip's content stays above that. */
+html[data-size="9x16"] {
+  --safe-bottom: 270px;
+}
+
+html[data-size="16x9"] {
+  --edge: 96px;
+  --logo-width: 160px;
+  --caption-room: 160px;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--on-ground);
+}
+
+.picture {
+  flex: 1;
+  min-height: 0;
+  background: var(--ground);
+}
+
+.strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 32px;
+  padding: var(--pad) var(--edge) max(var(--pad), var(--safe-bottom));
+  background: var(--ground);
+}
+
+.logo {
+  flex: none;
+  width: var(--logo-width);
+  height: auto;
+}
+
+.caption {
+  flex: 1;
+  min-width: 0;
+  padding-inline-start: 28px;
+  border-inline-start: 4px solid var(--brand-accent);
+}
+
+.words {
+  display: block;
+  max-height: var(--caption-room);
+  font-size: 48px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
