@@ -10,7 +10,7 @@ export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log"> & {
 
 export interface IntakeHooks {
   /** The job has its media and its text. */
-  ready(jobId: number): void;
+  ready(jobId: number): void | Promise<void>;
   /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
   text(ctx: Context, text: string): Promise<boolean>;
 }
@@ -101,7 +101,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const busy = (jobId: number): boolean =>
     waits.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
 
-  function start(job: JobRow): void {
+  async function start(job: JobRow): Promise<void> {
     waits.get(job.id)?.();
     waits.delete(job.id);
     const moved = store.moveJob(
@@ -112,7 +112,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       { pending: null },
     );
     // Only the delivery that moved the job starts it: a repeat finds it gone.
-    if (moved) hooks.ready(job.id);
+    if (moved) await hooks.ready(job.id);
   }
 
   /** Nothing more is on its way for the job: start it, or ask once for its text. */
@@ -121,7 +121,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const job = store.getJob(jobId);
     if (job?.state !== "collecting") return;
     if (job.editorText !== "") {
-      start(job);
+      await start(job);
       return;
     }
     if (job.pending !== null) return;
@@ -291,7 +291,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
     waits.get(job.id)?.();
     waits.delete(job.id);
-    if (!busy(job.id)) start(withText);
+    if (!busy(job.id)) await start(withText);
   }
 
   bot.on("message", async (ctx) => {

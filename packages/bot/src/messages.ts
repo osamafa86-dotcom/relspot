@@ -79,6 +79,57 @@ export const M = {
   filesSkipped: (count: number): string => `تجاوزتُ ملفات في الألبوم ليست صوراً (${count}).`,
   unknownCommand: "أمر غير معروف. أرسل /help للشرح.",
 
+  // ----- understanding and the proposal
+  receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
+  /** The first field is the template's main text: the words the design will carry. */
+  proposal(p: {
+    jobId: number;
+    template: string;
+    sizes: string[];
+    slides: number;
+    fields: { label: string; value: string }[];
+  }): string {
+    const head = [
+      `استلمت الطلب #${p.jobId}`,
+      `القالب المقترح: «${p.template}»`,
+      `المقاسات: ${p.sizes.join(" و ")}`,
+    ];
+    if (p.slides > 1) head.push(p.slides === 2 ? "شريحتان" : `${p.slides} شرائح`);
+    const lines = p.fields.map(
+      (field, index) => `${field.label}${index === 0 ? " على التصميم" : ""}: «${short(field.value, 280)}»`,
+    );
+    return [head.join(" · "), ...lines].join("\n");
+  },
+  question: (jobId: number, question: string): string =>
+    `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\nأرسل الجواب في رسالة.`,
+  chooseTemplate: (jobId: number): string => `الطلب #${jobId} · اختر القالب:`,
+  cancelled: (jobId: number): string => `أُلغي الطلب #${jobId}.`,
+  stale: "هذا الزر لم يعد صالحاً.",
+  notYours: "هذا الطلب لزميل آخر.",
+  claudeRefused: (jobId: number): string =>
+    `الطلب #${jobId}: اعتذر Claude عن معالجة هذا النص. عدّل صياغته وأرسله مع الصورة من جديد.`,
+  claudeUnavailable: (jobId: number): string =>
+    `الطلب #${jobId}: تعذّر الوصول إلى Claude الآن. حاول بعد قليل.`,
+  adminClaudeAuth:
+    "تنبيه للمسؤولين: مفتاح Claude مرفوض (غير صالح أو بلا صلاحية). الطلبات متوقفة حتى يُصحَّح في إعداد السيرفر.",
+  /** `index` counts the request's pictures from one, in the order they were sent. */
+  mediaProblem(code: "corrupt" | "unsupported" | "too_large", index: number): string {
+    switch (code) {
+      case "corrupt":
+        return `تعذّرت قراءة الصورة رقم ${index}: الملف تالف أو غير مكتمل. أرسلها من جديد مع النص.`;
+      case "unsupported":
+        return `الصورة رقم ${index} بصيغة غير مدعومة. أرسلها بصيغة JPEG أو PNG أو WebP مع النص.`;
+      case "too_large":
+        return `الصورة رقم ${index} أكبر مما يُعالَج. أرسل نسخة بأبعاد أصغر مع النص.`;
+    }
+  },
+  tooBig: (jobId: number): string =>
+    `الطلب #${jobId}: أحد الملفات أكبر مما يتيحه تيليجرام للتنزيل. أرسل نسخة أصغر مع النص.`,
+  failed: {
+    download: (jobId: number): string => `الطلب #${jobId}: تعذّر تنزيل الملفات من تيليجرام.`,
+    understanding: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز الاقتراح.`,
+  },
+
   // ----- general
   help: [
     "أرسل صورة (أو ألبوماً حتى عشر صور) ومعها نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",

@@ -2,14 +2,17 @@ import { autoRetry } from "@grammyjs/auto-retry";
 import { Bot } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
+import { registerJobActions, textRouter } from "./actions.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
 import type { BotConfig } from "./config.ts";
+import { JobEngine } from "./engine.ts";
 import { registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import type { Store } from "./store/store.ts";
+import { createTelegramFiles } from "./telegram-files.ts";
 
 export interface AppDeps {
   config: BotConfig;
@@ -112,8 +115,25 @@ export function createApp(deps: AppDeps): App {
 
   bot.command(["start", "help"], (ctx) => ctx.reply(M.help));
 
-  // Last: it takes every message nothing above answered.
-  registerIntake(bot, { ...deps, track }, { ready: () => {}, text: async () => false });
+  const files = createTelegramFiles({
+    api: bot.api,
+    token: config.token,
+    apiRoot: config.telegram.apiRoot,
+    ...(config.telegram.filesDir === undefined ? {} : { filesDir: config.telegram.filesDir }),
+    ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+  });
+  const engine = new JobEngine({ ...deps, api: bot.api, files, track });
+  registerJobActions(bot, deps, engine);
+
+  // After the commands and the buttons: it takes every message nothing above answered.
+  registerIntake(
+    bot,
+    { ...deps, track },
+    { ready: (jobId) => engine.accept(jobId), text: textRouter(deps, engine) },
+  );
+
+  // A button nothing above knows is one of an older version, or not one of the bot's.
+  bot.on("callback_query", (ctx) => ctx.answerCallbackQuery({ text: M.stale }));
 
   bot.catch((failure) => {
     log.error("an update could not be handled", {

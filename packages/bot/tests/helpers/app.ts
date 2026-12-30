@@ -1,3 +1,4 @@
+import { onTestFinished } from "vitest";
 import { type App, createApp } from "../../src/app.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import { createLogger } from "../../src/log.ts";
@@ -73,6 +74,10 @@ export async function makeApp(
     fetch: tg.fetch,
   });
   tg.attach(app.bot);
+  // Work still running when a test ends would write into a folder that is being removed.
+  onTestFinished(async () => {
+    await Promise.race([app.settled(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  });
 
   // The admins have started the bot, as people who set one up have; the editor is in.
   tg.open(admin);
