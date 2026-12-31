@@ -5,8 +5,8 @@ import { makeApp } from "./helpers/app.ts";
 describe("who the bot answers", () => {
   it("gives a group chat no answer at all", async () => {
     const { tg, editor, admin } = await makeApp();
-    await tg.text(editor, "مرحبا", { chat: { id: -100, type: "group" } });
-    await tg.text(admin, "/users", { chat: { id: -100, type: "group" } });
+    await tg.text(editor, "مرحبا", { chat: { id: -100, title: "جروب", type: "group" } });
+    await tg.text(admin, "/users", { chat: { id: -100, title: "جروب", type: "group" } });
     expect(tg.to(-100)).toEqual([]);
     expect(tg.calls("sendMessage")).toEqual([]);
   });

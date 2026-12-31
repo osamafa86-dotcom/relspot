@@ -162,6 +162,9 @@ function classify(msg: Message): Incoming {
   return { kind: "other" };
 }
 
+/** Whether a message brings a picture or a clip, in whatever form it was sent. */
+export const bringsMedia = (msg: Message): boolean => classify(msg).kind !== "other";
+
 /**
  * The seconds a clip is taken to run when room is asked for it: what Telegram names, else a
  * second for each megabyte of the file, as footage from a phone weighs about that or more.

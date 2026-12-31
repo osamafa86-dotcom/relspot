@@ -184,8 +184,47 @@ describe("what a user sends", () => {
     const { tg, bot } = await setup();
     const seen: string[] = [];
     bot.on("message", (ctx) => void seen.push(`${ctx.chat.type}:${ctx.chat.id}`));
-    await tg.text(user, "مرحبا", { chat: { id: -100, type: "group" } });
+    await tg.text(user, "مرحبا", { chat: { id: -100, title: "جروب", type: "group" } });
     expect(seen).toEqual(["group:-100"]);
+  });
+
+  it("puts what is sent to a group where it belongs, and refuses what does not fit it", async () => {
+    const { tg, bot } = await setup();
+    const group = { id: -200, title: "أخبار", forum: true };
+    const seen: unknown[] = [];
+    bot.on("message", (ctx) => void seen.push([ctx.msg.message_thread_id, ctx.msg.is_topic_message]));
+    const first = await tg.text(user, "في موضوع", { chat: group, threadId: 7 });
+    await tg.text(user, "رد", { chat: group, replyTo: first });
+    expect(seen).toEqual([
+      [7, true],
+      [first, undefined],
+    ]);
+    await bot.api.sendMessage(-200, "جواب", {
+      message_thread_id: 7,
+      reply_parameters: { message_id: first },
+    });
+    expect(tg.to(-200)).toMatchObject([{ text: "جواب", threadId: 7, replyTo: first }]);
+    const lost = { reply_parameters: { message_id: 99 } };
+    expect((await refusal(bot.api.sendMessage(-200, "x", lost))).error_code).toBe(400);
+    const flat = { id: -300, title: "بلا مواضيع" };
+    tg.settle(flat);
+    expect((await refusal(bot.api.sendMessage(-300, "x", { message_thread_id: 7 }))).error_code).toBe(400);
+    expect((await refusal(bot.api.sendMessage(-400, "x"))).error_code).toBe(400);
+    await tg.place(user, flat, "kicked");
+    expect((await refusal(bot.api.sendMessage(-300, "x"))).error_code).toBe(403);
+  });
+
+  it("shows a bot that is no administrator only what is for it", async () => {
+    const { tg, bot } = await setup();
+    const group = { id: -200, title: "أخبار" };
+    tg.settle(group, "member");
+    const seen: string[] = [];
+    bot.on("message:text", (ctx) => void seen.push(ctx.msg.text));
+    await tg.text(user, "كلام", { chat: group });
+    await tg.text(user, "/link", { chat: group });
+    const sent = await bot.api.sendMessage(-200, "سؤال");
+    await tg.text(user, "جواب", { chat: group, replyTo: sent.message_id });
+    expect(seen).toEqual(["/link", "جواب"]);
   });
 
   it("delivers a photo in several sizes, the largest last, and hands the file out", async () => {

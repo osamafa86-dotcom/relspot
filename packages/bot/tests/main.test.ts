@@ -75,10 +75,10 @@ describe("run()", () => {
       chat_id: 1001,
       text: M.started(VERSION),
     });
-    // Listening is asking for updates: only messages and button presses.
+    // Listening is asking for updates: messages, button presses, and the bot's place in groups.
     await vi.waitFor(() =>
       expect(telegram.calls.find((call) => call.method === "getUpdates")?.payload).toMatchObject({
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "my_chat_member"],
       }),
     );
 

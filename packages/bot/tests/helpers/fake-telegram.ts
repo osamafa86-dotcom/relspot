@@ -9,6 +9,31 @@ export interface FakeUser {
   username?: string;
 }
 
+/** A group the bot can be in. Its number is below zero, as Telegram's are. */
+export interface FakeGroup {
+  id: number;
+  title: string;
+  /** "supergroup" unless said otherwise: what Telegram makes of a group with an administrator bot. */
+  type?: "group" | "supergroup";
+  /** The group has topics. */
+  forum?: boolean;
+  /** Anyone can find the group by this name and join it. */
+  username?: string;
+}
+
+/** Where a user's message is sent. Without a group: the user's own chat with the bot. */
+export interface In {
+  chat?: FakeGroup;
+  /** The topic of the group it is sent in. */
+  threadId?: number;
+  /** The message it replies to, the bot's or a person's. */
+  replyTo?: number;
+  /** Sent by an administrator who hides who they are: Telegram names the group in their place. */
+  anonymous?: boolean;
+}
+
+type BotStatus = "left" | "member" | "administrator" | "kicked";
+
 export interface SentFile {
   name: string;
   /** Where the file was read from, when it was sent from the disk. */
@@ -27,6 +52,8 @@ export interface Sent {
   buttons: { label: string; data: string }[][];
   files: SentFile[];
   replyTo?: number;
+  /** The topic it was sent to. */
+  threadId?: number;
   /** What a message sent with sendVideo said of its clip. */
   video?: { width?: number; height?: number; duration?: number; streaming: boolean };
   deleted: boolean;
@@ -45,6 +72,8 @@ interface Failure {
   code: number;
   description: string;
   retryAfter?: number;
+  /** The group has this number now. */
+  migrateTo?: number;
 }
 
 /** Telegram saying no to one call. */
@@ -98,6 +127,11 @@ export class FakeTelegram {
   #answers = new Map<string, { text?: string }[]>();
   #files = new Map<string, StoredFile>();
   #reachable = new Set<number>();
+  #groups = new Map<number, { group: FakeGroup; status: BotStatus }>();
+  /** What people wrote, by chat and message: what a reply to it shows. */
+  #heard = new Map<string, Record<string, unknown>>();
+  /** Groups that were made supergroups: the old number and the new one. */
+  #moved = new Map<number, number>();
   #messageIds = new Map<number, number>();
   #queryId = 0;
   #fileId = 0;
@@ -113,7 +147,7 @@ export class FakeTelegram {
       is_bot: true,
       first_name: "Relspot",
       username: "relspot_test_bot",
-      can_join_groups: false,
+      can_join_groups: true,
       can_read_all_group_messages: false,
       supports_guest_queries: false,
       supports_inline_queries: false,
@@ -151,21 +185,74 @@ export class FakeTelegram {
     this.#reachable.add(user.id);
   }
 
-  /** Sends a text. Returns the number of the user's message. */
-  text(
-    from: FakeUser,
-    text: string,
-    opts: { replyTo?: number; chat?: { id: number; type: "group" } } = {},
-  ): Promise<number> {
-    const command = /^\/[A-Za-z0-9_@]+/.exec(text)?.[0];
-    return this.message(
-      from,
-      {
-        text,
-        ...(command ? { entities: [{ type: "bot_command", offset: 0, length: command.length }] } : {}),
+  /**
+   * The bot's place in a group changes, by this person's hand: added, made an administrator,
+   * put out. Telegram tells the bot of each.
+   */
+  async place(by: FakeUser, group: FakeGroup, status: BotStatus): Promise<void> {
+    const before = this.#groups.get(group.id)?.status ?? "left";
+    this.#groups.set(group.id, { group, status });
+    const member = (as: BotStatus): Record<string, unknown> => ({ status: as, user: this.botInfo });
+    await this.#deliver({
+      update_id: ++lastUpdateId,
+      my_chat_member: {
+        chat: this.#chat(group.id),
+        from: this.#user(by),
+        date: this.#date(),
+        old_chat_member: member(before),
+        new_chat_member: member(status),
       },
-      opts,
-    );
+    } as unknown as Update);
+  }
+
+  /** The bot is in the group already, without a word of how it came there. */
+  settle(group: FakeGroup, status: BotStatus = "administrator"): void {
+    this.#groups.set(group.id, { group, status });
+  }
+
+  /** The group is called something else now. */
+  async rename(by: FakeUser, group: FakeGroup, title: string): Promise<void> {
+    group.title = title;
+    await this.message(by, { new_chat_title: title }, { chat: group });
+  }
+
+  /**
+   * Telegram makes a supergroup of a group: a new number, new message numbers, and the old
+   * chat is closed. Both chats say so. With `silently`, neither does.
+   */
+  async upgrade(group: FakeGroup, to: number, opts: { silently?: boolean } = {}): Promise<FakeGroup> {
+    const status = this.#groups.get(group.id)?.status ?? "administrator";
+    const next: FakeGroup = { ...group, id: to, type: "supergroup" };
+    this.#groups.set(to, { group: next, status });
+    this.#moved.set(group.id, to);
+    if (opts.silently !== true) {
+      const service = async (chat: number, fields: Record<string, unknown>): Promise<void> => {
+        await this.#deliver({
+          update_id: ++lastUpdateId,
+          message: {
+            message_id: this.#nextMessageId(chat),
+            date: this.#date(),
+            chat: this.#chat(chat),
+            from: { id: 1087968824, is_bot: true, first_name: "Group", username: "GroupAnonymousBot" },
+            sender_chat: this.#chat(chat),
+            ...fields,
+          },
+        } as unknown as Update);
+      };
+      await service(group.id, { migrate_to_chat_id: to });
+      await service(to, { migrate_from_chat_id: group.id });
+    }
+    return next;
+  }
+
+  /** Sends a text. Returns the number of the user's message. */
+  text(from: FakeUser, text: string, opts: In = {}): Promise<number> {
+    const command = /^\/[A-Za-z0-9_@]+/.exec(text)?.[0];
+    const entities = [
+      ...(command ? [{ type: "bot_command", offset: 0, length: command.length }] : []),
+      ...this.#mentions(text),
+    ];
+    return this.message(from, { text, ...(entities.length > 0 ? { entities } : {}) }, opts);
   }
 
   /** Sends a compressed photo: Telegram offers it in several sizes, the largest last. */
@@ -178,7 +265,7 @@ export class FakeTelegram {
       messageId?: number;
       width?: number;
       height?: number;
-    },
+    } & In,
   ): Promise<number> {
     const width = opts.width ?? 1280;
     const height = opts.height ?? 853;
@@ -212,7 +299,7 @@ export class FakeTelegram {
       caption?: string;
       groupId?: string;
       messageId?: number;
-    },
+    } & In,
   ): Promise<number> {
     const id = this.#register(opts.file, "documents", path.extname(opts.name).slice(1) || "bin");
     return this.message(
@@ -237,7 +324,7 @@ export class FakeTelegram {
    */
   voice(
     from: FakeUser,
-    opts: { file?: string; seconds?: number; replyTo?: number; messageId?: number } = {},
+    opts: { file?: string; seconds?: number; messageId?: number } & In = {},
   ): Promise<number> {
     const id = opts.file === undefined ? `file-${++this.#fileId}` : this.#register(opts.file, "voice", "oga");
     return this.message(
@@ -268,7 +355,7 @@ export class FakeTelegram {
       caption?: string;
       groupId?: string;
       messageId?: number;
-    } = {},
+    } & In = {},
   ): Promise<number> {
     const id =
       opts.file === undefined ? `file-${++this.#fileId}` : this.#register(opts.file, "videos", "mp4");
@@ -294,24 +381,65 @@ export class FakeTelegram {
   async message(
     from: FakeUser,
     fields: Record<string, unknown>,
-    opts: { replyTo?: number; chat?: { id: number; type: "group" }; messageId?: number } = {},
+    opts: In & { messageId?: number } = {},
   ): Promise<number> {
-    const chat = opts.chat ?? { id: from.id, type: "private" as const, first_name: from.first_name };
-    if (chat.type === "private") this.#reachable.add(from.id);
-    const id = this.#nextMessageId(chat.id, opts.messageId);
-    const replied = opts.replyTo === undefined ? undefined : this.#replyTarget(chat.id, opts.replyTo);
-    await this.#deliver({
-      update_id: ++lastUpdateId,
-      message: {
-        message_id: id,
-        date: this.#date(),
-        chat,
-        from: this.#user(from),
-        ...(replied ? { reply_to_message: replied } : {}),
-        ...fields,
-      },
-    } as unknown as Update);
+    if (opts.chat === undefined) this.#reachable.add(from.id);
+    else if (!this.#groups.has(opts.chat.id)) this.settle(opts.chat);
+    const chatId = opts.chat?.id ?? from.id;
+    const id = this.#nextMessageId(chatId, opts.messageId);
+    const thread = opts.threadId ?? 0;
+    const replied =
+      opts.replyTo !== undefined
+        ? this.#replyTarget(chatId, opts.replyTo)
+        : // What is said in a topic replies to the message the topic began with.
+          thread === 0
+          ? undefined
+          : {
+              message_id: thread,
+              date: this.#date(),
+              chat: this.#chat(chatId),
+              from: this.#user(from),
+              forum_topic_created: { name: `موضوع ${thread}`, icon_color: 0 },
+            };
+    const message = {
+      message_id: id,
+      date: this.#date(),
+      chat: this.#chat(chatId, from),
+      from: opts.anonymous
+        ? { id: 1087968824, is_bot: true, first_name: "Group", username: "GroupAnonymousBot" }
+        : this.#user(from),
+      ...(opts.anonymous ? { sender_chat: this.#chat(chatId) } : {}),
+      ...(thread === 0
+        ? // The replies to a message of a supergroup have a thread of their own, which is no topic.
+          opts.chat !== undefined && opts.replyTo !== undefined
+          ? { message_thread_id: opts.replyTo }
+          : {}
+        : { message_thread_id: thread, is_topic_message: true }),
+      ...(replied ? { reply_to_message: replied } : {}),
+      ...fields,
+    };
+    this.#heard.set(`${chatId}:${id}`, message);
+    if (opts.chat !== undefined && !this.#shown(opts.chat.id, message)) return id;
+    await this.#deliver({ update_id: ++lastUpdateId, message } as unknown as Update);
     return id;
+  }
+
+  /**
+   * Whether Telegram shows the bot this message of a group. An administrator bot sees them
+   * all; any other sees the commands, the replies to it and the service messages.
+   */
+  #shown(chatId: number, message: Record<string, unknown>): boolean {
+    const status = this.#groups.get(chatId)?.status;
+    if (status === "administrator") return true;
+    if (status !== "member") return false;
+    if (this.botInfo.can_read_all_group_messages) return true;
+    const replied = message.reply_to_message as { from?: { id: number } } | undefined;
+    const said = message.text ?? message.caption;
+    return (
+      replied?.from?.id === this.botInfo.id ||
+      (typeof said === "string" && (said.startsWith("/") || said.includes(`@${this.botInfo.username}`))) ||
+      "new_chat_title" in message
+    );
   }
 
   /** Presses a button of this message. Gives back the text the bot answered the press with. */
@@ -323,26 +451,36 @@ export class FakeTelegram {
         `message ${message.id} has no button "${label}"; it has: ${labels.join(", ") || "none"}`,
       );
     }
-    return this.pressData(from, message.id, button.data);
+    return this.pressData(from, message.id, button.data, message.chatId);
   }
 
   /** Sends a button press with this data, whether or not the message still shows such a button. */
-  async pressData(from: FakeUser, messageId: number, data: string): Promise<string | undefined> {
-    this.#reachable.add(from.id);
+  async pressData(
+    from: FakeUser,
+    messageId: number,
+    data: string,
+    chatId: number = from.id,
+  ): Promise<string | undefined> {
+    // A button of a private message is pressed by the one person who sees it.
+    const at = chatId < 0 ? chatId : from.id;
+    if (at === from.id) this.#reachable.add(from.id);
     const id = `query-${++this.#queryId}`;
-    const shown = this.#sent.find((m) => m.chatId === from.id && m.id === messageId);
+    const shown = this.#sent.find((m) => m.chatId === at && m.id === messageId);
     await this.#deliver({
       update_id: ++lastUpdateId,
       callback_query: {
         id,
         from: this.#user(from),
-        chat_instance: `instance-${from.id}`,
+        chat_instance: `instance-${at}`,
         data,
         message: {
           message_id: messageId,
           date: this.#date(),
-          chat: { id: from.id, type: "private", first_name: from.first_name },
+          chat: this.#chat(at, from),
           from: this.botInfo,
+          ...(shown?.threadId === undefined
+            ? {}
+            : { message_thread_id: shown.threadId, is_topic_message: true }),
           ...(shown?.text !== undefined ? { text: shown.text } : {}),
           ...(shown?.caption !== undefined ? { caption: shown.caption } : {}),
           // Telegram sends the keyboard the message has now along with a press.
@@ -486,6 +624,16 @@ export class FakeTelegram {
         error_code: failure.code,
         description: failure.description,
         ...(failure.retryAfter === undefined ? {} : { parameters: { retry_after: failure.retryAfter } }),
+        ...(failure.migrateTo === undefined ? {} : { parameters: { migrate_to_chat_id: failure.migrateTo } }),
+      };
+    }
+    const moved = this.#moved.get(Number(payload.chat_id));
+    if (moved !== undefined) {
+      return {
+        ok: false,
+        error_code: 400,
+        description: "Bad Request: group chat was upgraded to a supergroup chat",
+        parameters: { migrate_to_chat_id: moved },
       };
     }
     try {
@@ -514,6 +662,11 @@ export class FakeTelegram {
           });
         });
         return [];
+      case "getChatMember": {
+        const place = this.#groups.get(Number(p.chat_id));
+        if (place === undefined) throw bad("chat not found");
+        return { status: place.status, user: { id: p.user_id } };
+      }
       case "sendMessage": {
         const text = this.#checkedText(p.text);
         return this.#message(this.#record(method, p, { text }));
@@ -624,11 +777,26 @@ export class FakeTelegram {
 
   #record(method: string, p: Payload, content: { text?: string; files?: SentFile[] }): Sent {
     const chatId = Number(p.chat_id);
-    if (!this.#reachable.has(chatId)) {
-      throw new Refusal(403, "Forbidden: bot can't initiate conversation with a user");
+    const place = this.#groups.get(chatId);
+    if (chatId < 0 ? place === undefined : !this.#reachable.has(chatId)) {
+      throw chatId < 0
+        ? bad("chat not found")
+        : new Refusal(403, "Forbidden: bot can't initiate conversation with a user");
     }
+    if (place?.status === "left" || place?.status === "kicked") {
+      throw new Refusal(403, "Forbidden: bot is not a member of the supergroup chat");
+    }
+    const thread = p.message_thread_id as number | undefined;
+    if (thread !== undefined && place?.group.forum !== true) throw bad("message thread not found");
     const caption = content.files ? this.#checkedCaption(p.caption) : undefined;
-    const reply = (p.reply_parameters as { message_id?: number } | undefined)?.message_id;
+    const answered = p.reply_parameters as
+      | { message_id: number; allow_sending_without_reply?: boolean }
+      | undefined;
+    const known = answered !== undefined && answered.message_id <= (this.#messageIds.get(chatId) ?? 0);
+    if (answered !== undefined && !known && answered.allow_sending_without_reply !== true) {
+      throw bad("message to be replied not found");
+    }
+    const reply = known ? answered?.message_id : undefined;
     const sent: Sent = {
       id: 0,
       chatId,
@@ -638,6 +806,7 @@ export class FakeTelegram {
       buttons: this.#buttons(p.reply_markup),
       files: content.files ?? [],
       ...(reply === undefined ? {} : { replyTo: reply }),
+      ...(thread === undefined ? {} : { threadId: thread }),
       deleted: false,
     };
     // Numbered last, so a refused message takes no number.
@@ -652,8 +821,9 @@ export class FakeTelegram {
     return {
       message_id: sent.id,
       date: this.#date(),
-      chat: { id: sent.chatId, type: "private" },
+      chat: this.#chat(sent.chatId),
       from: this.botInfo,
+      ...(sent.threadId === undefined ? {} : { message_thread_id: sent.threadId, is_topic_message: true }),
       ...(sent.text === undefined ? {} : { text: sent.text }),
       ...(sent.caption === undefined ? {} : { caption: sent.caption }),
       ...(kind === "photo"
@@ -745,22 +915,55 @@ export class FakeTelegram {
   }
 
   #extras(opts: { caption?: string; groupId?: string }): Record<string, unknown> {
+    const mentions = this.#mentions(opts.caption ?? "");
     return {
       ...(opts.caption === undefined ? {} : { caption: opts.caption }),
+      ...(mentions.length === 0 ? {} : { caption_entities: mentions }),
       ...(opts.groupId === undefined ? {} : { media_group_id: opts.groupId }),
     };
   }
 
   #replyTarget(chatId: number, messageId: number): Record<string, unknown> {
+    const heard = this.#heard.get(`${chatId}:${messageId}`);
+    if (heard !== undefined) {
+      // Telegram shows what is replied to, and not what that replied to in its turn.
+      const { reply_to_message: _, ...shown } = heard;
+      return shown;
+    }
     const sent = this.#sent.find((m) => m.chatId === chatId && m.id === messageId);
     return {
       message_id: messageId,
       date: this.#date(),
-      chat: { id: chatId, type: "private" },
+      chat: this.#chat(chatId),
       ...(sent ? { from: this.botInfo } : {}),
       ...(sent?.text !== undefined ? { text: sent.text } : {}),
       ...(sent?.caption !== undefined ? { caption: sent.caption } : {}),
     };
+  }
+
+  /** The chat as Telegram describes it: a group the bot was in, or a person's own. */
+  #chat(id: number, person?: FakeUser): Record<string, unknown> {
+    const group = this.#groups.get(id)?.group;
+    if (group === undefined) {
+      return { id, type: "private", ...(person === undefined ? {} : { first_name: person.first_name }) };
+    }
+    return {
+      id,
+      type: group.type ?? "supergroup",
+      title: group.title,
+      ...(group.username === undefined ? {} : { username: group.username }),
+      ...(group.forum === true ? { is_forum: true } : {}),
+    };
+  }
+
+  /** Every @name in a text, as Telegram marks them. */
+  #mentions(text: string): { type: "mention"; offset: number; length: number }[] {
+    return (
+      [...text.matchAll(/@[A-Za-z][A-Za-z0-9_]{3,}/g)]
+        // The name a command is addressed to is part of the command.
+        .filter((found) => !/^\/[A-Za-z0-9_]*$/.test(text.slice(0, found.index)))
+        .map((found) => ({ type: "mention", offset: found.index, length: found[0].length }))
+    );
   }
 
   #user(from: FakeUser): Record<string, unknown> {

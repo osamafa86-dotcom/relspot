@@ -14,10 +14,12 @@ import type { Clock } from "./clock.ts";
 import { publishCommands, registerCommands } from "./commands.ts";
 import type { BotConfig } from "./config.ts";
 import { JobEngine } from "./engine.ts";
+import { groupGate, registerGroups } from "./groups.ts";
 import { startHeartbeat } from "./heartbeat.ts";
-import { type Intake, registerIntake } from "./intake.ts";
+import { bringsMedia, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { answerIn } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
@@ -154,9 +156,13 @@ export function createApp(deps: AppDeps): App {
     if (stopping === undefined) await next();
   });
 
-  // The bot talks to people one to one: a group or a channel gets no answer at all.
+  // The bot talks to people one to one, and in the groups an admin linked. A channel gets no
+  // answer at all, nor does a person who only blocked the bot or let it back in.
+  const forTheBot = groupGate(deps, bringsMedia);
   bot.use(async (ctx, next) => {
-    if (ctx.chat?.type === "private") await next();
+    const type = ctx.chat?.type;
+    if (type === "private" && ctx.myChatMember === undefined) await next();
+    else if ((type === "group" || type === "supergroup") && forTheBot(ctx)) await next();
   });
 
   // A handler that breaks is logged with its details; the person is told in Arabic, without them.
@@ -167,7 +173,7 @@ export function createApp(deps: AppDeps): App {
       log.error("an update could not be handled", { updateId: ctx.update.update_id, error });
       try {
         if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: M.unexpected });
-        else await ctx.reply(M.unexpected);
+        else await answerIn(ctx, M.unexpected);
       } catch (failure) {
         log.warn("the error could not be reported to the chat", { error: failure });
       }
@@ -192,6 +198,7 @@ export function createApp(deps: AppDeps): App {
     store.setMeta(UPDATES_KEY, JSON.stringify(handled));
   });
 
+  registerGroups(bot, deps);
   registerAccess(bot, deps);
 
   bot.command(["start", "help"], (ctx) =>
@@ -424,7 +431,7 @@ export function createApp(deps: AppDeps): App {
       sweepHourly();
       await new Promise<void>((resolve, reject) => {
         polling = bot.start({
-          allowed_updates: ["message", "callback_query"],
+          allowed_updates: ["message", "callback_query", "my_chat_member"],
           onStart: () => resolve(),
         });
         polling.catch(reject);

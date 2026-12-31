@@ -1,3 +1,5 @@
+import type { Context } from "grammy";
+
 /**
  * Where something is said. A place is a chat and a topic of it; a seat is one person in a
  * place. A private chat has one person and no topics, so there a seat is the chat itself and
@@ -45,4 +47,20 @@ export function addressOf(job: Place & { replyTo: number | null }): Address {
       ? {}
       : { reply_parameters: { message_id: job.replyTo, allow_sending_without_reply: true } }),
   };
+}
+
+/** Answers the message or the press at hand: in a group as a reply to it, so that it is seen whom it is for. */
+export function answerIn(
+  ctx: Context,
+  text: string,
+  extra: Parameters<Context["reply"]>[1] = {},
+): ReturnType<Context["reply"]> {
+  const messageId = ctx.msg?.message_id;
+  const inGroup = ctx.chat !== undefined && isGroup(ctx.chat.id);
+  return ctx.reply(text, {
+    ...(inGroup && messageId !== undefined
+      ? { reply_parameters: { message_id: messageId, allow_sending_without_reply: true } }
+      : {}),
+    ...extra,
+  });
 }

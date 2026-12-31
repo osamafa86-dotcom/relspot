@@ -24,6 +24,9 @@ export const B = {
   stopDesign: "إيقاف التصميم",
   /** Under the bot's question: takes the question back. */
   unask: "تراجع",
+  /** Links a group without a style of its own. */
+  anyTemplate: "البوت يختار القالب",
+  unlink: "إلغاء الربط",
 } as const;
 
 const TEAM_TEMPLATE = "قالب الفريق";
@@ -241,6 +244,8 @@ export const M = {
     status: "الطلبات الجارية",
     history: "آخر طلباتي",
     cancel: "إلغاء طلب جارٍ",
+    link: "ربط الجروب بنمط (لمشرفي البوت)",
+    groups: "الجروبات المربوطة",
     users: "المصرّح لهم",
     deltemplate: "حذف قالب من قوالب الفريق",
   },
@@ -385,7 +390,7 @@ export const M = {
   previewClip: (jobId: number, slide?: number): string =>
     [
       `معاينة الحركة · الطلب #${jobId}${slide === undefined ? "" : ` · شريحة ${slide}`}`,
-      "بدقة منخفضة، لمراجعة الحركة والتوقيت فقط.",
+      "الملفات النهائية بكل المقاسات تصل بعد الاعتماد.",
     ].join("\n"),
   /** Under one picture of several. `slide` counts from one, and is given for albums only. */
   pictureLabel: (size: string, slide?: number): string =>
@@ -478,6 +483,48 @@ export const M = {
   chatCut: "لم أُكمل كل ما طلبته. انظر الرسائل أعلاه لترى أين وصل الطلب، ثم اكتب لي ما تريده.",
   /** More messages wait in the chat than the bot keeps. */
   chatBusy: "وصلتني رسائل كثيرة دفعة واحدة. انتظر ردّي على ما سبق، ثم أعد إرسال هذه الرسالة.",
+
+  // ----- groups
+  /** `current` is the style the place is linked to now. */
+  groupChoose: (at: { topic: boolean; current?: string }): string =>
+    [
+      at.topic
+        ? "اختاروا نمط هذا الموضوع: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط."
+        : "اختاروا نمط هذا الجروب: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط.",
+      ...(at.current === undefined ? [] : [`النمط الآن: «${at.current}».`]),
+      "الاختيار لمشرفي البوت. ولمشاهدة القوالب بالصور اكتبوا /templates للبوت في محادثة خاصة.",
+    ].join("\n"),
+  /** In place of a style's name, where the bot chooses for each request. */
+  anyStyle: "يختاره البوت لكل طلب",
+  groupLinked: (at: { topic: boolean; style: string; username: string }): string =>
+    [
+      `✅ ${at.topic ? "هذا الموضوع مربوط" : "الجروب مربوط"}. النمط: «${at.style}».`,
+      "أرسلوا الفيديو أو الصور أو التصميم ومعه النص، وتنزل المعاينة هنا ردًّا عليه. للتعديل ردّوا على المعاينة بما تريدون تغييره، وللاعتماد اضغطوا «اعتماد» أو اكتبوه ردًّا عليها.",
+      `لأي كلام آخر معي ردّوا على رسالة لي، أو اكتبوا @${at.username}. ما عدا ذلك لا أقرؤه.`,
+    ].join("\n\n"),
+  groupMakeAdmin:
+    "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",
+  groupPublic: "⚠️ هذا الجروب عام: كل من يدخله يستطيع أن يطلب ويعدّل ويعتمد.",
+  groupSeesAll: "✅ صرت مشرفًا في الجروب، فتصلني الصور والمقاطع والنصوص التي تُرسل فيه.",
+  groupNeedsAdmin: "أهلًا. أعمل في الجروب بعد أن يربطه أحد مشرفي البوت بنمط: يكتب هنا /link.",
+  /** `follows`: the style of the whole group, which a topic without its own link goes back to. */
+  groupUnlinked: (follows?: string): string =>
+    follows === undefined
+      ? "أُلغي الربط. لا أعمل هنا حتى يكتب أحد مشرفي البوت /link."
+      : `أُلغي ربط هذا الموضوع، فصار نمطه نمط الجروب: «${follows}».`,
+  /** To a press of a button in a group that is not linked, or no longer. */
+  groupNotLinked: "هذا الجروب غير مربوط بالبوت.",
+  linkInGroup: "اكتب /link داخل الجروب نفسه (أو داخل الموضوع)، لا هنا.",
+  /** An administrator who hides who they are writes as the group. */
+  linkNotAnonymous:
+    "تكتب هنا كمشرف مخفي، فلا أعرف من أنت. أوقف «البقاء مجهولًا» في صلاحياتك في الجروب، ثم اكتب /link.",
+  privateOnly: "هذا الأمر في المحادثة الخاصة مع البوت.",
+  noGroups:
+    "لا جروبات مربوطة بعد. أضف البوت إلى الجروب واجعله مشرفًا فيه، ثم اختر النمط من الأزرار التي يعرضها، أو اكتب هناك /link.",
+  groups: (linked: { title: string; style: string }[]): string =>
+    ["الجروبات المربوطة:", ...linked.map((g) => `• ${short(g.title, 64)} — «${g.style}»`)].join("\n"),
+  unlinkButton: (title: string): string => `${B.unlink}: ${short(title)}`,
+  topicNumber: (threadId: number): string => `موضوع ${threadId}`,
 
   // ----- after a restart
   /** To the owner of a job whose work a restart cut off. */

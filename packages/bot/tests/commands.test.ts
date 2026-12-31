@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADMIN_COMMANDS, COMMANDS, sendTemplates } from "../src/commands.ts";
+import { ADMIN_COMMANDS, COMMANDS, GROUP_COMMANDS, sendTemplates } from "../src/commands.ts";
 import { loadBotConfig } from "../src/config.ts";
 import { JOB_STATES } from "../src/job-states.ts";
 import { B, M } from "../src/messages.ts";
@@ -397,7 +397,7 @@ describe("a command the bot does not know", () => {
 });
 
 describe("the command menu", () => {
-  it("lists the editors' commands, and /users and /deltemplate for the admins only", () => {
+  it("lists the editors' commands, and /groups, /users and /deltemplate for the admins only", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
@@ -408,10 +408,21 @@ describe("the command menu", () => {
     ]);
     expect(ADMIN_COMMANDS.map((c) => c.command)).toEqual([
       ...COMMANDS.map((c) => c.command),
+      "groups",
       "users",
       "deltemplate",
     ]);
-    for (const { description } of ADMIN_COMMANDS) expect(description).toMatch(/[\u0600-\u06FF]/);
+    // Everyone in a group sees its menu: /link stands there, and nothing of the admins' own chat.
+    expect(GROUP_COMMANDS.map((c) => c.command)).toEqual([
+      "help",
+      "templates",
+      "status",
+      "history",
+      "cancel",
+      "link",
+    ]);
+    for (const { description } of [...ADMIN_COMMANDS, ...GROUP_COMMANDS])
+      expect(description).toMatch(/[\u0600-\u06FF]/);
   });
 
   it("is given to Telegram at start: once for everyone, and once for each admin", async () => {
@@ -420,6 +431,7 @@ describe("the command menu", () => {
     await t.app.stop();
     expect(t.tg.calls("setMyCommands")).toEqual([
       { commands: COMMANDS },
+      { commands: GROUP_COMMANDS, scope: { type: "all_group_chats" } },
       { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: t.admin.id } },
       { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: t.admin2.id } },
     ]);
@@ -432,7 +444,7 @@ describe("the command menu", () => {
     });
     await t.app.start();
     await t.app.stop();
-    expect(t.tg.calls("setMyCommands")).toHaveLength(3);
+    expect(t.tg.calls("setMyCommands")).toHaveLength(4);
     expect(t.logs.join("\n")).toContain("chat not found");
   });
 });

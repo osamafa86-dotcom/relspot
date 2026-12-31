@@ -13,9 +13,15 @@ import type { JobRow } from "./store/store.ts";
 export const COMMANDS: { command: string; description: string }[] = (
   ["start", "help", "templates", "status", "history", "cancel"] as const
 ).map((command) => ({ command, description: M.commands[command] }));
-/** What the admins are offered: the same, /users and /deltemplate. */
+/** What a group is offered: the same, and /link. */
+export const GROUP_COMMANDS: { command: string; description: string }[] = [
+  ...COMMANDS.filter((offered) => offered.command !== "start"),
+  { command: "link", description: M.commands.link },
+];
+/** What the admins are offered: the editors' commands, /groups, /users and /deltemplate. */
 export const ADMIN_COMMANDS: { command: string; description: string }[] = [
   ...COMMANDS,
+  { command: "groups", description: M.commands.groups },
   { command: "users", description: M.commands.users },
   { command: "deltemplate", description: M.commands.deltemplate },
 ];
@@ -31,14 +37,19 @@ const HISTORY_LINES = 10;
 const ALBUM = 10;
 
 /**
- * Tells Telegram which commands to offer: the editors' to everyone, and /users as well
- * in each admin's own chat. The menu is a convenience: the bot starts without it.
+ * Tells Telegram which commands to offer: the editors' to everyone, /link as well in groups,
+ * and the admins' in each admin's own chat. The menu is a convenience: the bot starts without it.
  */
 export async function publishCommands(api: Api, adminIds: number[], log: Logger): Promise<void> {
   try {
     await api.setMyCommands(COMMANDS);
   } catch (error) {
     log.warn("the command menu could not be set", { error });
+  }
+  try {
+    await api.setMyCommands(GROUP_COMMANDS, { scope: { type: "all_group_chats" } });
+  } catch (error) {
+    log.warn("the command menu could not be set for groups", { error });
   }
   for (const adminId of adminIds) {
     try {

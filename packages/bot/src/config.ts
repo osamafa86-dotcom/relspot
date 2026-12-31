@@ -99,6 +99,8 @@ export interface BotConfig {
   defaultSizes: SizeId[];
   /** How long media sent without text waits for its text. */
   pendingTextMs: number;
+  /** What people call the bot by in a group, beside its @name. */
+  groupNames: string[];
   /** How long the bot waits for the rest of an album, or of a text Telegram split. */
   albumWaitMs: number;
   /** How many times the bot asks for a shorter text when it does not fit the design. */
@@ -358,6 +360,10 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     platforms,
     defaultSizes,
     pendingTextMs: integer(env, "RELSPOT_PENDING_TEXT_MINUTES", 10, 1) * 60_000,
+    groupNames: (text(env, "RELSPOT_GROUP_NAMES") ?? "يا بوت")
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== ""),
     albumWaitMs: integer(env, "RELSPOT_ALBUM_WAIT_MS", 1500, 100),
     fitAttempts: integer(env, "RELSPOT_FIT_ATTEMPTS", 2, 0),
     queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", machine.renderConcurrency, 1),

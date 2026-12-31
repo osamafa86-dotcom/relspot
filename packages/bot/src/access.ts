@@ -1,6 +1,8 @@
 import { type Bot, type Context, GrammyError, InlineKeyboard } from "grammy";
 import type { AppDeps } from "./app.ts";
+import { ANONYMOUS_ADMIN } from "./groups.ts";
 import { B, M, type Person } from "./messages.ts";
+import { isGroup } from "./places.ts";
 import type { UserRow } from "./store/store.ts";
 
 /** A stranger hears the apology once in this long, however much they write. */
@@ -69,7 +71,16 @@ export function registerAccess(bot: Bot, deps: AppDeps): void {
 
   bot.use(async (ctx, next) => {
     const from = ctx.from;
-    if (!from || from.is_bot) return;
+    if (!from) return;
+    if (ctx.chat !== undefined && isGroup(ctx.chat.id)) {
+      // In a group an admin linked, being there is the permission. Only the name is kept,
+      // to say who asked and who approved.
+      if (from.id !== ANONYMOUS_ADMIN) {
+        store.sawPerson({ telegramId: from.id, name: fullName(from), username: from.username ?? null });
+      }
+      return next();
+    }
+    if (from.is_bot) return;
     const identity = { telegramId: from.id, name: fullName(from), username: from.username ?? null };
     if (isAdmin(from.id)) {
       store.upsertUser({ ...identity, role: "admin" });
