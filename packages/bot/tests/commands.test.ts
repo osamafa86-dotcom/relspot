@@ -382,7 +382,7 @@ describe("a command the bot does not know", () => {
 });
 
 describe("the command menu", () => {
-  it("lists the editors' commands, and /users for the admins only", () => {
+  it("lists the editors' commands, and /users and /deltemplate for the admins only", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
@@ -391,7 +391,11 @@ describe("the command menu", () => {
       "history",
       "cancel",
     ]);
-    expect(ADMIN_COMMANDS.map((c) => c.command)).toEqual([...COMMANDS.map((c) => c.command), "users"]);
+    expect(ADMIN_COMMANDS.map((c) => c.command)).toEqual([
+      ...COMMANDS.map((c) => c.command),
+      "users",
+      "deltemplate",
+    ]);
     for (const { description } of ADMIN_COMMANDS) expect(description).toMatch(/[\u0600-\u06FF]/);
   });
 

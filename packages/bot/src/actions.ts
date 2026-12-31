@@ -194,7 +194,7 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
       else if (outcome === "taken") await ctx.reply(M.templateNameTaken(cleanTemplateName(text)));
       else if (outcome === "gone") {
         store.setAwaiting(chatId, null);
-        await ctx.reply(M.templateGone(awaited.jobId));
+        await ctx.reply(M.noStyleToSave(awaited.jobId));
       }
       return true;
     }

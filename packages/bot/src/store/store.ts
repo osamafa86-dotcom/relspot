@@ -799,14 +799,18 @@ export class Store {
     return this.#db.prepare("DELETE FROM templates WHERE id = ?").run(id).changes === 1;
   }
 
-  /** How many unfinished jobs have a draft that names the template. */
+  /**
+   * How many unfinished jobs are made in the template: their draft names it, or they are
+   * being understood again with it chosen.
+   */
   jobsUsingTemplate(id: string): number {
     const row = this.#db
       .prepare(
         `SELECT COUNT(*) AS n FROM jobs
-         WHERE state NOT IN (${marks(FINISHED.length)}) AND json_extract(draft, '$.templateId') = ?`,
+         WHERE state NOT IN (${marks(FINISHED.length)})
+           AND (json_extract(draft, '$.templateId') = ? OR json_extract(pending, '$.pinnedTemplateId') = ?)`,
       )
-      .get(...FINISHED, id) as Row;
+      .get(...FINISHED, id, id) as Row;
     return row.n as number;
   }
 

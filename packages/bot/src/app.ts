@@ -21,6 +21,7 @@ import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage
 import type { Store } from "./store/store.ts";
 import { layOutTeamTemplates } from "./team-templates.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
+import { registerTemplateActions } from "./template-actions.ts";
 import { VERSION } from "./version.ts";
 
 export interface AppDeps {
@@ -252,6 +253,7 @@ export function createApp(deps: AppDeps): App {
   const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice, admit });
   registerCommands(bot, deps, engine);
   registerJobActions(bot, deps, engine);
+  registerTemplateActions(bot, deps);
 
   // After the commands and the buttons: it takes every message nothing above answered.
   const intake = registerIntake(

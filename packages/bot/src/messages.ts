@@ -10,6 +10,7 @@ export const B = {
   otherTemplate: "قالب آخر",
   newStyle: "نمط جديد",
   saveStyle: "حفظ النمط كقالب",
+  deleteTemplate: "حذف",
   cancel: "إلغاء",
   approve: "اعتماد",
   edit: "تعديل",
@@ -235,9 +236,12 @@ export const M = {
     history: "آخر طلباتي",
     cancel: "إلغاء طلب جارٍ",
     users: "المصرّح لهم",
+    deltemplate: "حذف قالب من قوالب الفريق",
   },
-  /** Under a template's picture. Telegram takes a caption of 1024 characters. */
-  /** Under a template's picture. A template the team saved is marked as the team's. */
+  /**
+   * Under a template's picture. Telegram takes a caption of 1024 characters. A template
+   * the team saved is marked as the team's.
+   */
   templateCaption: (name: string, description: string, team = false): string => {
     const mark = team ? `\n${TEAM_TEMPLATE}` : "";
     const room = 1024 - mark.length;
@@ -252,7 +256,18 @@ export const M = {
   templateNameEmpty: "الاسم فارغ. اكتب اسماً للقالب في رسالة.",
   templateNameLong: (max: number): string => `الاسم أطول من ${max} حرفاً. اكتب اسماً أقصر.`,
   templateNameTaken: (name: string): string => `يوجد قالب باسم «${short(name, 40)}». اكتب اسماً آخر.`,
-  templateGone: (jobId: number): string => `لم يعد في الطلب #${jobId} نمط ينتظر الحفظ.`,
+  noStyleToSave: (jobId: number): string => `لم يعد في الطلب #${jobId} نمط ينتظر الحفظ.`,
+  // ----- /deltemplate
+  noTeamTemplates: "لا قوالب محفوظة للفريق.",
+  chooseTemplateToDelete: "أيّ قالب من قوالب الفريق تريد حذفه؟",
+  confirmDeleteTemplate: (name: string): string => `حذف القالب «${name}»؟`,
+  templateDeleted: (name: string): string => `حُذف القالب «${name}». لم يعد متاحاً لأحد.`,
+  templateInUse: (name: string, jobs: number): string =>
+    `القالب «${name}» مستخدم في ${jobs === 1 ? "طلب واحد لم ينتهِ" : `${jobs} طلبات لم تنتهِ`} (العدد: ${jobs}). احذفه بعد انتهائها.`,
+  /** In /history, in place of the name of a template that no longer exists. */
+  templateGone: "قالب محذوف",
+  /** In /history, the template of a request made in a style of its own. */
+  ownStyle: "نمط خاص",
   templateSaveFailed: (jobId: number): string =>
     `الطلب #${jobId}: تعذّر حفظ النمط كقالب. حاول مرة أخرى بالزر نفسه.`,
   noTemplates: "لا قوالب متاحة الآن.",
@@ -413,8 +428,8 @@ export const M = {
   // ----- general
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",
-    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)",
+    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
+    "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)",
   ].join("\n\n"),
   unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",
 

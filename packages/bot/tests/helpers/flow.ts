@@ -122,6 +122,29 @@ export async function restarted(
   return next;
 }
 
+/** The name the helper below saves the style under, and the id the bot gives it. */
+export const SAVED_NAME = "بطاقة داكنة";
+export const SAVED_ID = "team-1";
+
+/**
+ * The request #1 was given a style of its own, delivered with it, and its editor saved
+ * that style as a template of the team: `SAVED_NAME`, under the id `SAVED_ID`.
+ */
+export async function savedStyle(opts: FlowOptions = {}): Promise<TestApp & { card: Sent; preview: Sent }> {
+  const t = await previewed({ env: ONE_SIZE, ...opts });
+  await t.app.engine.requestStyle(1, { words: "بطاقة داكنة بخط عريض" }, t.editor.id);
+  await t.app.settled();
+  await t.tg.press(t.editor, last(t), B.approve);
+  await t.app.settled();
+  const done = t.tg.to(t.editor.id).find((message) => message.text?.startsWith("✅ الطلب #1 "));
+  if (done === undefined) throw new Error("the request #1 was not delivered");
+  await t.tg.press(t.editor, done, B.saveStyle);
+  await t.tg.text(t.editor, SAVED_NAME);
+  await t.app.settled();
+  if (t.store.teamTemplate(SAVED_ID)?.name !== SAVED_NAME) throw new Error("the style was not saved");
+  return t;
+}
+
 /** What the bot sent after the proposal's card, in order. */
 export const after = (t: TestApp & { card: Sent }): Sent[] =>
   t.tg.to(t.editor.id).filter((message) => message.id > t.card.id);

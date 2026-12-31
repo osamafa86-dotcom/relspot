@@ -1,3 +1,4 @@
+import { OWN_TEMPLATE_ID } from "@relspot/core";
 import { type Api, type Bot, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import type { AppDeps } from "./app.ts";
 import { draftSchema } from "./claude/schemas.ts";
@@ -11,10 +12,11 @@ import type { JobRow } from "./store/store.ts";
 export const COMMANDS: { command: string; description: string }[] = (
   ["start", "help", "templates", "status", "history", "cancel"] as const
 ).map((command) => ({ command, description: M.commands[command] }));
-/** What the admins are offered: the same, and /users. */
+/** What the admins are offered: the same, /users and /deltemplate. */
 export const ADMIN_COMMANDS: { command: string; description: string }[] = [
   ...COMMANDS,
   { command: "users", description: M.commands.users },
+  { command: "deltemplate", description: M.commands.deltemplate },
 ];
 
 /** A job in one of these is under way. */
@@ -119,7 +121,9 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
     const names = new Map(renderer.templates().map((t) => [t.manifest.id, t.manifest.name]));
     const templateOf = (job: JobRow): string | undefined => {
       const id = draftSchema.safeParse(job.draft).data?.templateId;
-      return id === null || id === undefined ? undefined : (names.get(id) ?? id);
+      if (id === null || id === undefined) return undefined;
+      // A style of the request's own has no name of the team's; a template that is no longer there has none at all.
+      return id === OWN_TEMPLATE_ID ? M.ownStyle : (names.get(id) ?? M.templateGone);
     };
     const keyboard = new InlineKeyboard();
     let offers = 0;
