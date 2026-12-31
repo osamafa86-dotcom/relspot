@@ -7,7 +7,7 @@ import sharp from "sharp";
 
 const run = promisify(execFile);
 
-export interface PreparedMedia {
+export interface PreparedImage {
   id: string;
   kind: "image";
   /** Absolute path of the prepared copy inside the job's work folder. */
@@ -15,6 +15,25 @@ export interface PreparedMedia {
   width: number;
   height: number;
 }
+
+/** A clip as it was read. Nothing is copied: the footage is used from where it lies. */
+export interface PreparedVideo {
+  id: string;
+  kind: "video";
+  /** Absolute path of the clip inside the job's input folder. */
+  file: string;
+  /** Upright, after the rotation the file asks for. */
+  width: number;
+  height: number;
+  durationSec: number;
+  /** Frames per second, as a fraction. */
+  fps: { num: number; den: number };
+  hasAudio: boolean;
+  /** PQ or HLG footage: brought to ordinary colours when it is composited. */
+  hdr: boolean;
+}
+
+export type PreparedMedia = PreparedImage | PreparedVideo;
 
 /** How large an input may be and how long reading it may take. All three are settings. */
 export interface MediaLimits {
@@ -94,7 +113,8 @@ const FFMPEG_PICTURE_FORMATS = [
 
 const inside = (file: string, dir: string) => file.startsWith(dir + path.sep);
 
-async function locate(item: MediaItem, jobDir: string): Promise<string> {
+/** The real path of an input file, which must lie inside the job's input folder. */
+export async function locate(item: MediaItem, jobDir: string): Promise<string> {
   const fail = (code: MediaErrorCode, reason: string) => new MediaError(code, item.id, reason);
   const inputDir = await realpath(path.join(jobDir, "input")).catch(() => {
     throw fail("missing", "the job has no input folder");
@@ -226,11 +246,11 @@ export async function prepareImage(
   item: MediaItem,
   jobDir: string,
   limits: MediaLimits,
-): Promise<PreparedMedia> {
+): Promise<PreparedImage> {
   const source = await locate(item, jobDir);
   const workDir = path.join(jobDir, "work");
   await mkdir(workDir, { recursive: true });
-  const done = (out: { file: string; width: number; height: number }): PreparedMedia => ({
+  const done = (out: { file: string; width: number; height: number }): PreparedImage => ({
     id: item.id,
     kind: "image",
     ...out,

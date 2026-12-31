@@ -11,6 +11,7 @@ import {
 } from "./job-runner.ts";
 import { inspectImage, MediaError, type MediaErrorCode } from "./media.ts";
 import type { TemplateProblem } from "./templates.ts";
+import { probeVideo, snapshotVideo } from "./video-probe.ts";
 
 export interface TemplateInfo {
   manifest: TemplateManifest;
@@ -22,7 +23,19 @@ export interface TemplateInfo {
 
 /** What the renderer found in one incoming file. `snapshot` is relative to the job folder. */
 export type Inspection =
-  | { id: string; ok: true; width: number; height: number; snapshot: string }
+  | { id: string; ok: true; kind: "image"; width: number; height: number; snapshot: string }
+  | {
+      id: string;
+      ok: true;
+      kind: "video";
+      /** The clip's upright size. */
+      width: number;
+      height: number;
+      /** Three moments of the clip in one picture. */
+      snapshot: string;
+      durationSec: number;
+      hasAudio: boolean;
+    }
   | { id: string; ok: false; code: MediaErrorCode; message: string };
 
 export interface RenderOptions {
@@ -39,7 +52,8 @@ export interface RendererPort {
   templates(): TemplateInfo[];
   /**
    * Reads each file of the job's input folder: its upright size, and a small copy for Claude
-   * to look at, whose longer edge is `snapshotEdge` when one is given.
+   * to look at, whose longer edge is `snapshotEdge` when one is given. Of a clip the copy
+   * shows three moments, and its length is read too.
    */
   inspect(jobDir: string, media: MediaItem[], opts?: { snapshotEdge?: number }): Promise<Inspection[]>;
   /** Renders the folder's job.json into output/<quality>/. Rejects with JobCancelledError once `signal` is aborted. */
@@ -99,9 +113,35 @@ export async function createLocalRenderer(
     templates: () => templates,
     inspect: (jobDir, media, options = {}) =>
       mapLimited(media, config.concurrency, async (item): Promise<Inspection> => {
+        const edge = options.snapshotEdge ?? snapshotEdge;
         try {
-          const info = await inspectImage(item, jobDir, limits, options.snapshotEdge ?? snapshotEdge);
-          return { id: item.id, ok: true, width: info.width, height: info.height, snapshot: info.snapshot };
+          if (item.kind === "video") {
+            const video = await probeVideo(jobDir, item, {
+              maxPixels: config.video.maxPixels,
+              timeoutMs: config.mediaTimeoutMs,
+            });
+            const snapshot = `work/snap-${item.id}.jpg`;
+            await snapshotVideo(jobDir, video, { edge, file: snapshot, timeoutMs: config.mediaTimeoutMs });
+            return {
+              id: item.id,
+              ok: true,
+              kind: "video",
+              width: video.width,
+              height: video.height,
+              snapshot,
+              durationSec: video.durationSec,
+              hasAudio: video.hasAudio,
+            };
+          }
+          const info = await inspectImage(item, jobDir, limits, edge);
+          return {
+            id: item.id,
+            ok: true,
+            kind: "image",
+            width: info.width,
+            height: info.height,
+            snapshot: info.snapshot,
+          };
         } catch (error) {
           if (error instanceof MediaError) {
             return { id: item.id, ok: false, code: error.code, message: error.message };

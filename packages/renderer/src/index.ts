@@ -8,7 +8,13 @@ export {
   loadBrand,
 } from "./brand.ts";
 export { BrowserPool, launchChromium } from "./browser.ts";
-export { ConfigError, loadRendererConfig, type RendererConfig } from "./config.ts";
+export {
+  ConfigError,
+  loadRendererConfig,
+  type RendererConfig,
+  type VideoSettings,
+  X264_PRESETS,
+} from "./config.ts";
 export { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 export {
   createRenderDeps,
@@ -30,7 +36,9 @@ export {
   type MediaErrorCode,
   type MediaInfo,
   type MediaLimits,
+  type PreparedImage,
   type PreparedMedia,
+  type PreparedVideo,
   prepareImage,
 } from "./media.ts";
 export {
@@ -41,6 +49,7 @@ export {
   type RenderMode,
   TemplatePageError,
   TemplateTimeoutError,
+  type VideoSlot,
 } from "./page.ts";
 export {
   createLocalRenderer,
@@ -73,3 +82,4 @@ export {
   type TemplateProblem,
   type TemplateProblemCode,
 } from "./templates.ts";
+export { probeVideo, snapshotVideo, VIDEO_FORMATS } from "./video-probe.ts";

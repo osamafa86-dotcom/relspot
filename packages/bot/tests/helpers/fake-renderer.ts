@@ -136,7 +136,7 @@ export class FakeRenderer implements RendererPort {
       await mkdir(path.join(jobDir, "work"), { recursive: true });
       await copyFile(tiny, path.join(jobDir, snapshot));
       const { width, height } = this.#sizes.get(item.id) ?? { width: 1280, height: 853 };
-      seen.push({ id: item.id, ok: true, width, height, snapshot });
+      seen.push({ id: item.id, ok: true, kind: "image", width, height, snapshot });
     }
     return seen;
   }

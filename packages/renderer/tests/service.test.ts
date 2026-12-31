@@ -63,7 +63,16 @@ function fakeService(over: Partial<RendererService> = {}) {
       items.map(
         (item, index): Inspection =>
           index === 0
-            ? { id: item.id, ok: true, width: 10, height: 20, snapshot: `work/snap-${item.id}.jpg` }
+            ? {
+                id: item.id,
+                ok: true,
+                kind: "video",
+                width: 10,
+                height: 20,
+                snapshot: `work/snap-${item.id}.jpg`,
+                durationSec: 12.5,
+                hasAudio: true,
+              }
             : { id: item.id, ok: false, code: "corrupt", message: `"${item.file}" is damaged` },
       ),
     render: async (jobDir, quality, opts) => {
@@ -166,7 +175,7 @@ describe("a renderer service", () => {
 
     const inspected = await remote.inspect(jobDir, spec.media);
     expect(inspected).toEqual([
-      { id: "m1", ok: true, width: 1600, height: 1600, snapshot: "work/snap-m1.jpg" },
+      { id: "m1", ok: true, kind: "image", width: 1600, height: 1600, snapshot: "work/snap-m1.jpg" },
     ]);
     expect(existsSync(path.join(jobDir, "work/snap-m1.jpg"))).toBe(true);
   });
@@ -268,7 +277,16 @@ describe("a renderer service", () => {
     const server = await serve(service, dataDir);
     const remote = await connectRenderer({ url: server.url, version: "1.0.0", snapshotEdge: 800 });
     expect(await remote.inspect(jobDir, media)).toEqual([
-      { id: "m1", ok: true, width: 10, height: 20, snapshot: "work/snap-m1.jpg" },
+      {
+        id: "m1",
+        ok: true,
+        kind: "video",
+        width: 10,
+        height: 20,
+        snapshot: "work/snap-m1.jpg",
+        durationSec: 12.5,
+        hasAudio: true,
+      },
       { id: "m2", ok: false, code: "corrupt", message: '"m2.jpg" is damaged' },
     ]);
     expect(seen).toEqual([{ snapshotEdge: 800 }]);

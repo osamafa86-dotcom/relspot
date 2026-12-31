@@ -99,3 +99,76 @@ describe("loadRendererConfig", () => {
     expect(c.brandDir).toBe("/y/brand");
   });
 });
+
+describe("the settings of clips", () => {
+  it("has the spec's defaults", () => {
+    expect(cfg().video).toEqual({
+      scale: 1,
+      maxFps: 60,
+      crf: 16,
+      preset: "slow",
+      audioKbps: 256,
+      loudness: -14,
+      previewScale: 0.5,
+      previewMaxFps: 30,
+      previewCrf: 28,
+      previewPreset: "veryfast",
+      captureWorkers: 8,
+      threads: 16,
+      maxPixels: 7680 * 4320,
+      patience: 600,
+    });
+  });
+
+  it("follows the container's cores", () => {
+    const small = cfg({}, { cores: 2, memoryBytes: 3 * GiB }).video;
+    expect(small.threads).toBe(2);
+    expect(small.captureWorkers).toBe(1);
+    expect(cfg({}, { cores: 1, memoryBytes: 1 * GiB }).video.captureWorkers).toBe(1);
+  });
+
+  it("leaves the sound as it came when loudness is off", () => {
+    expect(cfg({ RELSPOT_AUDIO_LOUDNESS: "off" }).video.loudness).toBeUndefined();
+    expect(cfg({ RELSPOT_AUDIO_LOUDNESS: "-16" }).video.loudness).toBe(-16);
+  });
+
+  it("takes each setting", () => {
+    const video = cfg({
+      RELSPOT_VIDEO_SCALE: "2",
+      RELSPOT_VIDEO_MAX_FPS: "30",
+      RELSPOT_VIDEO_CRF: "14",
+      RELSPOT_VIDEO_PRESET: "slower",
+      RELSPOT_AUDIO_KBPS: "320",
+      RELSPOT_VIDEO_PREVIEW_SCALE: "0.25",
+      RELSPOT_VIDEO_PREVIEW_MAX_FPS: "24",
+      RELSPOT_VIDEO_PREVIEW_CRF: "30",
+      RELSPOT_VIDEO_PREVIEW_PRESET: "ultrafast",
+      RELSPOT_CAPTURE_WORKERS: "3",
+      RELSPOT_VIDEO_THREADS: "5",
+      RELSPOT_VIDEO_MAX_PIXELS: "8294400",
+      RELSPOT_VIDEO_PATIENCE: "120",
+    }).video;
+    expect(video).toMatchObject({
+      scale: 2,
+      maxFps: 30,
+      crf: 14,
+      preset: "slower",
+      audioKbps: 320,
+      previewScale: 0.25,
+      previewMaxFps: 24,
+      previewCrf: 30,
+      previewPreset: "ultrafast",
+      captureWorkers: 3,
+      threads: 5,
+      maxPixels: 8294400,
+      patience: 120,
+    });
+  });
+
+  it("refuses a value it cannot use, by the setting's name", () => {
+    expect(() => cfg({ RELSPOT_VIDEO_SCALE: "3" })).toThrow(/RELSPOT_VIDEO_SCALE/);
+    expect(() => cfg({ RELSPOT_VIDEO_PRESET: "best" })).toThrow(/RELSPOT_VIDEO_PRESET/);
+    expect(() => cfg({ RELSPOT_AUDIO_LOUDNESS: "loud" })).toThrow(/RELSPOT_AUDIO_LOUDNESS/);
+    expect(() => cfg({ RELSPOT_VIDEO_PREVIEW_SCALE: "2" })).toThrow(/RELSPOT_VIDEO_PREVIEW_SCALE/);
+  });
+});

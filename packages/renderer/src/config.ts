@@ -26,7 +26,48 @@ export interface RendererConfig {
   templateLimits: TemplateLimits;
   /** The time a template page has for all of its work: loading, reporting and capture. */
   pageTimeoutMs: number;
+  video: VideoSettings;
 }
+
+/** How clips are drawn and encoded. Every value is a setting. */
+export interface VideoSettings {
+  /** Finals are this multiple of the base size when the footage has the pixels for it. */
+  scale: 1 | 2;
+  /** The source's rate is kept up to this many frames a second. */
+  maxFps: number;
+  /** x264's constant quality: lower is better, 16 is visually lossless. */
+  crf: number;
+  preset: string;
+  /** The sound's bit rate, in kbit/s. */
+  audioKbps: number;
+  /** The loudness the sound is brought to, in LUFS. Unset leaves the sound as it came. */
+  loudness?: number;
+  /** A moving preview is this multiple of the base size. */
+  previewScale: number;
+  previewMaxFps: number;
+  previewCrf: number;
+  previewPreset: string;
+  /** How many pages draw the frames of one clip at the same time. */
+  captureWorkers: number;
+  /** How many threads the encoder is given. */
+  threads: number;
+  /** The most pixels a frame of an input clip may have. */
+  maxPixels: number;
+  /** Seconds of work one second of clip may take before a render is given up. */
+  patience: number;
+}
+
+export const X264_PRESETS = [
+  "ultrafast",
+  "superfast",
+  "veryfast",
+  "faster",
+  "fast",
+  "medium",
+  "slow",
+  "slower",
+  "veryslow",
+] as const;
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -61,6 +102,56 @@ function integer(
     throw new ConfigError(`${name} must be a whole number ${range}, got "${raw}"`);
   }
   return value;
+}
+
+function decimal(env: Env, name: string, fallback: number, min: number, max: number): number {
+  const raw = text(env, name);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new ConfigError(`${name} must be a number from ${min} to ${max}, got "${raw}"`);
+  }
+  return value;
+}
+
+function preset(env: Env, name: string, fallback: string): string {
+  const raw = text(env, name) ?? fallback;
+  if (!(X264_PRESETS as readonly string[]).includes(raw)) {
+    throw new ConfigError(`${name} must be one of ${X264_PRESETS.join(", ")}, got "${raw}"`);
+  }
+  return raw;
+}
+
+function videoSettings(env: Env, cores: number): VideoSettings {
+  const scale = integer(env, "RELSPOT_VIDEO_SCALE", 1, 1, 2);
+  const video: VideoSettings = {
+    scale: scale === 2 ? 2 : 1,
+    maxFps: integer(env, "RELSPOT_VIDEO_MAX_FPS", 60, 1, 240),
+    crf: integer(env, "RELSPOT_VIDEO_CRF", 16, 0, 51),
+    preset: preset(env, "RELSPOT_VIDEO_PRESET", "slow"),
+    audioKbps: integer(env, "RELSPOT_AUDIO_KBPS", 256, 32, 512),
+    previewScale: decimal(env, "RELSPOT_VIDEO_PREVIEW_SCALE", 0.5, 0.1, 1),
+    previewMaxFps: integer(env, "RELSPOT_VIDEO_PREVIEW_MAX_FPS", 30, 1, 240),
+    previewCrf: integer(env, "RELSPOT_VIDEO_PREVIEW_CRF", 28, 0, 51),
+    previewPreset: preset(env, "RELSPOT_VIDEO_PREVIEW_PRESET", "veryfast"),
+    // A page that draws frames keeps about two cores busy: the browser and the PNG encoder.
+    captureWorkers: integer(
+      env,
+      "RELSPOT_CAPTURE_WORKERS",
+      Math.max(1, Math.min(8, Math.floor(cores / 2))),
+      1,
+      64,
+    ),
+    threads: integer(env, "RELSPOT_VIDEO_THREADS", cores, 1, 256),
+    // An 8K frame.
+    maxPixels: integer(env, "RELSPOT_VIDEO_MAX_PIXELS", 7680 * 4320, 1),
+    patience: integer(env, "RELSPOT_VIDEO_PATIENCE", 600, 1),
+  };
+  const loudness = text(env, "RELSPOT_AUDIO_LOUDNESS")?.toLowerCase();
+  // The level the large platforms play at.
+  if (loudness === undefined) video.loudness = -14;
+  else if (loudness !== "off") video.loudness = decimal(env, "RELSPOT_AUDIO_LOUDNESS", -14, -70, -5);
+  return video;
 }
 
 /**
@@ -107,6 +198,7 @@ export function loadRendererConfig(
         integer(env, "RELSPOT_TEMPLATE_MAX_MB", Math.ceil(DEFAULT_TEMPLATE_LIMITS.maxBytes / MB), 1) * MB,
     },
     pageTimeoutMs: integer(env, "RELSPOT_PAGE_TIMEOUT_MS", 15000, 1000),
+    video: videoSettings(env, cores),
   };
   const chromiumPath = text(env, "RELSPOT_CHROMIUM_PATH");
   if (chromiumPath !== undefined) config.chromiumPath = chromiumPath;
