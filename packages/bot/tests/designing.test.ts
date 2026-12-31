@@ -12,7 +12,17 @@ import type { TestApp } from "./helpers/app.ts";
 import { FakeClaude } from "./helpers/fake-claude.ts";
 import { FakeRenderer } from "./helpers/fake-renderer.ts";
 import type { Sent } from "./helpers/fake-telegram.ts";
-import { datas, last, now, ONE_SIZE, previewed, requested, restarted, usualDraft } from "./helpers/flow.ts";
+import {
+  datas,
+  labels,
+  last,
+  now,
+  ONE_SIZE,
+  previewed,
+  requested,
+  restarted,
+  usualDraft,
+} from "./helpers/flow.ts";
 import { repoRoot, tiny } from "./helpers/paths.ts";
 
 const news = path.join(repoRoot, "templates", "news");
@@ -183,7 +193,9 @@ describe("a change the fields do not cover", () => {
     await t.tg.text(t.editor, "اجعل الشريط أخضر", { replyTo: t.preview.id });
     await t.claude.held("design");
     expect(t.store.getJob(1)).toMatchObject({ state: "designing" });
-    expect(last(t)).toMatchObject({ text: M.designWorking(1), buttons: [] });
+    expect(last(t).text).toBe(M.designWorking(1));
+    expect(datas(last(t))).toEqual(["j:1:halt"]);
+    expect(labels(last(t))).toEqual([B.stopDesign]);
     // A second change waits for the design.
     await t.tg.text(t.editor, "وكبّر العنوان", { replyTo: t.preview.id });
     expect(last(t).text).toBe(M.busyDesigning(1));
@@ -278,7 +290,7 @@ describe("a change the fields do not cover", () => {
     const inputs = t.claude.inputs("design");
     expect(inputs).toHaveLength(4);
     expect(inputs[3]?.review?.problems.join("\n")).toContain("the page threw: x is not defined");
-    expect(last(t)).toMatchObject({ text: M.designFailed(1), buttons: [] });
+    expect(last(t)).toMatchObject({ text: M.designFailed(1, "change"), buttons: [] });
     untouched(t);
     expect(readFileSync(path.join(dirOf(t), "job.json"), "utf8")).toBe(jobJson);
     expect(readFileSync(path.join(dirOf(t), "output", "preview", "result.json"), "utf8")).toBe(preview);
@@ -367,7 +379,7 @@ describe("a change the fields do not cover", () => {
 
   it("says that the design failed when the answer is no design", async () => {
     const t = await changed((app) => app.claude.fail("design", "bad_output"));
-    expect(last(t).text).toBe(M.designFailed(1));
+    expect(last(t).text).toBe(M.designFailed(1, "change"));
     untouched(t);
   });
 
@@ -460,7 +472,7 @@ describe("a new style", () => {
     await t.app.settled();
     expect(t.claude.inputs("design")).toHaveLength(0);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 1, pending: null });
-    expect(now(t, t.card).text).toBe(`${M.designFailed(1)}\n\n${t.card.text}`);
+    expect(now(t, t.card).text).toBe(`${M.designFailed(1, "style")}\n\n${t.card.text}`);
   });
 
   it("returns to the proposal with the reason when it cannot be designed", async () => {
@@ -593,7 +605,7 @@ describe("a design whose first preview cannot be drawn", () => {
     expect(t.renderer.renders.at(-1)?.spec.pieces[0]).toMatchObject({ templateId: "news" });
     // The editor is told, and has a preview to go on from.
     const said = t.tg.to(t.editor.id).map((message) => message.text ?? message.caption ?? "");
-    expect(said).toContain(M.designFailed(1));
+    expect(said).toContain(M.designFailed(1, "change"));
     expect(last(t).method).toBe("sendPhoto");
     expect(datas(last(t))).toEqual(["j:1:ok:3", "j:1:edit", "j:1:tpl", "j:1:style"]);
   });
@@ -626,7 +638,7 @@ describe("a design whose first preview cannot be drawn", () => {
     expect(t.store.ownTemplate(1)).toBeUndefined();
     expect(t.store.designBefore(1)).toBeUndefined();
     const card = now(t, t.card);
-    expect(card.text).toContain(M.designFailed(1));
+    expect(card.text).toContain(M.designFailed(1, "style"));
     expect(datas(card)).toContain("j:1:go");
     // The proposal goes on as any other.
     await t.tg.press(t.editor, card, B.go);
@@ -714,7 +726,7 @@ describe("a design whose first preview cannot be drawn", () => {
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 3, draft: before });
     expect(t.store.ownTemplate(1)).toBeUndefined();
     const said = t.tg.to(t.editor.id).map((message) => message.text ?? message.caption ?? "");
-    expect(said).toContain(M.designFailed(1));
+    expect(said).toContain(M.designFailed(1, "change"));
     expect(datas(last(t))).toContain("j:1:ok:3");
   });
 
@@ -727,6 +739,116 @@ describe("a design whose first preview cannot be drawn", () => {
     await t.app.settled();
     expect(t.store.getJob(1)).toMatchObject({ state: "failed", draft: { templateId: "custom" } });
     expect(stored(t, "style.css")).toContain("green");
+  });
+});
+
+describe("a design that the editor stops", () => {
+  /** A previewed request whose change went to the designer, which has not answered yet. */
+  async function designing(): Promise<Previewed & { gate: { release(): void } }> {
+    const t = await previewed({
+      env: ONE_SIZE,
+      setup: (app) => {
+        app.claude.reply("edit", needsDesigner);
+        app.claude.reply("design", design());
+      },
+    });
+    const gate = t.claude.hold("design");
+    await t.tg.text(t.editor, "اجعل الشريط أخضر", { replyTo: t.preview.id });
+    await t.claude.held("design");
+    return { ...t, gate };
+  }
+
+  it("is given up while the designer writes: the request is where it was, and the late answer is dropped", async () => {
+    const t = await designing();
+    const card = last(t);
+    expect(await t.tg.press(t.editor, card, B.stopDesign)).toBeUndefined();
+    t.gate.release();
+    await t.app.settled();
+
+    expect(now(t, card)).toMatchObject({ text: M.designStopped(1), buttons: [] });
+    untouched(t);
+    expect(t.claude.inputs("design")).toHaveLength(1);
+    expect(t.renderer.renders.map((render) => render.quality)).toEqual(["preview"]);
+    // The preview from before the design can be acted on as before.
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+  });
+
+  it("is given up while its check is drawn", async () => {
+    const t = await previewed({
+      env: ONE_SIZE,
+      setup: (app) => {
+        app.claude.reply("edit", needsDesigner);
+        app.claude.reply("design", design());
+      },
+    });
+    const gate = t.renderer.hold();
+    await t.tg.text(t.editor, "اجعل الشريط أخضر", { replyTo: t.preview.id });
+    await t.renderer.held();
+    expect(await t.app.engine.stopDesign(1, t.editor.id)).toBe(true);
+    gate.release();
+    await t.app.settled();
+    untouched(t);
+    expect(t.claude.inputs("design")).toHaveLength(1);
+  });
+
+  it("returns a request that had only its proposal to the proposal", async () => {
+    const t = await requested({ env: ONE_SIZE, setup: (app) => app.claude.reply("design", design("black")) });
+    const gate = t.claude.hold("design");
+    await t.app.engine.requestStyle(1, { words: "نمط داكن" }, t.editor.id);
+    await t.claude.held("design");
+    expect(labels(now(t, t.card))).toEqual([B.stopDesign]);
+    await t.tg.press(t.editor, now(t, t.card), B.stopDesign);
+    gate.release();
+    await t.app.settled();
+
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "proposed",
+      specRev: 1,
+      draft: usualDraft,
+      pending: null,
+    });
+    expect(now(t, t.card).text).toBe(`${M.designStopped(1)}\n\n${t.card.text}`);
+    expect(datas(now(t, t.card))).toEqual(datas(t.card));
+  });
+
+  it("keeps its button through the correction rounds", async () => {
+    let gate = { release: (): void => {} };
+    const t = await previewed({
+      env: ONE_SIZE,
+      setup: (app) => {
+        app.claude.reply("edit", needsDesigner);
+        // The first design is answered at once; the correction that follows it is held.
+        app.claude.reply("design", (input) => {
+          gate = app.claude.hold("design");
+          return design("green")(input);
+        });
+      },
+    });
+    t.renderer.failNext([broken]);
+    await t.tg.text(t.editor, "اجعل الشريط أخضر", { replyTo: t.preview.id });
+    await t.claude.held("design");
+    expect(last(t).text).toBe(M.designRound(1, 1, t.config.design.rounds));
+    expect(datas(last(t))).toEqual(["j:1:halt"]);
+    gate.release();
+    await t.app.settled();
+  });
+
+  it("is of no use once the design has come, and only its owner and the admins may press it", async () => {
+    const t = await designing();
+    const card = last(t);
+    const other = { id: 2002, first_name: "هدى" };
+    t.store.upsertUser({ telegramId: other.id, name: other.first_name, username: null });
+    t.store.setUserStatus(other.id, "allowed", t.admin.id, t.clock.now());
+    expect(await t.tg.pressData(other, card.id, "j:1:halt")).toBe(M.notYours);
+    expect(t.store.getJob(1)?.state).toBe("designing");
+    t.gate.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
+    expect(await t.tg.pressData(t.editor, card.id, "j:1:halt")).toBe(M.stale);
+    expect(await t.app.engine.stopDesign(1, t.editor.id)).toBe(false);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
   });
 });
 

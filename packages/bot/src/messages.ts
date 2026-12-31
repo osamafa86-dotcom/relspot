@@ -20,6 +20,10 @@ export const B = {
   reopen: "إعادة فتح",
   remove: "إزالة",
   back: "رجوع",
+  /** Under a design in the making: gives the design up, and leaves the request as it was. */
+  stopDesign: "إيقاف التصميم",
+  /** Under the bot's question: takes the question back. */
+  unask: "تراجع",
 } as const;
 
 const TEAM_TEMPLATE = "قالب الفريق";
@@ -412,8 +416,15 @@ export const M = {
   /** `round` counts the corrections from one. */
   designRound: (jobId: number, round: number, rounds: number): string =>
     `الطلب #${jobId} · أراجع التصميم وأصحّحه (${round} من ${rounds})…`,
-  designFailed: (jobId: number): string =>
-    `الطلب #${jobId}: لم أصل إلى تصميم سليم لهذا الطلب، والتصميم باقٍ كما هو. صِف المطلوب بطريقة أخرى وأرسله.`,
+  /** Names the button that asks again: a message without it would begin nothing. */
+  designFailed: (jobId: number, kind: "style" | "change"): string =>
+    `الطلب #${jobId}: لم أصل إلى تصميم سليم لهذا الطلب، والتصميم باقٍ كما هو. اضغط [${
+      kind === "style" ? B.newStyle : B.edit
+    }] وصِف المطلوب بطريقة أخرى.`,
+  designStopped: (jobId: number): string => `الطلب #${jobId}: أوقفتُ التصميم، والتصميم باقٍ كما هو.`,
+  /** The question for a new style waited its time out. */
+  styleAskOver: (jobId: number): string =>
+    `انتهى انتظار وصف النمط الجديد للطلب #${jobId}. اضغط [${B.newStyle}] إن أردته.`,
   designCannot: (jobId: number, reason: string): string =>
     `الطلب #${jobId}: ${short(reason, 600)}\nالتصميم باقٍ كما هو.`,
   /** What the designer says it made, above the preview that shows it. */

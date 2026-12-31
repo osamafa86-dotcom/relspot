@@ -78,7 +78,10 @@ describe("the button for a new style", () => {
 
   it("asks for the description, in words or as a picture", async () => {
     const t = await asked();
-    expect(t.ask).toMatchObject({ text: M.typeStyle(1), buttons: [] });
+    expect(t.ask.text).toBe(M.typeStyle(1));
+    // The question can be taken back.
+    expect(labels(t.ask)).toEqual([B.unask]);
+    expect(datas(t.ask)).toEqual(["j:1:unask"]);
     expect(t.ask.text).toContain("صورة");
     expect(t.store.awaiting(t.editor.id)).toEqual({ kind: "style", jobId: 1 });
     // Nothing happened to the job yet.
@@ -94,6 +97,72 @@ describe("the button for a new style", () => {
     await t.app.settled();
     expect(t.claude.inputs("design")[0]).toMatchObject({ brief: "بطاقة داكنة", base: { role: "example" } });
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
+  });
+
+  it("takes its question back by the button under it: what is sent next is a request of its own", async () => {
+    const t = await asked();
+    expect(await t.tg.press(t.editor, t.ask, B.unask)).toBeUndefined();
+    expect(t.store.awaiting(t.editor.id)).toBeUndefined();
+    expect(t.tg.to(t.editor.id).some((message) => message.id === t.ask.id)).toBe(false);
+    await t.tg.photo(t.editor, { file: photo, caption: "خبر آخر" });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
+    expect(t.claude.inputs("design")).toHaveLength(0);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1, draft: usualDraft });
+    // A second press finds nothing to take back.
+    expect(await t.tg.pressData(t.editor, t.ask.id, "j:1:unask")).toBe(M.stale);
+  });
+
+  it("asks no longer once the request has moved on by one of its buttons", async () => {
+    const t = await requested({ env: ONE_SIZE, setup: (app) => app.claude.reply("design", design) });
+    await t.tg.press(t.editor, t.card, B.newStyle);
+    const ask = last(t);
+    expect(t.store.awaiting(t.editor.id)).toEqual({ kind: "style", jobId: 1 });
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.app.settled();
+    expect(t.store.awaiting(t.editor.id)).toBeUndefined();
+    expect(t.tg.to(t.editor.id).some((message) => message.id === ask.id)).toBe(false);
+    // The next picture with its text is a request, not the style of the first.
+    await t.tg.photo(t.editor, { file: photo, caption: "خبر آخر" });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
+    expect(t.claude.inputs("design")).toHaveLength(0);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: usualDraft });
+  });
+
+  it("asks no longer once another template was chosen", async () => {
+    const t = await asked();
+    expect(await t.app.engine.chooseTemplate(1, "quote", t.editor.id)).toBe(true);
+    await t.app.settled();
+    expect(t.store.awaiting(t.editor.id)).toBeUndefined();
+    expect(t.tg.to(t.editor.id).some((message) => message.id === t.ask.id)).toBe(false);
+  });
+
+  it("stops waiting for the description after the time a picture waits for its text", async () => {
+    const t = await asked();
+    t.clock.advance(t.config.pendingTextMs - 1000);
+    await t.app.settled();
+    expect(t.store.awaiting(t.editor.id)).toEqual({ kind: "style", jobId: 1 });
+    t.clock.advance(1000);
+    await t.app.settled();
+    expect(t.store.awaiting(t.editor.id)).toBeUndefined();
+    expect(now(t, t.ask)).toMatchObject({ text: M.styleAskOver(1), buttons: [] });
+    await t.tg.photo(t.editor, { file: photo, caption: "خبر آخر" });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
+    expect(t.claude.inputs("design")).toHaveLength(0);
+  });
+
+  it("leaves a later question alone when the time of an earlier one runs out", async () => {
+    const t = await asked();
+    t.clock.advance(t.config.pendingTextMs - 1000);
+    // Asked again: the wait starts over.
+    await t.tg.press(t.editor, t.preview, B.newStyle);
+    const again = last(t);
+    t.clock.advance(2000);
+    await t.app.settled();
+    expect(t.store.awaiting(t.editor.id)).toEqual({ kind: "style", jobId: 1 });
+    expect(now(t, again).text).toBe(M.typeStyle(1));
   });
 
   it("is of no use on a request that is finished", async () => {
@@ -243,6 +312,27 @@ describe("a style shown by a picture", () => {
     designed(t);
     // The other pictures were not asked about, and are no request of their own.
     expect(t.tg.to(t.editor.id).map((message) => message.text)).not.toContain(M.sendText(2));
+  });
+
+  it("drops a picture of the reference's album that comes after the album was taken", async () => {
+    const t = await asked();
+    await t.tg.photo(t.editor, { file: photo, groupId: "look", caption: "مثل هذه" });
+    await t.tg.photo(t.editor, { file: tiny, groupId: "look" });
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    designed(t);
+    const said = t.tg.to(t.editor.id).length;
+    // Telegram hands the last picture over late: it belongs to the reference, and begins nothing.
+    await t.tg.photo(t.editor, { file: tiny, groupId: "look" });
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(1);
+    expect(t.tg.to(t.editor.id)).toHaveLength(said);
+    // An album of its own, later, is a request like any other.
+    await t.tg.photo(t.editor, { file: photo, groupId: "news", caption: "خبر آخر" });
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
   });
 
   it("refuses a clip, and goes on waiting", async () => {

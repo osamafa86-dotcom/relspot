@@ -152,6 +152,9 @@ function clipSeconds(clip: Taken): number {
 }
 
 /** An album sent in answer to "which style": one picture of it is the reference. */
+/** How long a picture of an album that was taken as a reference may still come: ten minutes. */
+const LATE_PART_MS = 10 * 60_000;
+
 interface Look {
   ctx: Context;
   /** The first picture of it that can be taken. */
@@ -196,6 +199,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const waits = new Map<number, () => void>();
   /** Albums that answer "which style", still arriving, by chat and group. */
   const looks = new Map<string, Look>();
+  /**
+   * The albums that answered "which style" and were taken. Telegram can hand a picture of
+   * one over after that: it belongs to the reference, and is no request of its own.
+   */
+  const taken = new Set<string>();
   const referenceBytes = Math.min(downloadBytes, REFERENCE_MAX_BYTES);
   const referenceMb = Math.floor(referenceBytes / MB);
   const takenAsReference = (file: Incoming): file is Taken =>
@@ -364,6 +372,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const look = looks.get(key);
     if (look === undefined) return;
     looks.delete(key);
+    taken.add(key);
+    clock.after(LATE_PART_MS, () => taken.delete(key));
     if (look.picture !== undefined) await hooks.reference(look.ctx, look.picture, look.words);
     else await look.ctx.reply(look.tooBig ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
   }
@@ -397,6 +407,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const incoming = classify(msg);
     const groupId = msg.media_group_id;
 
+    // A straggler of an album that was taken as a reference: nothing is made of it.
+    if (groupId !== undefined && taken.has(`${msg.chat.id}:${groupId}`)) return;
     const answersStyle =
       store.awaiting(msg.chat.id)?.kind === "style" ||
       (groupId !== undefined && looks.has(`${msg.chat.id}:${groupId}`));

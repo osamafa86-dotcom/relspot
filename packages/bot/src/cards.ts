@@ -76,6 +76,16 @@ export function renderingCard(jobId: number, text: string): Card {
   return { text, buttons: new InlineKeyboard().text(B.cancel, `j:${jobId}:cancel`) };
 }
 
+/** The job is being designed. The design can be stopped: the job is then as it was. */
+export function designingCard(jobId: number, text: string): Card {
+  return { text, buttons: new InlineKeyboard().text(B.stopDesign, `j:${jobId}:halt`) };
+}
+
+/** The question for a new style. It can be taken back. */
+export function styleQuestion(jobId: number): Card {
+  return { text: M.typeStyle(jobId), buttons: new InlineKeyboard().text(B.unask, `j:${jobId}:unask`) };
+}
+
 /** The buttons under a preview. [اعتماد] names the revision it approves. */
 export function previewButtons(jobId: number, rev: number): InlineKeyboard {
   return new InlineKeyboard()

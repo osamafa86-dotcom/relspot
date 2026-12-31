@@ -21,10 +21,12 @@ import { ArchiveError, archiveKeys } from "./archive.ts";
 import {
   type Card,
   deliveredCard,
+  designingCard,
   failureCard,
   proposalCard,
   questionCard,
   renderingCard,
+  styleQuestion,
   summaryCard,
   templateMenu,
   withNote,
@@ -334,6 +336,10 @@ export class JobEngine {
   #archiving = new Map<number, Promise<boolean>>();
   /** The designs being made: each can be given up. */
   #designs = new Map<number, AbortController>();
+  /** The jobs whose design the editor stopped, until that design has ended. */
+  #halted = new Set<number>();
+  /** The open question for a new style, by job: its message, and the clock it waits by. */
+  #styleAsks = new Map<number, { messageId: number; cancel(): void }>();
   /** What every designer request carries, once it was read. */
   #basics: Promise<DesignerBasics> | undefined;
   #stopped = false;
@@ -448,6 +454,7 @@ export class JobEngine {
       { pending: { pinnedTemplateId: templateId }, designBefore: null },
     );
     if (!moved) return false;
+    await this.#movedOn(jobId);
     // A preview of the template that was left can no longer be approved.
     await this.#disarmPreviews(jobId);
     await this.#show(jobId, { text: M.receiptWorking(jobId) });
@@ -461,6 +468,7 @@ export class JobEngine {
     if (!store.moveJob(jobId, "proposed", "preview_queued", { actor: `user:${by}`, now: clock.now() })) {
       return false;
     }
+    await this.#movedOn(jobId);
     await this.#enqueued(jobId, "preview");
     return true;
   }
@@ -740,6 +748,18 @@ export class JobEngine {
     return true;
   }
 
+  /**
+   * A button moved the job on: what the chat was asked about it is asked no longer. A
+   * question left open would take the chat's next message, meant for a request of its own.
+   */
+  async #movedOn(jobId: number): Promise<void> {
+    const { store } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined) return;
+    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    await this.#closeStyleAsk(jobId, "taken back");
+  }
+
   /** [تعديل]: asks for the change in words. The chat's next text is taken as the instruction. */
   async askEdit(jobId: number): Promise<boolean> {
     const { store, api } = this.#deps;
@@ -751,14 +771,95 @@ export class JobEngine {
     return true;
   }
 
-  /** Asks for the new style: in words, by a picture, or both. */
+  /**
+   * Asks for the new style: in words, by a picture, or both. The question waits as long as
+   * a picture waits for its text, and can be taken back: what the chat sends while it is
+   * open is taken as its answer, and must not be taken so for ever.
+   */
   async askStyle(jobId: number): Promise<boolean> {
-    const { store, api } = this.#deps;
+    const { store, api, clock, config } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined || !EDITABLE.includes(job.state)) return false;
+    // Asked again: the earlier question goes, and the wait starts over.
+    await this.#closeStyleAsk(jobId, "taken back");
     store.setAwaiting(job.chatId, { kind: "style", jobId });
-    const asked = await api.sendMessage(job.chatId, M.typeStyle(jobId));
+    const question = styleQuestion(jobId);
+    const asked = await api.sendMessage(
+      job.chatId,
+      question.text,
+      question.buttons === undefined ? {} : { reply_markup: question.buttons },
+    );
     store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
+    const cancel = clock.after(config.pendingTextMs, () =>
+      this.#deps.track(this.#closeStyleAsk(jobId, "over", asked.message_id)),
+    );
+    this.#styleAsks.set(jobId, { messageId: asked.message_id, cancel });
+    return true;
+  }
+
+  /** [تراجع] under the question for a new style: the question is taken back. */
+  async unaskStyle(jobId: number, messageId: number | undefined): Promise<boolean> {
+    const { store, api, log } = this.#deps;
+    const job = store.getJob(jobId);
+    const awaited = job === undefined ? undefined : store.awaiting(job.chatId);
+    if (job === undefined || awaited?.kind !== "style" || awaited.jobId !== jobId) return false;
+    // A question asked by an earlier run of the bot is known only by the press on it.
+    if (!this.#styleAsks.has(jobId) && messageId !== undefined) {
+      store.setAwaiting(job.chatId, null);
+      await api
+        .deleteMessage(job.chatId, messageId)
+        .catch((error: unknown) => log.warn("a question could not be removed", { jobId, error }));
+      return true;
+    }
+    await this.#closeStyleAsk(jobId, "taken back");
+    return true;
+  }
+
+  /**
+   * The question for a new style is over. Answered, it stays in the chat without its
+   * button. Taken back, or left behind by a button that moved the job on, it goes. Waited
+   * out, it says so. `only` names the question whose time ran out: a later one is left alone.
+   */
+  async #closeStyleAsk(jobId: number, how: "answered" | "taken back" | "over", only?: number): Promise<void> {
+    const { store, api, log } = this.#deps;
+    const ask = this.#styleAsks.get(jobId);
+    const job = store.getJob(jobId);
+    if (job !== undefined && (only === undefined || ask?.messageId === only)) {
+      const awaited = store.awaiting(job.chatId);
+      if (awaited?.kind === "style" && awaited.jobId === jobId) store.setAwaiting(job.chatId, null);
+    }
+    if (ask === undefined || job === undefined || (only !== undefined && ask.messageId !== only)) return;
+    ask.cancel();
+    this.#styleAsks.delete(jobId);
+    const warn = (error: unknown): void => log.warn("a question could not be closed", { jobId, error });
+    if (how === "answered") {
+      await api.editMessageReplyMarkup(job.chatId, ask.messageId, {}).catch(warn);
+    } else if (how === "over") {
+      await api.editMessageText(job.chatId, ask.messageId, M.styleAskOver(jobId)).catch(warn);
+    } else {
+      await api.deleteMessage(job.chatId, ask.messageId).catch(warn);
+    }
+  }
+
+  /**
+   * [إيقاف التصميم]: the design in the making is given up, and the job goes back to where
+   * the design was asked for. Nothing of the job is lost, as a cancellation would lose it.
+   */
+  async stopDesign(jobId: number, by: number): Promise<boolean> {
+    const { store, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "designing") return false;
+    log.info("a design was stopped", { jobId, by });
+    const running = this.#designs.get(jobId);
+    if (running !== undefined) {
+      // The design's own run ends it: it is told why it was called off.
+      this.#halted.add(jobId);
+      running.abort();
+      return true;
+    }
+    // No run holds the design (it is about to begin, or has just ended): the job is put back here.
+    const stopped: DesignEnding = { kind: "note", text: M.designStopped(jobId) };
+    this.#deps.track(this.exclusive(jobId, () => this.#concludeDesign(jobId, notesOf(job), stopped)));
     return true;
   }
 
@@ -938,12 +1039,14 @@ export class JobEngine {
     this.#queue.abort(jobId);
     this.#saidToWait.delete(jobId);
     if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    await this.#closeStyleAsk(jobId, "answered");
     const working = M.designWorking(jobId);
     try {
       // The editor sees that the picture was taken for this request, and began none.
-      await this.#show(jobId, {
-        text: asked.reference === undefined ? working : `${working}\n${M.styleFromPicture}`,
-      });
+      await this.#show(
+        jobId,
+        designingCard(jobId, asked.reference === undefined ? working : `${working}\n${M.styleFromPicture}`),
+      );
     } finally {
       this.#deps.track(this.exclusive(jobId, () => this.#designing(jobId)));
     }
@@ -1947,7 +2050,7 @@ export class JobEngine {
         return;
       }
       try {
-        await this.#show(jobId, { text: M.designWorking(jobId) });
+        await this.#show(jobId, designingCard(jobId, M.designWorking(jobId)));
       } finally {
         this.#deps.track(this.exclusive(jobId, () => this.#designing(jobId)));
       }
@@ -2032,8 +2135,13 @@ export class JobEngine {
     try {
       ending = await this.#designRounds(job, notes, abort.signal);
     } catch (error) {
-      if (abort.signal.aborted) ending = { kind: "dropped" };
-      else {
+      // Stopped by the editor, the job goes back to where the design was asked for. Called off
+      // by a cancellation or the bot's own stop, it is left as it is.
+      if (abort.signal.aborted) {
+        ending = this.#halted.has(jobId)
+          ? { kind: "note", text: M.designStopped(jobId) }
+          : { kind: "dropped" };
+      } else {
         // A design that cannot be made leaves the job as it was: the job does not fail over it.
         const code = error instanceof ClaudeError ? error.code : "internal";
         log.error("a design failed", { jobId, origin: notes.origin, code, error });
@@ -2042,11 +2150,12 @@ export class JobEngine {
             ? M.editRefused(jobId, config.aiName)
             : code === "unavailable" || code === "auth"
               ? M.claudeUnavailable(jobId, config.aiName)
-              : M.designFailed(jobId);
+              : M.designFailed(jobId, notes.design?.kind ?? "change");
         ending = { kind: "note", text };
       }
     } finally {
       if (this.#designs.get(jobId) === abort) this.#designs.delete(jobId);
+      this.#halted.delete(jobId);
     }
     await this.#concludeDesign(jobId, notes, ending);
   }
@@ -2058,7 +2167,9 @@ export class JobEngine {
     await this.#restoreDesign(job);
     const ask = notes.design;
     const current = draftSchema.safeParse(job.draft).data;
-    if (ask === undefined || current === undefined) return { kind: "note", text: M.designFailed(job.id) };
+    if (ask === undefined || current === undefined) {
+      return { kind: "note", text: M.designFailed(job.id, ask?.kind ?? "change") };
+    }
 
     const basics = await this.#designerBasics();
     const media = await this.#download(job);
@@ -2068,7 +2179,7 @@ export class JobEngine {
       ask.reference === undefined ? undefined : await this.#referencePicture(job, ask.reference);
     // A picture that cannot be shown, and no word beside it: there is nothing to design from.
     if (ask.reference !== undefined && reference === undefined && ask.brief === STYLE_OF_REFERENCE) {
-      return { kind: "note", text: M.designFailed(job.id) };
+      return { kind: "note", text: M.designFailed(job.id, ask.kind) };
     }
     const asked = current.sizes.length > 0 ? current.sizes : config.defaultSizes;
     // The sizes the request is made in now are those the design has to hold in.
@@ -2095,9 +2206,10 @@ export class JobEngine {
     let clean = false;
     for (let round = 0; round <= config.design.rounds; round++) {
       if (round > 0 && store.getJob(job.id)?.state === "designing") {
-        await this.#show(job.id, { text: M.designRound(job.id, round, config.design.rounds) }).catch(
-          (error: unknown) => log.warn("a card could not be updated", { jobId: job.id, error }),
-        );
+        await this.#show(
+          job.id,
+          designingCard(job.id, M.designRound(job.id, round, config.design.rounds)),
+        ).catch((error: unknown) => log.warn("a card could not be updated", { jobId: job.id, error }));
       }
       const outcome = await this.#ask(job.id, () =>
         claude.design(review === undefined ? input : { ...input, review }, signal),
@@ -2135,7 +2247,7 @@ export class JobEngine {
         jobId: job.id,
         problems: review?.problems,
       });
-      return { kind: "note", text: M.designFailed(job.id) };
+      return { kind: "note", text: M.designFailed(job.id, ask.kind) };
     }
     return { kind: "design", ...kept };
   }
@@ -2391,7 +2503,7 @@ export class JobEngine {
     const draft = before === undefined ? undefined : draftSchema.safeParse(before.draft).data;
     if (before === undefined || draft === undefined) return false;
     log.warn("a design could not be previewed and was given up", { jobId: job.id });
-    const text = M.designFailed(job.id);
+    const text = M.designFailed(job.id, before.kind === "style" ? "style" : "change");
     const to = before.origin === "proposal" ? "proposed" : "preview_queued";
     const moved = store.moveJob(
       job.id,
