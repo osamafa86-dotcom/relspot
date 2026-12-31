@@ -900,9 +900,10 @@ async function main(): Promise<void> {
     const db = new Database(file, { readonly: true });
     const jobs = db.prepare("SELECT count(*) AS n FROM jobs").get().n;
     const templates = db.prepare("SELECT name FROM templates").all().map((row) => row.name);
+    const groups = db.prepare("SELECT chat_id AS id FROM groups").all().map((row) => row.id);
     db.close();
     for (const side of ["-wal", "-shm"]) rmSync(file + side, { force: true });
-    console.log(JSON.stringify({ names, version, jobs, templates }));`;
+    console.log(JSON.stringify({ names, version, jobs, templates, groups }));`;
   const found = JSON.parse(
     await docker(
       "run",
@@ -917,12 +918,18 @@ async function main(): Promise<void> {
       "-e",
       look,
     ),
-  ) as { names: string[]; version: string; jobs: number; templates: string[] };
-  if (found.names.length !== 1 || found.jobs !== 5 || found.templates.join() !== STYLE_NAME) {
+  ) as { names: string[]; version: string; jobs: number; templates: string[]; groups: number[] };
+  // The six requests above, the style that was saved, and the group that was linked.
+  const complete =
+    found.names.length === 1 &&
+    found.jobs === 6 &&
+    found.templates.join() === STYLE_NAME &&
+    found.groups.join() === String(GROUP.id);
+  if (!complete) {
     fail(`the backup holds: ${JSON.stringify(found)}`);
   }
   ok(
-    `${found.names[0]} is a whole database (schema version ${found.version}) with the five requests and the template the team saved`,
+    `${found.names[0]} is a whole database (schema version ${found.version}) with the six requests, the template the team saved and the group that was linked`,
   );
 
   const status = await relspot("status");
