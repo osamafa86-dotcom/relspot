@@ -73,6 +73,8 @@ export class FakeClaude implements ClaudePort {
   #gates = new Map<ClaudeStep, Promise<void>>();
   #waiting = new Map<ClaudeStep, number>();
   #heldWaiters = new Map<ClaudeStep, (() => void)[]>();
+  /** Gates for single messages of a conversation, by the words of the message. */
+  #saidGates = new Map<string, { open: Promise<void>; reached(): void }>();
 
   /** Queues answers for a step: an output, a function of the input, or a ClaudeError to throw. */
   reply<S extends ClaudeStep>(step: S, ...answers: Answer<S>[]): void {
@@ -105,6 +107,29 @@ export class FakeClaude implements ClaudePort {
         this.#gates.delete(step);
         open();
       },
+    };
+  }
+
+  /**
+   * The conversation's request for a message with exactly these words waits until the
+   * gate is released; requests for other messages go on. `reached` resolves once it waits.
+   */
+  holdSaid(said: string): { release(): void; reached: Promise<void> } {
+    let release: () => void = () => {};
+    let reached: () => void = () => {};
+    const open = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    this.#saidGates.set(said, { open, reached });
+    return {
+      release: () => {
+        this.#saidGates.delete(said);
+        release();
+      },
+      reached: arrived,
     };
   }
 
@@ -156,13 +181,19 @@ export class FakeClaude implements ClaudePort {
   }
 
   chat(input: ChatInput): Promise<StepResult<ChatAnswer>> {
-    return this.#answer("chat", input, () => ({ reply: "حاضر", actions: [] }));
+    return this.#answer(
+      "chat",
+      input,
+      () => ({ reply: "حاضر", actions: [] }),
+      this.#saidGates.get(input.said),
+    );
   }
 
   async #answer<S extends ClaudeStep>(
     step: S,
     input: Steps[S]["input"],
     usual: () => Steps[S]["output"],
+    held?: { open: Promise<void>; reached(): void },
   ): Promise<StepResult<Steps[S]["output"]>> {
     this.calls.push({ step, input } as ClaudeCall);
     const gate = this.#gates.get(step);
@@ -172,6 +203,10 @@ export class FakeClaude implements ClaudePort {
       this.#heldWaiters.delete(step);
       await gate;
       this.#waiting.set(step, (this.#waiting.get(step) ?? 1) - 1);
+    }
+    if (held !== undefined) {
+      held.reached();
+      await held.open;
     }
     const next = (this.#script[step] as Answer<S>[]).shift();
     if (next instanceof ClaudeError) throw next;

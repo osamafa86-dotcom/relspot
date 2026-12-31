@@ -12,8 +12,11 @@ export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log"> & {
 export interface IntakeHooks {
   /** The job has its media and its text. */
   ready(jobId: number): void | Promise<void>;
-  /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
-  text(ctx: Context, text: string): Promise<boolean>;
+  /**
+   * Lets someone else claim a text (an edit, an answer, a turn of a conversation). False:
+   * not claimed. `rawLength` is the message's length as it arrived, before it was trimmed.
+   */
+  text(ctx: Context, text: string, rawLength: number): Promise<boolean>;
   /**
    * A picture sent while the chat is asked for a new style, with the words that came with
    * it: the reference of that style. It begins no request.
@@ -37,6 +40,11 @@ export interface Intake {
    * been split (`rawLength` is its length as it arrived). False: no request is gathering.
    */
   giveText(chatId: number, text: string, rawLength: number): Promise<boolean>;
+  /**
+   * The chat's gathering request has a text and still waits: for the rest of a text that
+   * Telegram split, or for the rest of its album. The chat's next text belongs to it.
+   */
+  continues(chatId: number): boolean;
   /** Takes up the requests that were still gathering when the last process ended. */
   recover(): void;
   /** Forgets every wait: what still gathers is taken up at the next start. */
@@ -475,7 +483,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       return;
     }
     const text = raw.trim();
-    if (!continues(msg.chat.id) && (await hooks.text(ctx, text))) return;
+    if (!continues(msg.chat.id) && (await hooks.text(ctx, text, raw.length))) return;
     if (!(await giveText(msg.chat.id, text, raw.length))) await ctx.reply(M.sendMedia);
   }
 
@@ -508,6 +516,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   return {
     giveText,
+    continues,
     recover() {
       for (const job of store.listJobs({ states: ["collecting"] }).reverse()) {
         // What Telegram still holds of the request arrives right after the start: the job

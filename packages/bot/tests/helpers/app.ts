@@ -73,6 +73,8 @@ export async function makeApp(
       RELSPOT_ADMIN_IDS: `${admin.id},${admin2.id}`,
       RELSPOT_DATA_DIR: dataDir,
       RELSPOT_TIME_ZONE: "UTC",
+      // The tests of everything else see the bot as it is without its conversation.
+      RELSPOT_CHAT: "off",
       ...opts.env,
     },
     { renderConcurrency: 2 },

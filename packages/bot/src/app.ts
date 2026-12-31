@@ -7,6 +7,7 @@ import { registerAccess } from "./access.ts";
 import { referenceRouter, registerJobActions, textRouter } from "./actions.ts";
 import type { Archive } from "./archive.ts";
 import { Backups } from "./backups.ts";
+import { type Conversation, createConversation } from "./chat/conversation.ts";
 import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
 import { publishCommands, registerCommands } from "./commands.ts";
@@ -67,6 +68,7 @@ export interface App {
   failed: Promise<unknown>;
 }
 
+const DAY_MS = 86_400_000;
 /** The disk is swept this often: old media goes, and the jobs are brought back within their budget. */
 const SWEEP_EVERY_MS = 3_600_000;
 /** How many times a call Telegram refused for the moment is sent again, and the longest wait it accepts. */
@@ -188,7 +190,9 @@ export function createApp(deps: AppDeps): App {
 
   registerAccess(bot, deps);
 
-  bot.command(["start", "help"], (ctx) => ctx.reply(M.help));
+  bot.command(["start", "help"], (ctx) =>
+    ctx.reply(config.chat.enabled ? `${M.helpTalk}\n\n${M.help}` : M.help),
+  );
 
   const files = createTelegramFiles({
     api: bot.api,
@@ -258,17 +262,38 @@ export function createApp(deps: AppDeps): App {
   registerJobActions(bot, deps, engine);
   registerTemplateActions(bot, deps);
 
+  // A text by its place alone: a reply to a job's message, or what the chat is asked for.
+  const byPlace = textRouter(deps, engine);
+  let conversation: Conversation | undefined;
   // After the commands and the buttons: it takes every message nothing above answered.
   const intake = registerIntake(
     bot,
     { ...deps, track },
     {
       ready: (jobId) => engine.accept(jobId),
-      text: textRouter(deps, engine),
+      text: async (ctx, text, rawLength) => {
+        if (conversation === undefined) return byPlace(ctx, text, rawLength);
+        // Every text is a turn of the conversation, which runs outside this update.
+        conversation.take(ctx, text, "text", rawLength);
+        return true;
+      },
       reference: referenceRouter(deps, engine),
       admit,
     },
   );
+  if (config.chat.enabled) {
+    conversation = createConversation(
+      { ...deps, track },
+      {
+        engine,
+        api: bot.api,
+        giveText: intake.giveText,
+        continues: intake.continues,
+        fallback: byPlace,
+        voice: false,
+      },
+    );
+  }
 
   // A button nothing above knows is one of an older version, or not one of the bot's.
   bot.on("callback_query", (ctx) => ctx.answerCallbackQuery({ text: M.stale }));
@@ -301,6 +326,13 @@ export function createApp(deps: AppDeps): App {
         if (expired.length + evicted.length > 0) log.info("the disk was swept", { expired, evicted });
       } catch (error) {
         log.error("the disk could not be swept", { error });
+      }
+      // A conversation is remembered as long as the material it was about is kept.
+      try {
+        const dropped = store.dropTurnsBefore(clock.now() - config.storage.retentionDays * DAY_MS);
+        if (dropped > 0) log.info("old turns of conversations were dropped", { dropped });
+      } catch (error) {
+        log.error("the conversations could not be swept", { error });
       }
       // The day's backup, with the same hourly round: the first round of a new day makes it.
       try {
@@ -413,6 +445,7 @@ export function createApp(deps: AppDeps): App {
         stopHeartbeat = undefined;
         cancelSweep?.();
         cancelSweep = undefined;
+        conversation?.stop();
         intake.stop();
         engine.stop();
         // Telegram is told which updates were handled. If it cannot be told, it delivers

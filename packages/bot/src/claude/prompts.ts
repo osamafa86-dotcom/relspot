@@ -169,7 +169,7 @@ The program carries out the actions first, in order, and sends your reply only i
 
 ## The actions
 
-An action names its request in \`jobId\` unless it says otherwise. The parts an action does not use are null.
+An action names its request in \`jobId\` unless it says otherwise. The parts an action does not use are null. In one answer, an action that comes after \`create\` and leaves \`jobId\` null acts on the request \`create\` has just made: that is how a post is made and drawn in one go.
 
 - \`start\`: the person's message is the text of the request whose pictures or clips are waiting for it (\`waitingFor.what\` is "text"). The program takes the whole message as that text, word for word, so \`text\` stays null. Use it only when the message is content for the post, not a question or a remark to you.
 - \`create\`: a new request with no picture. \`text\` is the post's content exactly as the person gave it, in this message or earlier in the conversation, without the words that only ask you for the design. \`jobId\` is null. \`templateId\` is the template they named, else null and the bot chooses one. Only a template whose \`needsPicture\` is false can carry such a request. The bot then shows its proposal.
