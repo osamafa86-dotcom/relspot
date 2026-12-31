@@ -144,7 +144,11 @@ export const M = {
   },
 
   // ----- receiving a request
-  sendText: (jobId: number): string => `استلمت المادة للطلب #${jobId}. أرسل نص الخبر الآن لأبدأ.`,
+  /** `inGroup`: a colleague can give the text too, by a reply. */
+  sendText: (jobId: number, inGroup = false): string =>
+    inGroup
+      ? `استلمت المادة للطلب #${jobId}. أرسل نص الخبر الآن لأبدأ، أو ليردّ به أي زميل على هذه الرسالة.`
+      : `استلمت المادة للطلب #${jobId}. أرسل نص الخبر الآن لأبدأ.`,
   sendMedia: "لا مادة تنتظر نصاً. أرسل الصورة أو المقطع ومعه نص الخبر، أو أرسل المادة ثم النص بعدها.",
   tooMany: (max: number): string => `يتسع الطلب الواحد لـ ${max} مواد (صور أو مقاطع)، فلم تُضف هذه المادة.`,
   lateMedia: (jobId: number): string =>
@@ -175,12 +179,22 @@ export const M = {
   /** The same, as a record of what a preview shows. */
   summary: (design: Design): string =>
     described([`الطلب #${design.jobId}`, `القالب: «${design.template}»`], design),
-  question: (jobId: number, question: string): string =>
-    `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\nأرسل الجواب في رسالة.`,
+  question: (jobId: number, question: string, inGroup = false): string =>
+    `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\n${
+      inGroup ? "أجيبوا بالرد على هذه الرسالة." : "أرسل الجواب في رسالة."
+    }`,
   chooseTemplate: (jobId: number): string => `الطلب #${jobId} · اختر القالب:`,
   cancelled: (jobId: number): string => `أُلغي الطلب #${jobId}.`,
   /** Said before what follows when an admin acted on a colleague's request. */
   byAdmin: "بطلب من أحد المشرفين:",
+  /** The same in a group, where anyone can act on a colleague's request. */
+  byMember: (name: string): string => `بطلب من ${short(name, 64)}:`,
+  /** In place of a name that is not known. */
+  someone: "أحد الأعضاء",
+  /** Who writes when an administrator of a group hides who they are. */
+  hiddenAdmin: "مشرف الجروب",
+  /** Asks one person of a group for their words. */
+  toPerson: (name: string, text: string): string => `${name}، ${text}`,
   stale: "هذا الزر لم يعد صالحاً.",
   notYours: "هذا الطلب لزميل آخر.",
   // `ai` is the name of the provider in use: "Claude" unless the settings name another.
@@ -367,7 +381,12 @@ export const M = {
         : "أرسل مقطعاً أقصر مع النص."
     }`,
   delivering: (jobId: number): string => `الطلب #${jobId} · أرسل الملفات…`,
-  delivered: (jobId: number, files: number): string => `✅ الطلب #${jobId} · سُلّم: ${fileCount(files)}`,
+  delivered: (jobId: number, files: number, approvedBy?: string): string =>
+    [
+      `✅ الطلب #${jobId}`,
+      `سُلّم: ${fileCount(files)}`,
+      ...(approvedBy === undefined ? [] : [`اعتمده: ${short(approvedBy, 64)}`]),
+    ].join(" · "),
   /** Under one delivered file. `slide` counts from one, and is given for albums only. */
   fileCaption: (jobId: number, size: string, slide?: number): string =>
     slide === undefined ? `#${jobId} · ${size}` : `#${jobId} · ${size} · شريحة ${slide}`,
@@ -512,6 +531,21 @@ export const M = {
     follows === undefined
       ? "أُلغي الربط. لا أعمل هنا حتى يكتب أحد مشرفي البوت /link."
       : `أُلغي ربط هذا الموضوع، فصار نمطه نمط الجروب: «${follows}».`,
+  /** The material does not fit the style the group is linked to. */
+  groupStyleMisfit: (
+    jobId: number,
+    style: string,
+    why: "needs_picture" | "no_place_for_picture" | "no_place_for_clip",
+  ): string =>
+    `الطلب #${jobId}: نمط هذا الجروب «${style}» ${
+      why === "needs_picture"
+        ? "يحتاج صورة أو مقطع فيديو مع النص"
+        : why === "no_place_for_clip"
+          ? "لا يأخذ مقاطع الفيديو"
+          : "لا يأخذ صوراً"
+    }، فلم أصمّم الطلب. أرسلوه حيث النمط المناسب، أو يغيّر أحد مشرفي البوت نمط الجروب بـ /link.`,
+  groupStyleGone: (jobId: number): string =>
+    `الطلب #${jobId}: حُذف القالب الذي رُبط به هذا الجروب. يختار أحد مشرفي البوت نمطاً آخر بـ /link، ثم اضغطوا إعادة المحاولة.`,
   /** To a press of a button in a group that is not linked, or no longer. */
   groupNotLinked: "هذا الجروب غير مربوط بالبوت.",
   linkInGroup: "اكتب /link داخل الجروب نفسه (أو داخل الموضوع)، لا هنا.",

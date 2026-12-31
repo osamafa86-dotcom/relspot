@@ -53,9 +53,10 @@ export function templateMenu(jobId: number, templates: TemplateManifest[]): Card
   return { text: M.chooseTemplate(jobId), buttons };
 }
 
-export function questionCard(jobId: number, question: string): Card {
+/** `inGroup`: whoever is there can answer it, by a reply. */
+export function questionCard(jobId: number, question: string, inGroup = false): Card {
   return {
-    text: M.question(jobId, question),
+    text: M.question(jobId, question, inGroup),
     buttons: new InlineKeyboard().text(B.cancel, `j:${jobId}:cancel`),
   };
 }
@@ -65,9 +66,12 @@ export function failureCard(jobId: number, text: string, retry: boolean): Card {
   return retry ? { text, buttons: new InlineKeyboard().text(B.retry, `j:${jobId}:retry`) } : { text };
 }
 
-/** The request was delivered. A style of its own that the team has not saved can be saved from here. */
-export function deliveredCard(jobId: number, files: number, saveStyle: boolean): Card {
-  const text = M.delivered(jobId, files);
+/**
+ * The request was delivered. A style of its own that the team has not saved can be saved from
+ * here. `approvedBy` is said in a group, where anyone can approve.
+ */
+export function deliveredCard(jobId: number, files: number, saveStyle: boolean, approvedBy?: string): Card {
+  const text = M.delivered(jobId, files, approvedBy);
   return saveStyle ? { text, buttons: new InlineKeyboard().text(B.saveStyle, `j:${jobId}:save`) } : { text };
 }
 

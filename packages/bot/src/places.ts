@@ -32,6 +32,16 @@ export const threadOf = (
   message: { message_thread_id?: number; is_topic_message?: boolean } | undefined,
 ): number => (message?.is_topic_message === true ? (message.message_thread_id ?? 0) : 0);
 
+/** A person's seat where a job is. In a private chat it is the chat's, whoever acts. */
+export const seatAt = (job: Place, userId: number): Where =>
+  isGroup(job.chatId) ? { chatId: job.chatId, threadId: job.threadId, userId } : job.chatId;
+
+/** Where a person of a chat speaks from, by their message or their press. */
+export function whereIn(ctx: Context): Where | undefined {
+  const { chat, from, msg } = ctx;
+  return chat === undefined || from === undefined ? undefined : whereOf(chat, threadOf(msg), from.id);
+}
+
 /** What a message carries to stand where it belongs. */
 export interface Address {
   message_thread_id?: number;

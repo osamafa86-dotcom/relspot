@@ -1,7 +1,19 @@
 import type { Bot, Context } from "grammy";
 import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
+import { answered, itself, withoutCall } from "./groups.ts";
 import { M } from "./messages.ts";
+import {
+  type Address,
+  addressOf,
+  answerIn,
+  isGroup,
+  seatAt,
+  seatOf,
+  threadOf,
+  type Where,
+  whereOf,
+} from "./places.ts";
 import type { JobRow } from "./store/store.ts";
 import { transferLimits } from "./telegram-files.ts";
 
@@ -40,16 +52,17 @@ export interface IntakeHooks {
 
 export interface Intake {
   /**
-   * The text of the chat's gathering request, as a message with that text would give it:
+   * The text of the person's gathering request, as a message with that text would give it:
    * the request starts, or waits for the rest when the message was long enough to have
    * been split (`rawLength` is its length as it arrived). False: no request is gathering.
+   * In a group `jobId` names a colleague's request whose text this is.
    */
-  giveText(chatId: number, text: string, rawLength: number): Promise<boolean>;
+  giveText(where: Where, text: string, rawLength: number, jobId?: number): Promise<boolean>;
   /**
-   * The chat's gathering request has a text and still waits: for the rest of a text that
-   * Telegram split, or for the rest of its album. The chat's next text belongs to it.
+   * The person's gathering request has a text and still waits: for the rest of a text that
+   * Telegram split, or for the rest of its album. Their next text belongs to it.
    */
-  continues(chatId: number): boolean;
+  continues(where: Where): boolean;
   /** Takes up the requests that were still gathering when the last process ended. */
   recover(): void;
   /** Forgets every wait: what still gathers is taken up at the next start. */
@@ -190,6 +203,8 @@ interface Look {
 
 interface Album {
   chatId: number;
+  /** What is said of it answers its first file, in a group. */
+  address: Address;
   jobId?: number;
   others: number;
   /** Files larger than Telegram hands over. */
@@ -258,10 +273,13 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       return;
     }
     if (job.pending !== null) return;
-    await bot.api.sendMessage(job.chatId, M.sendText(job.id));
-    // The chat's next text is this job's, whatever it was awaited for before. The stamp
+    const inGroup = isGroup(job.chatId);
+    const asked = await bot.api.sendMessage(job.chatId, M.sendText(job.id, inGroup), addressOf(job));
+    // Whoever answers this message gives the text of this request.
+    if (inGroup) store.linkMessage(job.chatId, asked.message_id, job.id, "status", job.specRev);
+    // The owner's next text is this job's, whatever they were awaited for before. The stamp
     // stays: the waiting time runs from the last picture.
-    store.setAwaiting(job.chatId, null);
+    store.setAwaiting(seatAt(job, job.ownerId), null);
     store.patchJob(job.id, { pending: { kind: "text" } }, job.updatedAt);
   }
 
@@ -287,9 +305,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     return true;
   }
 
-  /** The chat's job that still gathers, unless its text is overdue: then it expires. */
-  function gathering(chatId: number): JobRow | undefined {
-    const job = store.findCollecting(chatId);
+  /** The person's job that still gathers, unless its text is overdue: then it expires. */
+  function gathering(where: Where): JobRow | undefined {
+    const job = store.findCollecting(where);
     return job === undefined || expired(job) ? undefined : job;
   }
 
@@ -309,6 +327,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     picture: Taken,
   ): Promise<number | "no_room" | undefined> {
     const chatId = msg.chat.id;
+    const ownerId = msg.from?.id ?? chatId;
+    const threadId = threadOf(msg);
+    const where = whereOf(msg.chat, threadId, ownerId);
     const groupId = msg.media_group_id;
     let job: JobRow | undefined;
 
@@ -320,12 +341,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     } else {
       const ofAlbum = groupId === undefined ? undefined : store.findByMediaGroup(chatId, groupId);
       if (ofAlbum !== undefined && ofAlbum.state !== "collecting") {
-        await ctx.reply(M.lateMedia(ofAlbum.id));
+        await answerIn(ctx, M.lateMedia(ofAlbum.id));
         return undefined;
       }
-      job = ofAlbum ?? gathering(chatId);
+      job = ofAlbum ?? gathering(where);
       if (job !== undefined && store.listMedia(job.id).length >= MAX_MEDIA) {
-        await ctx.reply(M.tooMany(MAX_MEDIA));
+        await answerIn(ctx, M.tooMany(MAX_MEDIA));
         return undefined;
       }
       if (job === undefined) {
@@ -335,16 +356,18 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
             ? await hooks.admit(picture.bytes ?? 0, clipSeconds(picture))
             : await hooks.admit(picture.bytes ?? 0);
         if (room !== "ok") {
-          await ctx.reply(room === "disk_guard" ? M.diskFull : M.noRoom);
+          await answerIn(ctx, room === "disk_guard" ? M.diskFull : M.noRoom);
           return "no_room";
         }
       }
       if (job === undefined) {
         // The editor has moved on: the next text is this request's, not a template's name.
-        if (store.awaiting(chatId)?.kind === "name") store.setAwaiting(chatId, null);
+        if (store.awaiting(where)?.kind === "name") store.setAwaiting(where, null);
         job = store.createJob({
-          ownerId: msg.from?.id ?? chatId,
+          ownerId,
           chatId,
+          threadId,
+          ...(isGroup(chatId) ? { replyTo: msg.message_id } : {}),
           ...(groupId === undefined ? {} : { mediaGroupId: groupId }),
           now: clock.now(),
         });
@@ -367,7 +390,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       store.patchJob(job.id, {}, clock.now());
     }
 
-    const caption = msg.caption?.trim() ?? "";
+    const caption = captionOf(ctx, msg);
     if (caption !== "" && !job.editorText.includes(caption)) addText(job, caption);
     return job.id;
   }
@@ -376,12 +399,13 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const album = albums.get(key);
     if (album === undefined) return;
     albums.delete(key);
-    if (album.tooBig > 0) await bot.api.sendMessage(album.chatId, M.filesTooBig(album.tooBig, limitMb));
+    const tell = (text: string): Promise<unknown> => bot.api.sendMessage(album.chatId, text, album.address);
+    if (album.tooBig > 0) await tell(M.filesTooBig(album.tooBig, limitMb));
     if (album.jobId === undefined) {
-      if (!album.refused && album.tooBig === 0) await bot.api.sendMessage(album.chatId, M.unsupportedKind);
+      if (!album.refused && album.tooBig === 0) await tell(M.unsupportedKind);
       return;
     }
-    if (album.others > 0) await bot.api.sendMessage(album.chatId, M.filesSkipped(album.others));
+    if (album.others > 0) await tell(M.filesSkipped(album.others));
     const job = store.getJob(album.jobId);
     if (album.text !== "" && job?.state === "collecting" && !job.editorText.includes(album.text)) {
       addText(job, album.text);
@@ -397,22 +421,22 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     taken.add(key);
     clock.after(LATE_PART_MS, () => taken.delete(key));
     if (look.picture !== undefined) await hooks.reference(look.ctx, look.picture, look.words);
-    else await look.ctx.reply(look.tooBig ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
+    else await answerIn(look.ctx, look.tooBig ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
   }
 
   /**
-   * What is sent while the chat is asked for a new style is the answer: a picture is the
+   * What a person sends while they are asked for a new style is the answer: a picture is the
    * reference, and anything else is turned away while the question stays. Nothing of it
    * begins a request.
    */
   async function onLook(ctx: Context, msg: Message, incoming: Incoming): Promise<void> {
     const groupId = msg.media_group_id;
-    const words = msg.caption?.trim() ?? "";
+    const words = captionOf(ctx, msg);
     const large = incoming.kind === "image" && !takenAsReference(incoming);
     if (groupId === undefined) {
       // The picture is fetched as work of its own: Telegram's next update is not kept waiting.
       if (takenAsReference(incoming)) deps.track(hooks.reference(ctx, incoming, words));
-      else await ctx.reply(large ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
+      else await answerIn(ctx, large ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
       return;
     }
     const key = `${msg.chat.id}:${groupId}`;
@@ -433,11 +457,16 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
     const incoming = classify(msg);
     const groupId = msg.media_group_id;
+    const inGroup = isGroup(msg.chat.id);
+    // In a group a file the bot does not take is most likely meant for the others there.
+    if (inGroup && incoming.kind === "other") return;
 
     // A straggler of an album that was taken as a reference: nothing is made of it.
     if (groupId !== undefined && taken.has(`${msg.chat.id}:${groupId}`)) return;
+    const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
+    const since = inGroup ? clock.now() - config.pendingTextMs : 0;
     const answersStyle =
-      store.awaiting(msg.chat.id)?.kind === "style" ||
+      store.awaiting(where, since)?.kind === "style" ||
       (groupId !== undefined && looks.has(`${msg.chat.id}:${groupId}`));
     if (answersStyle) {
       await onLook(ctx, msg, incoming);
@@ -450,7 +479,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         return;
       }
       if (tooBig(incoming)) {
-        await ctx.reply(
+        await answerIn(
+          ctx,
           M.fileTooBig(
             limitMb,
             incoming.kind === "video" ? (incoming.sentAsFile ? "clipAsFile" : "clip") : undefined,
@@ -467,6 +497,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const key = `${msg.chat.id}:${groupId}`;
     const album: Album = albums.get(key) ?? {
       chatId: msg.chat.id,
+      address: addressOf({ chatId: msg.chat.id, threadId: threadOf(msg), replyTo: msg.message_id }),
       others: 0,
       tooBig: 0,
       text: "",
@@ -478,7 +509,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     album.cancel();
     album.cancel = clock.after(config.albumWaitMs, () => deps.track(albumDone(key)));
     const leftOut = incoming.kind === "other" || tooBig(incoming);
-    if (leftOut && album.text === "") album.text = msg.caption?.trim() ?? "";
+    if (leftOut && album.text === "") album.text = captionOf(ctx, msg);
     if (incoming.kind === "other") album.others += 1;
     else if (tooBig(incoming)) album.tooBig += 1;
     else if (!album.noRoom) {
@@ -489,26 +520,51 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
   }
 
+  /** A text without the call that makes it the bot's, in a group. */
+  const spoken = (ctx: Context, msg: Message, text: string): string =>
+    isGroup(msg.chat.id) ? withoutCall(text, itself(ctx).username, config.groupNames) : text.trim();
+
+  const captionOf = (ctx: Context, msg: Message): string => spoken(ctx, msg, msg.caption ?? "");
+
+  /** In a group: the gathering request whose message this one answers, whoever sent its picture. */
+  function repliedRequest(msg: Message): number | undefined {
+    const replied = isGroup(msg.chat.id) ? answered(msg) : undefined;
+    if (replied === undefined) return undefined;
+    const jobId = store.jobOfMessage(msg.chat.id, replied.message_id)?.jobId;
+    return jobId !== undefined && store.getJob(jobId)?.state === "collecting" ? jobId : undefined;
+  }
+
   async function onText(ctx: Context, msg: Message, raw: string): Promise<void> {
     if (raw.startsWith("/")) {
       // The commands the bot knows were handled before this: the help lists them.
-      await ctx.reply(M.help);
+      await answerIn(ctx, M.help);
       return;
     }
-    const text = raw.trim();
-    if (!continues(msg.chat.id) && (await hooks.text(ctx, text, raw.length))) return;
-    if (!(await giveText(msg.chat.id, text, raw.length))) await ctx.reply(M.sendMedia);
+    const text = spoken(ctx, msg, raw);
+    const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
+    if (!continues(where) && (await hooks.text(ctx, text, raw.length))) return;
+    if (await giveText(where, text, raw.length, repliedRequest(msg))) return;
+    await answerIn(ctx, M.sendMedia);
   }
 
-  /** The chat's gathering job has a text and still waits: for the rest of it, or for its album. */
-  function continues(chatId: number): boolean {
-    const current = store.findCollecting(chatId);
+  /** The person's gathering job has a text and still waits: for the rest of it, or for its album. */
+  function continues(where: Where): boolean {
+    const current = store.findCollecting(where);
     return current !== undefined && current.editorText !== "" && busy(current.id);
   }
 
-  async function giveText(chatId: number, text: string, rawLength: number): Promise<boolean> {
+  async function giveText(where: Where, text: string, rawLength: number, jobId?: number): Promise<boolean> {
     // The rest of a text Telegram split, or a text sent along with an album, belongs to that job.
-    const job = continues(chatId) ? store.findCollecting(chatId) : gathering(chatId);
+    const named = jobId === undefined ? undefined : store.getJob(jobId);
+    const { chatId, threadId } = seatOf(where);
+    const colleagues =
+      named?.state === "collecting" &&
+      named.chatId === chatId &&
+      named.threadId === threadId &&
+      !expired(named)
+        ? named
+        : undefined;
+    const job = colleagues ?? (continues(where) ? store.findCollecting(where) : gathering(where));
     if (job === undefined) return false;
     const withText = addText(job, text.trim());
     if (rawLength >= MAY_CONTINUE) {

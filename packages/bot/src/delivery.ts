@@ -5,6 +5,7 @@ import { type Api, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } f
 import { previewButtons } from "./cards.ts";
 import type { Clock } from "./clock.ts";
 import { M } from "./messages.ts";
+import { addressOf, isGroup } from "./places.ts";
 import type { Platform } from "./platforms.ts";
 import type { JobRow, Store } from "./store/store.ts";
 
@@ -41,6 +42,7 @@ export async function sendPreview(
   const [only] = pictures;
   if (result.outputs.length === 1 && only !== undefined) {
     const sent = await api.sendPhoto(job.chatId, picture(only.file), {
+      ...addressOf(job),
       caption: text,
       reply_markup: buttons,
     });
@@ -55,6 +57,7 @@ export async function sendPreview(
     const [single] = group;
     if (group.length === 1 && single !== undefined) {
       const sent = await api.sendPhoto(job.chatId, picture(single.file), {
+        ...addressOf(job),
         caption: label(single.pieceId, single.size),
       });
       ids.push(sent.message_id);
@@ -65,11 +68,13 @@ export async function sendPreview(
       group.map((output) =>
         InputMediaBuilder.photo(picture(output.file), { caption: label(output.pieceId, output.size) }),
       ),
+      addressOf(job),
     );
     ids.push(...sent.map((message) => message.message_id));
   }
   for (const output of moving) {
     const sent = await api.sendVideo(job.chatId, picture(output.file), {
+      ...addressOf(job),
       caption: M.previewClip(job.id, pieces.length > 1 ? pieces.indexOf(output.pieceId) + 1 : undefined),
       width: output.width,
       height: output.height,
@@ -79,7 +84,7 @@ export async function sendPreview(
     });
     ids.push(sent.message_id);
   }
-  const closing = await api.sendMessage(job.chatId, text, { reply_markup: buttons });
+  const closing = await api.sendMessage(job.chatId, text, { ...addressOf(job), reply_markup: buttons });
   ids.push(closing.message_id);
   return ids;
 }
@@ -102,6 +107,7 @@ export async function sendFinal(
   const ext = path.extname(output.file).slice(1) || "jpg";
   const name = finalFileName(job.id, output.pieceId, output.size, ext);
   const sent = await api.sendDocument(job.chatId, new InputFile(path.join(opts.dir, output.file), name), {
+    ...addressOf(job),
     caption: M.fileCaption(job.id, output.size, opts.slide),
     // Telegram must not look into the file and decide that it is a picture or a video to compress.
     disable_content_type_detection: true,
@@ -116,6 +122,7 @@ export async function sendFinal(
 export async function sendPost(api: Api, job: JobRow, platform: Platform, text: string): Promise<number> {
   const label = M.platformButton(platform.name, platform.count(text), platform.maxChars);
   const sent = await api.sendMessage(job.chatId, text, {
+    ...addressOf(job),
     reply_markup: new InlineKeyboard().text(label, "n"),
     link_preview_options: { is_disabled: true },
   });
@@ -124,10 +131,15 @@ export async function sendPost(api: Api, job: JobRow, platform: Platform, text: 
 
 /** Telegram lets a bot edit one message about this often before it starts refusing. */
 const STATUS_INTERVAL_MS = 1000;
+/**
+ * In a group it takes about twenty messages and edits a minute from a bot, and the progress of
+ * one request must not use them up: the files of another wait for their turn there too.
+ */
+const GROUP_STATUS_INTERVAL_MS = 4000;
 
 /**
  * A job's one status message, for progress that comes faster than Telegram lets a message
- * change: it is edited at most once a second, and of the texts that came in between only
+ * change: it is edited at most once a second (in a group every four), and of the texts that came in between only
  * the newest is shown. Progress is worth no failure: an edit Telegram refuses is reported
  * to `onError` and the work goes on.
  */
@@ -163,10 +175,11 @@ export class StatusMessage {
     this.#lastAt = clock.now();
   }
 
-  /** Shows this text now, or when a second has passed since the last change if no newer text came by then. */
+  /** Shows this text now, or once enough time has passed since the last change if no newer text came by then. */
   async set(text: string): Promise<void> {
     if (this.#stopped) return;
-    const wait = this.#lastAt + STATUS_INTERVAL_MS - this.#clock.now();
+    const interval = isGroup(this.#job.chatId) ? GROUP_STATUS_INTERVAL_MS : STATUS_INTERVAL_MS;
+    const wait = this.#lastAt + interval - this.#clock.now();
     if (wait <= 0) {
       this.#waiting = null;
       await this.#write(text);
@@ -210,7 +223,7 @@ export class StatusMessage {
       await this.#api.editMessageText(this.#job.chatId, this.#messageId, text, extra);
       return;
     }
-    const sent = await this.#api.sendMessage(this.#job.chatId, text, extra);
+    const sent = await this.#api.sendMessage(this.#job.chatId, text, { ...addressOf(this.#job), ...extra });
     this.#messageId = sent.message_id;
     this.#store.patchJob(this.#job.id, { statusMessageId: sent.message_id }, this.#clock.now());
     this.#store.linkMessage(this.#job.chatId, sent.message_id, this.#job.id, "status", this.#job.specRev);

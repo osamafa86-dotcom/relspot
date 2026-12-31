@@ -61,9 +61,11 @@ import {
   storedManifest,
 } from "./designing.ts";
 import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
+import { ANONYMOUS_ADMIN } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
+import { addressOf, isGroup, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
 import {
@@ -403,17 +405,21 @@ export class JobEngine {
    * A request with no picture: its text, and the template when the editor named one. Gives
    * the job's number, or why none was made: "empty" for no text, "no_template" for a
    * template that does not exist, "needs_picture" for one that cannot do without a
-   * picture, "no_room" while the disk has none.
+   * picture, "no_room" while the disk has none. In a group the template is the one it is
+   * linked to unless another is named, and `replyTo` is the message that asked.
    */
   async fromText(
     by: number,
-    chatId: number,
+    where: Where,
     text: string,
-    templateId?: string,
+    named?: string,
+    replyTo?: number,
   ): Promise<number | "no_room" | "no_template" | "needs_picture" | "empty"> {
     const { store, clock, admit } = this.#deps;
     const words = text.trim();
     if (words === "") return "empty";
+    const { chatId, threadId } = seatOf(where);
+    const templateId = named ?? store.groupOf({ chatId, threadId })?.templateId ?? undefined;
     if (templateId !== undefined) {
       const manifest = this.#manifests().find((candidate) => candidate.id === templateId);
       if (manifest === undefined) return "no_template";
@@ -421,7 +427,13 @@ export class JobEngine {
     }
     // Asked before anything of the request is recorded: a refused request leaves no trace.
     if (admit !== undefined && (await admit(0)) !== "ok") return "no_room";
-    const job = store.createJob({ ownerId: by, chatId, now: clock.now() });
+    const job = store.createJob({
+      ownerId: by,
+      chatId,
+      threadId,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      now: clock.now(),
+    });
     store.patchJob(job.id, { editorText: words }, clock.now());
     store.moveJob(
       job.id,
@@ -489,16 +501,17 @@ export class JobEngine {
    * Takes back what the chat is asked for this job: the question for a new style goes, and
    * a change in words or a template's name is no longer waited for. False when the chat is
    * asked nothing for it. The job's own question is not taken back: it is answered, or the
-   * job is cancelled.
+   * job is cancelled. In a group, `by` is the person who is asked no longer.
    */
-  async withdraw(jobId: number): Promise<boolean> {
+  async withdraw(jobId: number, by?: number): Promise<boolean> {
     const { store } = this.#deps;
     const job = store.getJob(jobId);
-    const awaited = job === undefined ? undefined : store.awaiting(job.chatId);
-    if (job === undefined || awaited === undefined || awaited.jobId !== jobId) return false;
-    if (awaited.kind === "answer") return false;
+    if (job === undefined) return false;
+    const seat = seatAt(job, by ?? job.ownerId);
+    const awaited = store.awaiting(seat);
+    if (awaited === undefined || awaited.jobId !== jobId || awaited.kind === "answer") return false;
     if (awaited.kind === "style") await this.#closeStyleAsk(jobId, "taken back");
-    else store.setAwaiting(job.chatId, null);
+    else store.setAwaiting(seat, null);
     return true;
   }
 
@@ -538,9 +551,77 @@ export class JobEngine {
     this.#tellAdminsOfKey();
   }
 
-  /** What the owner's chat is told first when someone else acted on the job: an admin did. */
+  /**
+   * What the job's chat is told first when someone other than its owner acted on it: in a
+   * private chat an admin did, and in a group whoever it was is named.
+   */
   #lead(job: JobRow, by: number): string {
-    return by === job.ownerId ? "" : `${M.byAdmin}\n`;
+    if (by === job.ownerId) return "";
+    return `${isGroup(job.chatId) ? M.byMember(this.#name(by)) : M.byAdmin}\n`;
+  }
+
+  #name(userId: number): string {
+    if (userId === ANONYMOUS_ADMIN) return M.hiddenAdmin;
+    return this.#deps.store.personName(userId) ?? M.someone;
+  }
+
+  /** Sends a message about the job to where the job is. */
+  #tell(
+    job: JobRow,
+    text: string,
+    extra: Parameters<Api["sendMessage"]>[2] = {},
+  ): Promise<{ message_id: number }> {
+    return this.#deps.api.sendMessage(job.chatId, text, { ...addressOf(job), ...extra });
+  }
+
+  /**
+   * Asks one person for words about the job. In a group they are called by their name, and
+   * Telegram lets them know.
+   */
+  async #askPerson(
+    job: JobRow,
+    by: number,
+    text: string,
+    extra: Parameters<Api["sendMessage"]>[2] = {},
+  ): Promise<number> {
+    const { store } = this.#deps;
+    let asked: { message_id: number };
+    if (isGroup(job.chatId)) {
+      const name = this.#name(by);
+      asked = await this.#tell(job, M.toPerson(name, text), {
+        ...extra,
+        ...(by === ANONYMOUS_ADMIN
+          ? {}
+          : {
+              entities: [
+                {
+                  type: "text_mention",
+                  offset: 0,
+                  length: name.length,
+                  user: { id: by, is_bot: false, first_name: name },
+                },
+              ],
+            }),
+      });
+    } else asked = await this.#tell(job, text, extra);
+    store.linkMessage(job.chatId, asked.message_id, job.id, "status", job.specRev);
+    return asked.message_id;
+  }
+
+  /** This person is waited for, for this job. */
+  #await(job: JobRow, by: number, kind: "answer" | "edit" | "style" | "name"): void {
+    const { store, clock } = this.#deps;
+    store.setAwaiting(seatAt(job, by), { kind, jobId: job.id }, clock.now());
+  }
+
+  /**
+   * This person's words for the job have come. In a group a colleague who is asked for theirs
+   * is still waited for.
+   */
+  #heard(job: JobRow, by: number): void {
+    const { store } = this.#deps;
+    const seat = seatAt(job, by);
+    if (store.awaiting(seat)?.jobId === job.id) store.setAwaiting(seat, null);
   }
 
   /** A request has its media and its text: says so to the editor, and starts on it. */
@@ -554,8 +635,8 @@ export class JobEngine {
     return this.exclusive(jobId, () => this.#understand(jobId));
   }
 
-  /** The editor's answer to the one question. False when the job was not waiting for one. */
-  async answer(jobId: number, text: string): Promise<boolean> {
+  /** The answer to the one question, from the editor or, in a group, from whoever gave it. False when the job was not waiting for one. */
+  async answer(jobId: number, text: string, by?: number): Promise<boolean> {
     const { store, clock, api, log } = this.#deps;
     const job = store.getJob(jobId);
     if (job?.state !== "asking") return false;
@@ -564,11 +645,15 @@ export class JobEngine {
       jobId,
       "asking",
       "understanding",
-      { actor: `user:${job.ownerId}`, now: clock.now(), data: { question: question ?? "", answer: text } },
+      {
+        actor: `user:${by ?? job.ownerId}`,
+        now: clock.now(),
+        data: { question: question ?? "", answer: text },
+      },
       { pending: pinnedTemplateId === undefined ? null : { pinnedTemplateId } },
     );
     if (!moved) return false;
-    store.setAwaiting(job.chatId, null);
+    store.clearAwaiting(jobId);
     // The question keeps its words and loses its button; the work is acknowledged below the answer.
     if (job.receiptMessageId !== null) {
       await api
@@ -673,7 +758,7 @@ export class JobEngine {
       { pending: null, receiptMessageId: null, statusMessageId: null },
     );
     if (!moved) return "not_ready";
-    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    store.clearAwaiting(jobId);
     // A template menu left open below the preview goes, and the preview has done its part.
     if (job.receiptMessageId !== null) {
       await api
@@ -770,7 +855,7 @@ export class JobEngine {
             if (!gone(error)) throw error;
           }
         }
-        noticeId = (await api.sendMessage(job.chatId, text, extra)).message_id;
+        noticeId = (await this.#tell(job, text, extra)).message_id;
       } catch (error) {
         log.warn("an editor could not be told about the fetching of their job's files", {
           jobId: job.id,
@@ -934,47 +1019,48 @@ export class JobEngine {
    * question left open would take the chat's next message, meant for a request of its own.
    */
   async #movedOn(jobId: number): Promise<void> {
-    const { store } = this.#deps;
-    const job = store.getJob(jobId);
-    if (job === undefined) return;
-    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    this.#deps.store.clearAwaiting(jobId);
     await this.#closeStyleAsk(jobId, "taken back");
   }
 
-  /** [تعديل]: asks for the change in words. The chat's next text is taken as the instruction. */
-  async askEdit(jobId: number): Promise<boolean> {
-    const { store, api } = this.#deps;
-    const job = store.getJob(jobId);
+  /**
+   * [تعديل]: asks for the change in words. The chat's next text is taken as the instruction;
+   * in a group, the next text of the person who pressed.
+   */
+  async askEdit(jobId: number, by?: number): Promise<boolean> {
+    const job = this.#deps.store.getJob(jobId);
     if (job === undefined || !EDITABLE.includes(job.state)) return false;
-    store.setAwaiting(job.chatId, { kind: "edit", jobId });
-    const asked = await api.sendMessage(job.chatId, M.typeEdit(jobId));
-    store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
+    const asked = by ?? job.ownerId;
+    this.#await(job, asked, "edit");
+    await this.#askPerson(job, asked, M.typeEdit(jobId));
     return true;
   }
 
   /**
    * Asks for the new style: in words, by a picture, or both. The question waits as long as
    * a picture waits for its text, and can be taken back: what the chat sends while it is
-   * open is taken as its answer, and must not be taken so for ever.
+   * open is taken as its answer, and must not be taken so for ever. In a group it is the
+   * person who pressed who is asked.
    */
-  async askStyle(jobId: number): Promise<boolean> {
-    const { store, api, clock, config } = this.#deps;
+  async askStyle(jobId: number, by?: number): Promise<boolean> {
+    const { store, clock, config } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined || !EDITABLE.includes(job.state)) return false;
     // Asked again: the earlier question goes, and the wait starts over.
     await this.#closeStyleAsk(jobId, "taken back");
-    store.setAwaiting(job.chatId, { kind: "style", jobId });
+    const asked = by ?? job.ownerId;
+    this.#await(job, asked, "style");
     const question = styleQuestion(jobId);
-    const asked = await api.sendMessage(
-      job.chatId,
+    const messageId = await this.#askPerson(
+      job,
+      asked,
       question.text,
       question.buttons === undefined ? {} : { reply_markup: question.buttons },
     );
-    store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
     const cancel = clock.after(config.pendingTextMs, () =>
-      this.#deps.track(this.#closeStyleAsk(jobId, "over", asked.message_id)),
+      this.#deps.track(this.#closeStyleAsk(jobId, "over", messageId)),
     );
-    this.#styleAsks.set(jobId, { messageId: asked.message_id, cancel });
+    this.#styleAsks.set(jobId, { messageId, cancel });
     return true;
   }
 
@@ -982,11 +1068,10 @@ export class JobEngine {
   async unaskStyle(jobId: number, messageId: number | undefined): Promise<boolean> {
     const { store, api, log } = this.#deps;
     const job = store.getJob(jobId);
-    const awaited = job === undefined ? undefined : store.awaiting(job.chatId);
-    if (job === undefined || awaited?.kind !== "style" || awaited.jobId !== jobId) return false;
+    if (job === undefined || !store.isAwaited(jobId, "style")) return false;
     // A question asked by an earlier run of the bot is known only by the press on it.
     if (!this.#styleAsks.has(jobId) && messageId !== undefined) {
-      store.setAwaiting(job.chatId, null);
+      store.clearAwaiting(jobId, "style");
       await api
         .deleteMessage(job.chatId, messageId)
         .catch((error: unknown) => log.warn("a question could not be removed", { jobId, error }));
@@ -1005,10 +1090,7 @@ export class JobEngine {
     const { store, api, log } = this.#deps;
     const ask = this.#styleAsks.get(jobId);
     const job = store.getJob(jobId);
-    if (job !== undefined && (only === undefined || ask?.messageId === only)) {
-      const awaited = store.awaiting(job.chatId);
-      if (awaited?.kind === "style" && awaited.jobId === jobId) store.setAwaiting(job.chatId, null);
-    }
+    if (only === undefined || ask?.messageId === only) store.clearAwaiting(jobId, "style");
     if (ask === undefined || job === undefined || (only !== undefined && ask.messageId !== only)) return;
     ask.cancel();
     this.#styleAsks.delete(jobId);
@@ -1061,13 +1143,12 @@ export class JobEngine {
   }
 
   /** Asks for the name. False unless the job was delivered with its own template and that is not saved yet. */
-  async askTemplateName(jobId: number): Promise<boolean> {
-    const { store, api } = this.#deps;
-    const job = store.getJob(jobId);
+  async askTemplateName(jobId: number, by?: number): Promise<boolean> {
+    const job = this.#deps.store.getJob(jobId);
     if (job?.state !== "delivered" || this.#unsavedStyle(job) === undefined) return false;
-    store.setAwaiting(job.chatId, { kind: "name", jobId });
-    const asked = await api.sendMessage(job.chatId, M.typeTemplateName(jobId));
-    store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
+    const asked = by ?? job.ownerId;
+    this.#await(job, asked, "name");
+    await this.#askPerson(job, asked, M.typeTemplateName(jobId));
     return true;
   }
 
@@ -1100,9 +1181,7 @@ export class JobEngine {
       if (n > 99) return "gone";
       id = `team-${jobId}-${n}`;
     }
-    const waited = (): void => {
-      if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
-    };
+    const waited = (): void => store.clearAwaiting(jobId);
     try {
       await layOutTeamTemplate(config.dataDir, { id, name: clean, files: own });
       const problems = await renderer.reload();
@@ -1122,7 +1201,7 @@ export class JobEngine {
         .reload()
         .catch((failure: unknown) => log.warn("the templates could not be read again", { error: failure }));
       waited();
-      await api.sendMessage(job.chatId, M.templateSaveFailed(jobId));
+      await this.#tell(job, M.templateSaveFailed(jobId));
       return "failed";
     }
     waited();
@@ -1133,14 +1212,14 @@ export class JobEngine {
         .editMessageReplyMarkup(job.chatId, job.statusMessageId)
         .catch((error: unknown) => log.warn("a used button could not be removed", { jobId, error }));
     }
-    const told = await api.sendMessage(job.chatId, M.templateSaved(clean));
+    const told = await this.#tell(job, M.templateSaved(clean));
     store.linkMessage(job.chatId, told.message_id, jobId, "status", job.specRev);
     return "saved";
   }
 
   /** A text sent for this job: the answer to its question, or a change to make. */
   async say(jobId: number, text: string, by: number): Promise<Said> {
-    if (await this.answer(jobId, text)) return "answered";
+    if (await this.answer(jobId, text, by)) return "answered";
     return this.requestEdit(jobId, text, by);
   }
 
@@ -1159,7 +1238,7 @@ export class JobEngine {
     // A preview of the draft as it was is of no use any more.
     this.#queue.abort(jobId);
     this.#saidToWait.delete(jobId);
-    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    this.#heard(job, by);
     try {
       await this.#show(jobId, { text: M.editWorking(jobId) });
     } finally {
@@ -1219,7 +1298,7 @@ export class JobEngine {
     // A preview of the design as it was is of no use any more.
     this.#queue.abort(jobId);
     this.#saidToWait.delete(jobId);
-    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    this.#heard(job, by);
     await this.#closeStyleAsk(jobId, "answered");
     const working = M.designWorking(jobId);
     try {
@@ -1283,7 +1362,7 @@ export class JobEngine {
     this.#designs.get(jobId)?.abort();
     this.#saidToWait.delete(jobId);
     this.#texts.delete(jobId);
-    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    store.clearAwaiting(jobId);
     await this.#disarmPreviews(jobId);
     await this.#show(jobId, { text: `${this.#lead(job, by)}${M.cancelled(jobId)}` });
     return true;
@@ -1430,7 +1509,11 @@ export class JobEngine {
     if (job !== undefined && this.#abandoned(job)) {
       try {
         // Asked first: work whose result nobody can be shown would end where it ended before.
-        await api.sendChatAction(job.chatId, "typing");
+        await api.sendChatAction(
+          job.chatId,
+          "typing",
+          job.threadId === 0 ? {} : { message_thread_id: job.threadId },
+        );
         const now = store.getJob(jobId);
         if (!this.#stopped && now !== undefined && this.#abandoned(now)) {
           log.info("an unfinished job is taken up again", { jobId, state: now.state });
@@ -1492,7 +1575,7 @@ export class JobEngine {
       case "asking": {
         const { question } = notesOf(job);
         if (job.receiptMessageId === null && question !== undefined) {
-          await this.#show(job.id, questionCard(job.id, question));
+          await this.#show(job.id, questionCard(job.id, question, isGroup(job.chatId)));
         }
         return false;
       }
@@ -1522,9 +1605,9 @@ export class JobEngine {
 
   /** Tells the editor that the bot is back and their job goes on. The work does not wait for it. */
   async #sayResumed(job: JobRow): Promise<void> {
-    const { store, api, log } = this.#deps;
+    const { store, log } = this.#deps;
     try {
-      const sent = await api.sendMessage(job.chatId, M.resumed(job.id));
+      const sent = await this.#tell(job, M.resumed(job.id));
       store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
     } catch (error) {
       log.warn("an editor could not be told that their job goes on", { jobId: job.id, error });
@@ -1539,6 +1622,7 @@ export class JobEngine {
     let stage: Stage = "download";
     let outcome: Outcome;
     try {
+      this.#pinGroupStyle(job);
       const media = await this.#download(job);
       const briefs = await this.#inspect(job, media);
       stage = "understanding";
@@ -1547,6 +1631,47 @@ export class JobEngine {
       outcome = this.#failed(job, stage, error);
     }
     await this.#conclude(jobId, outcome);
+  }
+
+  /**
+   * A request of a group begins in the style the group is linked to. A style that does not
+   * take what was sent, or that is gone, ends it with a word about that: nothing is made in a
+   * style nobody chose. The style is read when the work starts, and again when it is retried.
+   */
+  #pinGroupStyle(job: JobRow): void {
+    const { store, clock } = this.#deps;
+    if (!isGroup(job.chatId) || job.specRev > 0) return;
+    const notes = notesOf(job);
+    // Chosen for this request already, by its words or by a button.
+    if (notes.pinnedTemplateId !== undefined) return;
+    const templateId = store.groupOf(job)?.templateId ?? null;
+    if (templateId === null) return;
+    const style = this.#manifests().find((manifest) => manifest.id === templateId);
+    if (style === undefined) {
+      throw new Stop(
+        "style_gone",
+        `the group's style "${templateId}" does not exist`,
+        M.groupStyleGone(job.id),
+        true,
+        "understanding",
+      );
+    }
+    const wrong = misfit(
+      style,
+      store.listMedia(job.id).map((item) => item.kind),
+    );
+    if (wrong !== undefined) {
+      throw new Stop(
+        "style_misfit",
+        `the group's style "${templateId}": ${wrong}`,
+        M.groupStyleMisfit(job.id, style.name, wrong),
+        false,
+        "understanding",
+      );
+    }
+    const pending = { ...notes, pinnedTemplateId: templateId };
+    store.patchJob(job.id, { pending }, clock.now());
+    job.pending = pending;
   }
 
   /** Brings the job's files into its input folder. What is already there is not fetched again. */
@@ -1734,6 +1859,18 @@ export class JobEngine {
         const specRev = job.specRev + 1;
         await writeJobSpec(jobDir(config.dataDir, jobId), outcome.spec);
         await this.#measure(jobId);
+        if (isGroup(job.chatId)) {
+          // The group chose the style beforehand: what comes of it is shown, and not asked about.
+          moved = store.moveJob(
+            jobId,
+            "understanding",
+            "preview_queued",
+            { actor: "bot", now: clock.now(), data: { templateId: outcome.manifest.id, specRev } },
+            { draft: outcome.draft, specRev, pending: null, failure: null },
+          );
+          if (moved) await this.#enqueued(jobId, "preview");
+          break;
+        }
         await this.#show(jobId, proposalCard(jobId, outcome.draft, outcome.spec, outcome.manifest), specRev);
         moved = store.moveJob(
           jobId,
@@ -1745,7 +1882,7 @@ export class JobEngine {
         break;
       }
       case "question": {
-        await this.#show(jobId, questionCard(jobId, outcome.question));
+        await this.#show(jobId, questionCard(jobId, outcome.question, isGroup(job.chatId)));
         moved = store.moveJob(
           jobId,
           "understanding",
@@ -1753,7 +1890,7 @@ export class JobEngine {
           { actor: "bot", now: clock.now() },
           { pending: { ...notesOf(job), question: outcome.question } },
         );
-        if (moved) store.setAwaiting(job.chatId, { kind: "answer", jobId });
+        if (moved) this.#await(job, job.ownerId, "answer");
         break;
       }
       case "failed":
@@ -2258,7 +2395,7 @@ export class JobEngine {
     if (revision.kind === "draft") {
       const patch = { draft: revision.draft, specRev: job.specRev + 1 };
       await writeJobSpec(jobDir(config.dataDir, jobId), revision.spec);
-      if (origin === "proposal") {
+      if (origin === "proposal" && !isGroup(job.chatId)) {
         await this.#show(jobId, proposalCard(jobId, revision.draft, revision.spec, revision.manifest));
         const moved = store.moveJob(jobId, "editing", "proposed", event, { ...patch, pending: null });
         if (!moved) await this.#redraw(jobId);
@@ -2829,7 +2966,7 @@ export class JobEngine {
       }
       // Said once for the round, after the files: a clip was held under what Telegram takes.
       if (outputs.some((output) => output.limited === true) && !sent.has(LIMITED_NOTE)) {
-        const note = await api.sendMessage(job.chatId, M.fileLimited(this.#sendable().limitMb));
+        const note = await this.#tell(job, M.fileLimited(this.#sendable().limitMb));
         store.markDelivered(jobId, job.round, LIMITED_NOTE, note.message_id, clock.now());
         store.linkMessage(job.chatId, note.message_id, jobId, "final", job.specRev);
       }
@@ -2850,8 +2987,9 @@ export class JobEngine {
     await removeJobMedia(dir, "work");
     const bytes = await folderBytes(dir);
     // A style of the request's own can be kept for the team from here.
-    await this.#show(jobId, deliveredCard(jobId, files, this.#unsavedStyle(job) !== undefined)).catch(
-      (error: unknown) => log.warn("the status could not be updated", { jobId, error }),
+    const card = deliveredCard(jobId, files, this.#unsavedStyle(job) !== undefined, this.#approver(job));
+    await this.#show(jobId, card).catch((error: unknown) =>
+      log.warn("the status could not be updated", { jobId, error }),
     );
     store.moveJob(
       jobId,
@@ -2864,6 +3002,17 @@ export class JobEngine {
     this.#texts.delete(jobId);
     // Kept for good outside this machine. It does not hold the editor's next step back.
     if (this.#deps.archive !== undefined) this.#deps.track(this.#archive(jobId));
+  }
+
+  /** In a group, where anyone can approve: who approved what is being delivered. */
+  #approver(job: JobRow): string | undefined {
+    if (!isGroup(job.chatId)) return undefined;
+    const approval = this.#deps.store
+      .events(job.id)
+      .filter((event) => event.from === "preview_ready" && event.to === "final_queued")
+      .at(-1);
+    const id = Number(/^user:(\d+)$/.exec(approval?.actor ?? "")?.[1]);
+    return Number.isNaN(id) ? undefined : this.#name(id);
   }
 
   /** Starts writing the job's platform texts. The work never rejects: a failure is texts that are not complete. */
@@ -2958,7 +3107,7 @@ export class JobEngine {
         if (!gone(error)) throw error;
       }
     }
-    const sent = await api.sendMessage(job.chatId, text, extra);
+    const sent = await this.#tell(job, text, extra);
     store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
   }
 
@@ -3015,11 +3164,11 @@ export class JobEngine {
 
   /** A fresh message that says the job is being worked on. It becomes the job's card. */
   async #announce(jobId: number): Promise<void> {
-    const { store, clock, api, log } = this.#deps;
+    const { store, clock, log } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined) return;
     try {
-      const sent = await api.sendMessage(job.chatId, M.receiptWorking(jobId));
+      const sent = await this.#tell(job, M.receiptWorking(jobId));
       store.patchJob(jobId, { receiptMessageId: sent.message_id }, clock.now());
       store.linkMessage(job.chatId, sent.message_id, jobId, "receipt", job.specRev);
     } catch (error) {
@@ -3043,7 +3192,7 @@ export class JobEngine {
         if (!gone(error)) throw error;
       }
     }
-    const sent = await api.sendMessage(job.chatId, card.text, extra);
+    const sent = await this.#tell(job, card.text, extra);
     // A status message that had to be made anew is still the status message.
     const wasStatus = job.receiptMessageId !== null && job.receiptMessageId === job.statusMessageId;
     store.patchJob(

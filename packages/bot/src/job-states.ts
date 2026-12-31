@@ -28,7 +28,8 @@ export const QUEUED: readonly JobState[] = ["preview_queued", "final_queued"];
 /** The moves a job may make. Anything else is a programming error. */
 export const MOVES: Record<JobState, readonly JobState[]> = {
   collecting: ["understanding", "cancelled", "expired"],
-  understanding: ["asking", "proposed", "failed", "cancelled"],
+  // In a group a request is shown at once: its proposal waits for no one.
+  understanding: ["asking", "proposed", "preview_queued", "failed", "cancelled"],
   asking: ["understanding", "cancelled"],
   proposed: ["preview_queued", "understanding", "editing", "designing", "cancelled"],
   preview_queued: ["previewing", "editing", "designing", "cancelled"],

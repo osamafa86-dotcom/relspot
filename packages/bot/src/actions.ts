@@ -1,13 +1,17 @@
 import type { Bot, Context } from "grammy";
 import type { AppDeps } from "./app.ts";
 import type { JobEngine, Said } from "./engine.ts";
+import { answered } from "./groups.ts";
 import type { IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
+import { answerIn, isGroup, threadOf, type Where, whereIn } from "./places.ts";
+import type { Awaiting } from "./store/store.ts";
 import { cleanTemplateName, TEMPLATE_NAME_MAX } from "./team-templates.ts";
 
 /**
  * The buttons under a job's messages: `j:<job>:<action>`, with the template for `set`.
- * Only the job's owner and the admins may press them. A press is answered at once; a
+ * In a private chat only the job's owner and the admins may press them, and in a group
+ * whoever is there, for the requests of that very place. A press is answered at once; a
  * button whose moment has passed is answered "no longer valid" and changes nothing.
  */
 export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): void {
@@ -48,7 +52,13 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
       return;
     }
     const by = ctx.from.id;
-    if (by !== job.ownerId && !config.adminIds.includes(by)) {
+    const chatId = ctx.chat?.id;
+    if (chatId !== undefined && isGroup(chatId)) {
+      if (job.chatId !== chatId || job.threadId !== threadOf(ctx.callbackQuery.message)) {
+        await ctx.answerCallbackQuery({ text: M.stale });
+        return;
+      }
+    } else if (by !== job.ownerId && !config.adminIds.includes(by)) {
       await ctx.answerCallbackQuery({ text: M.notYours });
       return;
     }
@@ -62,7 +72,7 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
     let done = false;
     switch (action) {
       case "style":
-        done = await engine.askStyle(jobId);
+        done = await engine.askStyle(jobId, by);
         break;
       case "unask":
         done = await engine.unaskStyle(jobId, ctx.callbackQuery.message?.message_id);
@@ -71,13 +81,13 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
         done = await engine.stopDesign(jobId, by);
         break;
       case "save":
-        done = await engine.askTemplateName(jobId);
+        done = await engine.askTemplateName(jobId, by);
         break;
       case "go":
         done = await engine.go(jobId, by);
         break;
       case "edit":
-        done = await engine.askEdit(jobId);
+        done = await engine.askEdit(jobId, by);
         break;
       case "ok": {
         // A preview can be approved only while it is the newest: its button names its revision.
@@ -153,23 +163,30 @@ const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
   finished: M.finished,
 };
 
+/** What this person is awaited for where they speak. In a group a wait ends after a while. */
+function awaitedOf(deps: AppDeps, where: Where): Awaiting | undefined {
+  const { store, clock, config } = deps;
+  return store.awaiting(where, typeof where === "number" ? 0 : clock.now() - config.pendingTextMs);
+}
+
 /**
  * Decides whether a text belongs to a job: first the job whose message it replies to, then
- * the job the chat is awaited by. False: it is material for a request.
+ * the job the person is awaited by. False: it is material for a request.
  */
 export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"] {
   const { store } = deps;
   return async (ctx, text) => {
     const chatId = ctx.chat?.id;
     const by = ctx.from?.id;
-    if (chatId === undefined || by === undefined) return false;
+    const where = whereIn(ctx);
+    if (chatId === undefined || by === undefined || where === undefined) return false;
 
-    const awaited = store.awaiting(chatId);
+    const awaited = awaitedOf(deps, where);
     // A reply to any message of a job is for that job: the answer to its question, or a change to make.
-    const replied = ctx.message?.reply_to_message;
+    const replied = ctx.message === undefined ? undefined : answered(ctx.message);
     const linked = replied === undefined ? undefined : store.jobOfMessage(chatId, replied.message_id)?.jobId;
     // A reply to the bot's own question answers it: it is no change to make.
-    const question =
+    const question: string | undefined =
       awaited?.kind === "style"
         ? M.typeStyle(awaited.jobId)
         : awaited?.kind === "name"
@@ -180,32 +197,35 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
       linked === awaited?.jobId &&
       replied !== undefined &&
       "text" in replied &&
-      replied.text === question;
+      // In a group the question begins with the name of who is asked.
+      replied.text?.endsWith(question) === true;
+    // A request that still waits for its text takes these words as that.
+    if (linked !== undefined && store.getJob(linked)?.state === "collecting") return false;
     if (linked !== undefined && !describes) {
       const said = await engine.say(linked, text, by);
       if (said !== "none") {
         const reply = TURNED_AWAY[said];
-        if (reply !== undefined) await ctx.reply(reply(linked));
+        if (reply !== undefined) await answerIn(ctx, reply(linked));
         return true;
       }
     }
 
     if (awaited === undefined) return false;
     if (awaited.kind === "answer") {
-      if (await engine.answer(awaited.jobId, text)) return true;
+      if (await engine.answer(awaited.jobId, text, by)) return true;
       // What the chat was awaited for is over.
-      store.setAwaiting(chatId, null);
+      store.setAwaiting(where, null);
       return false;
     }
     if (awaited.kind === "name") {
       const outcome = await engine.nameTemplate(awaited.jobId, text, by);
       // Saved, or not to be saved: the engine said so. Another name is waited for otherwise.
-      if (outcome === "empty") await ctx.reply(M.templateNameEmpty);
-      else if (outcome === "long") await ctx.reply(M.templateNameLong(TEMPLATE_NAME_MAX));
-      else if (outcome === "taken") await ctx.reply(M.templateNameTaken(cleanTemplateName(text)));
+      if (outcome === "empty") await answerIn(ctx, M.templateNameEmpty);
+      else if (outcome === "long") await answerIn(ctx, M.templateNameLong(TEMPLATE_NAME_MAX));
+      else if (outcome === "taken") await answerIn(ctx, M.templateNameTaken(cleanTemplateName(text)));
       else if (outcome === "gone") {
-        store.setAwaiting(chatId, null);
-        await ctx.reply(M.noStyleToSave(awaited.jobId));
+        store.setAwaiting(where, null);
+        await answerIn(ctx, M.noStyleToSave(awaited.jobId));
       }
       return true;
     }
@@ -214,37 +234,37 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
         ? await engine.requestStyle(awaited.jobId, { words: text }, by)
         : await engine.requestEdit(awaited.jobId, text, by);
     if (said === "started") return true;
-    store.setAwaiting(chatId, null);
+    store.setAwaiting(where, null);
     const reply = TURNED_AWAY[said];
     if (reply === undefined) return false;
-    await ctx.reply(reply(awaited.jobId));
+    await answerIn(ctx, reply(awaited.jobId));
     return true;
   };
 }
 
 /**
- * Takes a picture the chat sent while it was asked for a new style: the reference of that
+ * Takes a picture a person sent while they were asked for a new style: the reference of that
  * style. It is no request of its own, whatever comes of it.
  */
 export function referenceRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["reference"] {
-  const { store } = deps;
+  const { store, clock } = deps;
   return async (ctx, picture, words) => {
-    const chatId = ctx.chat?.id;
     const by = ctx.from?.id;
-    const awaited = chatId === undefined ? undefined : store.awaiting(chatId);
-    if (chatId === undefined || by === undefined || awaited?.kind !== "style") return;
+    const where = whereIn(ctx);
+    const awaited = where === undefined ? undefined : awaitedOf(deps, where);
+    if (where === undefined || by === undefined || awaited?.kind !== "style") return;
     // The answer has come, and the wait ends before the picture is fetched: what the chat
     // sends meanwhile is not taken for a second answer.
-    store.setAwaiting(chatId, null);
+    store.setAwaiting(where, null);
     const said = await engine.requestStyleFrom(awaited.jobId, picture, words, by);
     if (said === "started") return;
     if (said === "unreadable") {
       // The question stands again: another picture, or words, can follow.
-      if (store.awaiting(chatId) === undefined) store.setAwaiting(chatId, awaited);
-      await ctx.reply(M.referenceUnreadable);
+      if (store.awaiting(where) === undefined) store.setAwaiting(where, awaited, clock.now());
+      await answerIn(ctx, M.referenceUnreadable);
       return;
     }
     const reply = TURNED_AWAY[said];
-    if (reply !== undefined) await ctx.reply(reply(awaited.jobId));
+    if (reply !== undefined) await answerIn(ctx, reply(awaited.jobId));
   };
 }
