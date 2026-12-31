@@ -17,6 +17,7 @@ import {
 } from "../claude/schemas.ts";
 import type { BotConfig, ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
+import { post } from "./post.ts";
 
 /** A reply that is not the output asked for is asked for once more. */
 const ATTEMPTS = 2;
@@ -147,7 +148,8 @@ export function createGemini(opts: {
   fetch?: typeof fetch;
 }): ClaudePort {
   const { apiKey, settings } = opts;
-  const send = opts.fetch ?? fetch;
+  // Not node's fetch: it gives up after five minutes a request that was allowed more.
+  const send = opts.fetch ?? post;
   /** The designer has a model and a time of its own. */
   const modelOf = (step: ClaudeStep): string => (step === "design" ? settings.designModel : settings.model);
   const settingOf = (step: ClaudeStep): string =>

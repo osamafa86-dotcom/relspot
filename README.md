@@ -115,7 +115,7 @@ npm run bot
 | `RELSPOT_DESIGN_MAX_FILES`     | أقصى عدد لملفات التصميم الواحد                                                            | `12`                              |
 | `RELSPOT_DESIGN_MAX_KB`        | أقصى حجم لملفات التصميم مجتمعة، بالكيلوبايت                                               | `256`                             |
 | `RELSPOT_DESIGN_TIMEOUT_MS`    | الزمن المتاح لطلب واحد من المصمّم                                                          | `600000`                          |
-| `RELSPOT_DESIGN_MAX_TOKENS`    | أقصى ما يكتبه المصمّم في جواب واحد                                                         | `32000`                           |
+| `RELSPOT_DESIGN_MAX_TOKENS`    | أقصى ما يكتبه المصمّم في جواب واحد (Claude فقط)                                            | `32000`                           |
 | `RELSPOT_PENDING_TEXT_MINUTES` | كم ينتظر البوت نص صورة وصلت بلا نص                                                         | `10`                              |
 | `RELSPOT_ALBUM_WAIT_MS`        | الهدوء الذي يُعدّ بعده الألبوم مكتملًا                                                         | `1500`                            |
 | `RELSPOT_DOWNLOAD_TIMEOUT_MS`  | أقصى زمن لتنزيل ملف واحد من سحابة تيليجرام                                                | `300000`                          |
