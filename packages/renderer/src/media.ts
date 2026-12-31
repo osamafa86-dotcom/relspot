@@ -26,8 +26,10 @@ export interface PreparedVideo {
   width: number;
   height: number;
   durationSec: number;
-  /** Frames per second, as a fraction. */
+  /** Frames per second on average, as a fraction. */
   fps: { num: number; den: number };
+  /** The rate its frames are timed by, where that is not `fps`: the frames then come at uneven times. */
+  clockFps?: { num: number; den: number };
   hasAudio: boolean;
   /** PQ or HLG footage: brought to ordinary colours when it is composited. */
   hdr: boolean;

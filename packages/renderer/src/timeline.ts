@@ -7,17 +7,71 @@ export interface FramePlan {
   drawn: number[];
 }
 
-/** The output's rate: the source's, halved until it is no more than `maxFps`. */
-export function outputFps(
-  source: { num: number; den: number },
-  maxFps: number,
-): { num: number; den: number } {
-  let { num, den } = source;
+type Rate = { num: number; den: number };
+
+/** The rates clips are made at, and the faster ones that halve to them. */
+const USUAL: readonly Rate[] = [
+  { num: 24_000, den: 1001 },
+  { num: 24, den: 1 },
+  { num: 25, den: 1 },
+  { num: 30_000, den: 1001 },
+  { num: 30, den: 1 },
+  { num: 48, den: 1 },
+  { num: 50, den: 1 },
+  { num: 60_000, den: 1001 },
+  { num: 60, den: 1 },
+  { num: 100, den: 1 },
+  { num: 120, den: 1 },
+  { num: 240, den: 1 },
+];
+/** Under this many frames a second a design's own motion stutters. */
+const SLOWEST = 23.5;
+
+const of = (rate: Rate): number => rate.num / rate.den;
+
+/** The usual rate within a hundredth of a rate, if there is one: the nearest. */
+function usual(rate: Rate): Rate | undefined {
+  let best: Rate | undefined;
+  for (const candidate of USUAL) {
+    const off = Math.abs(of(rate) - of(candidate));
+    if (off <= of(candidate) * 0.01 && (!best || off < Math.abs(of(rate) - of(best)))) best = candidate;
+  }
+  return best;
+}
+
+/**
+ * The rate a clip is written at, which is the rate its design moves at.
+ *
+ * It is the clip's own rate, taken for the usual rate it is a hair off, and halved until it
+ * is no more than `maxFps`. Two kinds of clip have no rate of their own to write at. One
+ * whose frames come at uneven times, as a screen recording's do, has an average far under
+ * the `clock` its frames are timed by: it is written at that clock when it is a usual rate,
+ * at thirty frames a second otherwise. A slow clip is written at the first whole multiple
+ * of its rate that is fast enough, so that each of its frames is shown equally long.
+ */
+export function outputFps(source: Rate, maxFps: number, clock?: Rate): Rate {
+  let rate = source;
+  if (clock && of(source) < of(clock) * 0.9) {
+    rate = usual(clock) ?? { num: 30, den: 1 };
+  } else if (of(source) < SLOWEST) {
+    const times = Math.ceil(24 / of(source) - 1e-9);
+    rate = { num: source.num * times, den: source.den };
+  }
+  rate = usual(rate) ?? rate;
+  let { num, den } = rate;
+  // A fraction in its lowest terms halves cleanly.
+  const shared = gcd(num, den);
+  num /= shared;
+  den /= shared;
   while (num / den > maxFps) {
     if (num % 2 === 0) num /= 2;
     else den *= 2;
   }
   return { num, den };
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? Math.abs(a) : gcd(b, a % b);
 }
 
 /** The instant of a frame, in seconds from the clip's start. */

@@ -93,6 +93,18 @@ describe("one clip at one size", () => {
     expect((await readdir(work)).sort()).toEqual(["frames-p1-1x1-preview-Zz9", "frames-p10-1x1-final-Zz9"]);
   });
 
+  it("writes a clip whose frames come at uneven times at a steady rate, and a slow one at twice its own", async () => {
+    // A screen recording timed by a clock of 60: about eighteen frames a second on average.
+    const screen = await makeJob(job([moving()]), { clip: { fps: "60", uneven: true, seconds: 2 } });
+    const steady = await probeOutput((await one(screen)).out);
+    expect(steady.frameRate).toBe("60/1");
+    expect(steady.frames).toBeGreaterThan(105);
+
+    const slow = await makeJob(job([moving()]), { clip: { fps: "15", seconds: 2 } });
+    const doubled = await probeOutput((await one(slow)).out);
+    expect([doubled.frameRate, doubled.frames]).toEqual(["30/1", 60]);
+  });
+
   it("writes twice the size when it is set to and the footage has the pixels", async () => {
     const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
     const dir = await makeJob(job([moving()]), { clip: { width: 3840, height: 2160, seconds: 1 } });

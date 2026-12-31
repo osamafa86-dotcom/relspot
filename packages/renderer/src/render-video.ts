@@ -109,7 +109,7 @@ export async function renderVideo(
     const frames = await captureOverlay(deps, {
       ...common,
       scale,
-      fps: outputFps(video.fps, final ? settings.maxFps : settings.previewMaxFps),
+      fps: outputFps(video.fps, final ? settings.maxFps : settings.previewMaxFps, video.clockFps),
       dir: own,
       workers: settings.captureWorkers,
       ...(input.signal ? { signal: input.signal } : {}),

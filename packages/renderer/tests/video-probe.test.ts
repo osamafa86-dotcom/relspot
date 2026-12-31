@@ -62,6 +62,18 @@ describe("reading a clip", () => {
     expect(video.fps).toEqual({ num: 30000, den: 1001 });
   });
 
+  it("knows the clock of a clip whose frames come at uneven times", async () => {
+    const uneven = await probeVideo(
+      jobDir,
+      await clip("screen.mp4", { fps: "60", uneven: true, width: 640, height: 360, seconds: 2 }),
+      limits,
+    );
+    expect(uneven.fps).toEqual({ num: 2160, den: 113 });
+    expect(uneven.clockFps).toEqual({ num: 60, den: 1 });
+    const even = await probeVideo(jobDir, await clip("even.mp4", { width: 640, height: 360 }), limits);
+    expect(even.clockFps).toBeUndefined();
+  });
+
   it("knows a clip without sound", async () => {
     const video = await probeVideo(
       jobDir,

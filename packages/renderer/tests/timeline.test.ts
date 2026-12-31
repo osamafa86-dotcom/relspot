@@ -98,6 +98,38 @@ describe("the output's rate", () => {
   });
 });
 
+describe("the output's rate for a clip that is slow or uneven", () => {
+  const at = (num: number, den = 1) => ({ num, den });
+
+  it("takes the clock of a clip whose frames come at uneven times", () => {
+    // A screen recording: timed by a clock of 60, a frame only when the screen changed.
+    expect(outputFps(at(2160, 113), 60, at(60))).toEqual(at(60));
+    expect(outputFps(at(2160, 113), 30, at(60))).toEqual(at(30));
+    expect(outputFps(at(59, 2), 60, at(120))).toEqual(at(60));
+    // A clock that is no rate anyone films at: thirty frames a second.
+    expect(outputFps(at(20), 60, at(90_000))).toEqual(at(30));
+    expect(outputFps(at(20), 60, at(90))).toEqual(at(30));
+  });
+
+  it("shows each frame of a slow clip a whole number of times, so the design moves smoothly", () => {
+    expect(outputFps(at(15), 60, at(15))).toEqual(at(30));
+    expect(outputFps(at(25, 2), 60)).toEqual(at(25));
+    expect(outputFps(at(10), 60)).toEqual(at(30));
+    expect(outputFps(at(8), 60)).toEqual(at(24));
+    expect(outputFps(at(20), 60)).toEqual(at(40));
+    // Film's rate is not slow.
+    expect(outputFps(at(24_000, 1001), 60, at(24_000, 1001))).toEqual(at(24_000, 1001));
+  });
+
+  it("takes a rate that is a hair off a usual one for that one", () => {
+    // A phone writes what its clock measured.
+    expect(outputFps(at(3_443_400, 114_817), 60, at(30))).toEqual(at(30));
+    expect(outputFps(at(2997, 100), 60)).toEqual(at(30_000, 1001));
+    expect(outputFps(at(5994, 100), 30)).toEqual(at(30_000, 1001));
+    expect(outputFps(at(55, 2), 60)).toEqual(at(55, 2));
+  });
+});
+
 describe("the instant of a frame", () => {
   it("is its number over the rate", () => {
     expect(frameTime(0, fps30)).toBe(0);

@@ -113,8 +113,10 @@ export async function probeVideo(
 
   const durationSec = Number(video.duration ?? probe.format?.duration);
   if (!(durationSec > 0)) throw fail("corrupt", `"${item.file}" does not say how long it is`);
-  const fps = fraction(video.avg_frame_rate) ?? fraction(video.r_frame_rate);
+  const clock = fraction(video.r_frame_rate);
+  const fps = fraction(video.avg_frame_rate) ?? clock;
   if (!fps) throw fail("corrupt", `"${item.file}" does not say how many frames a second it has`);
+  const even = !clock || clock.num * fps.den === fps.num * clock.den;
 
   // Pixels that are not square are stretched to their shape when the clip is shown.
   const shape = fraction(video.sample_aspect_ratio) ?? { num: 1, den: 1 };
@@ -140,6 +142,7 @@ export async function probeVideo(
     height,
     durationSec,
     fps,
+    ...(even ? {} : { clockFps: clock }),
     hasAudio: streams.some((stream) => stream.codec_type === "audio"),
     hdr: video.color_transfer === "smpte2084" || video.color_transfer === "arib-std-b67",
     matrix: matrixOf(video.color_space, width, height),

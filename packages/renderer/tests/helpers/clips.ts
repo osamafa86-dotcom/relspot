@@ -16,6 +16,8 @@ export interface ClipOptions {
   rotate?: 90 | 180 | 270;
   /** HLG footage, as an iPhone records it. */
   hdr?: boolean;
+  /** Frames at uneven times: three of every ten of `fps` are kept. */
+  uneven?: boolean;
   /** Fine noise that changes every frame: hard to compress. */
   noisy?: boolean;
   format?: "mp4" | "webm";
@@ -43,6 +45,8 @@ export async function makeClip(file: string, opts: ClipOptions = {}): Promise<vo
     // The marks of HLG are put on the frames themselves: a newer FFmpeg writes what the
     // frames say, not what the output's options say.
     ...(opts.hdr ? ["setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"] : []),
+    // Three frames of every ten, each at its own time: what a screen recording looks like.
+    ...(opts.uneven ? ["select='lt(mod(n\\,10)\\,3)'"] : []),
   ].join(",");
 
   const args = ["-v", "error", "-nostdin", "-y"];
@@ -84,6 +88,7 @@ export async function makeClip(file: string, opts: ClipOptions = {}): Promise<vo
     if (audio !== false) args.push("-c:a", "aac", "-b:a", "128k");
   }
   args.push("-t", String(seconds));
+  if (opts.uneven) args.push("-fps_mode", "vfr");
 
   if (opts.rotate === undefined) {
     await run("ffmpeg", [...args, file]);
