@@ -257,6 +257,7 @@ export const M = {
     templates: "القوالب المتاحة",
     status: "الطلبات الجارية",
     history: "آخر طلباتي",
+    placeHistory: "آخر الطلبات هنا",
     cancel: "إلغاء طلب جارٍ",
     link: "ربط الجروب بنمط (لمشرفي البوت)",
     groups: "الجروبات المربوطة",
@@ -319,20 +320,44 @@ export const M = {
   } satisfies Record<JobState, string>,
   noRunning: "لا طلبات جارية الآن.",
   statusHead: "الطلبات الجارية:",
-  /** `place` counts from one among the jobs waiting for a render; `owner` is given in an admin's list. */
-  statusLine: (line: { jobId: number; state: JobState; place?: number; owner?: string }): string =>
+  /**
+   * `place` counts from one among the jobs waiting for a render; `owner` is given in an admin's
+   * list and in a group's, and `group` where the list is not that group's own.
+   */
+  statusLine: (line: {
+    jobId: number;
+    state: JobState;
+    place?: number;
+    owner?: string;
+    group?: string;
+  }): string =>
     [
       `#${line.jobId}`,
       ...(line.owner === undefined ? [] : [short(line.owner)]),
+      ...(line.group === undefined ? [] : [M.inGroup(line.group)]),
       M.state[line.state],
       ...(line.place === undefined ? [] : [`${ordinal(line.place)} في الطابور`]),
     ].join(" · "),
+  /** Beside a request in a private list: the group it is made in. */
+  inGroup: (title: string): string => `جروب «${short(title)}»`,
+  /** In place of the name of a group that is not linked any more. */
+  groupGone: "لم يعد مربوطًا",
   andMore: (hidden: number): string => `… و${hidden} أخرى`,
   noHistory: "لا طلبات سابقة بعد.",
   historyHead: "آخر طلباتك:",
-  historyLine: (line: { jobId: number; state: JobState; date: string; template?: string }): string =>
+  placeHistoryHead: "آخر الطلبات هنا:",
+  historyLine: (line: {
+    jobId: number;
+    state: JobState;
+    date: string;
+    template?: string;
+    owner?: string;
+    group?: string;
+  }): string =>
     [
       `#${line.jobId}`,
+      ...(line.owner === undefined ? [] : [short(line.owner)]),
+      ...(line.group === undefined ? [] : [M.inGroup(line.group)]),
       line.template === undefined ? "—" : `«${line.template}»`,
       M.state[line.state],
       line.date,
@@ -518,8 +543,20 @@ export const M = {
   groupLinked: (at: { topic: boolean; style: string; username: string }): string =>
     [
       `✅ ${at.topic ? "هذا الموضوع مربوط" : "الجروب مربوط"}. النمط: «${at.style}».`,
+      M.groupUse(at.username),
+    ].join("\n\n"),
+  /** How a linked group works with the bot. */
+  groupUse: (username: string): string =>
+    [
       "أرسلوا الفيديو أو الصور أو التصميم ومعه النص، وتنزل المعاينة هنا ردًّا عليه. للتعديل ردّوا على المعاينة بما تريدون تغييره، وللاعتماد اضغطوا «اعتماد» أو اكتبوه ردًّا عليها.",
-      `لأي كلام آخر معي ردّوا على رسالة لي، أو اكتبوا @${at.username}. ما عدا ذلك لا أقرؤه.`,
+      `لأي كلام آخر معي ردّوا على رسالة لي، أو اكتبوا @${username}. ما عدا ذلك لا أقرؤه.`,
+    ].join("\n\n"),
+  /** /help in a group. */
+  groupHelp: (at: { style: string; username: string }): string =>
+    [
+      `النمط هنا: «${at.style}».`,
+      M.groupUse(at.username),
+      "/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير النمط أو إلغاء الربط (لمشرفي البوت)",
     ].join("\n\n"),
   groupMakeAdmin:
     "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",

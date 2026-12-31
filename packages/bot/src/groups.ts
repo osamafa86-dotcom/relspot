@@ -71,6 +71,16 @@ export function withoutCall(text: string, username: string, names: readonly stri
   return left === "" ? text.trim() : left;
 }
 
+/** What a linked place is called: its group, and its topic if the topic has a link of its own. */
+const titleOf = (group: GroupRow): string =>
+  group.threadId === 0 ? group.title : `${group.title} › ${group.topic ?? M.topicNumber(group.threadId)}`;
+
+/** What people call the place a request was made in. */
+export function placeName(store: Pick<Store, "groupOf">, place: Place): string {
+  const link = store.groupOf(place);
+  return link === undefined ? M.groupGone : titleOf(link);
+}
+
 /** The commands a group knows. The others are for the bot only when they name it. */
 const GROUP_COMMANDS = new Set([
   "start",
@@ -389,9 +399,6 @@ export function registerGroups(
 
   // ----- /groups, for an admin in private
 
-  const titleOf = (group: GroupRow): string =>
-    group.threadId === 0 ? group.title : `${group.title} › ${group.topic ?? M.topicNumber(group.threadId)}`;
-
   function listView(): { text: string; keyboard: InlineKeyboard } {
     const groups = store.groups();
     const keyboard = new InlineKeyboard();
@@ -407,11 +414,21 @@ export function registerGroups(
     };
   }
 
+  // What is the whole bot's is not shown in front of a group, whoever asks.
+  bot.command(["groups", "users", "deltemplate"], async (ctx, next) => {
+    if (!isGroup(ctx.chat.id)) return next();
+    await answerIn(ctx, M.privateOnly);
+  });
+
+  bot.command(["start", "help"], async (ctx, next) => {
+    const link = isGroup(ctx.chat.id)
+      ? store.groupOf({ chatId: ctx.chat.id, threadId: threadOf(ctx.msg) })
+      : undefined;
+    if (link === undefined) return next();
+    await answerIn(ctx, M.groupHelp({ style: styleName(link.templateId), username: itself(ctx).username }));
+  });
+
   bot.command("groups", async (ctx, next) => {
-    if (isGroup(ctx.chat.id)) {
-      await answerIn(ctx, M.privateOnly);
-      return;
-    }
     if (!isAdmin(ctx.from?.id)) return next();
     const { text, keyboard } = listView();
     await ctx.reply(text, { reply_markup: keyboard });

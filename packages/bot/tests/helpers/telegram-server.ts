@@ -13,6 +13,8 @@ export interface TelegramServer {
   hold(method: string): { reached: Promise<void>; release(): void };
   /** From now on every call to `method` is refused with this error. */
   refuse(method: string, code: number, description: string): void;
+  /** What BotFather lets the bot do in groups. */
+  groups: { joins: boolean; readsAll: boolean };
   /** From now on no call is answered: the connection is cut under each one. */
   unplug(): void;
   close(): Promise<void>;
@@ -27,6 +29,7 @@ export async function telegramServer(): Promise<TelegramServer> {
   let messageId = 0;
   const holds = new Map<string, { reached: () => void; released: Promise<void> }>();
   const refusals = new Map<string, { code: number; description: string }>();
+  const groups = { joins: true, readsAll: false };
   let unplugged = false;
   const server = createServer((req, res) => {
     if (unplugged) {
@@ -66,8 +69,8 @@ export async function telegramServer(): Promise<TelegramServer> {
             is_bot: true,
             first_name: "Relspot",
             username: "relspot_main_test_bot",
-            can_join_groups: false,
-            can_read_all_group_messages: false,
+            can_join_groups: groups.joins,
+            can_read_all_group_messages: groups.readsAll,
             supports_inline_queries: false,
           });
           break;
@@ -95,6 +98,7 @@ export async function telegramServer(): Promise<TelegramServer> {
   return {
     apiRoot: `http://127.0.0.1:${port}`,
     calls,
+    groups,
     hold(method) {
       let reached = (): void => {};
       let release = (): void => {};

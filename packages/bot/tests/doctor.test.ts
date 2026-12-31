@@ -131,6 +131,7 @@ describe("the doctor", () => {
       "ok settings",
       "ok data",
       "ok telegram",
+      "ok groups",
       "ok claude",
       "ok designer",
       "ok conversation",
@@ -256,7 +257,7 @@ describe("the doctor", () => {
     m.claude.refuseModels(401, "authentication_error", "invalid x-api-key");
     const refused = await command([], m.env, m.opts);
     expect(refused.code).toBe(1);
-    expect(refused.lines[3]).toMatch(/^fail claude +the key was refused \(401\)$/);
+    expect(refused.lines[4]).toMatch(/^fail claude +the key was refused \(401\)$/);
 
     m.claude.refuseModels(403, "permission_error", "this key may not do that");
     expect(named(await diagnose(m.env, m.opts), "claude").detail).toBe("the key was refused (403)");
@@ -294,6 +295,7 @@ describe("the doctor", () => {
       "settings",
       "data",
       "telegram",
+      "groups",
       "gemini",
       "designer",
       "conversation",
@@ -341,8 +343,8 @@ describe("the doctor", () => {
     m.claude.refuseModel("claude-fable-5-2", 404, "not_found_error", "model: claude-fable-5-2");
     const partial = await command([], m.env, m.opts);
     expect(partial.code).toBe(1);
-    expect(partial.lines[3]).toMatch(/^ok {3}claude /);
-    expect(partial.lines[4]).toMatch(
+    expect(partial.lines[4]).toMatch(/^ok {3}claude /);
+    expect(partial.lines[5]).toMatch(
       /^fail designer +the key cannot use the model "claude-fable-5-2" \(RELSPOT_MODEL_DESIGN\)$/,
     );
 
@@ -417,8 +419,8 @@ describe("the doctor", () => {
     writeFileSync(dir, "");
     const blocked = await command([], m.env, m.opts);
     expect(blocked.code).toBe(1);
-    expect(blocked.lines[8]).toMatch(/^fail team templates +.*cannot be written/);
-    expect(blocked.lines[8]).toContain(dir);
+    expect(blocked.lines[9]).toMatch(/^fail team templates +.*cannot be written/);
+    expect(blocked.lines[9]).toContain(dir);
   });
 
   it("fails renderer by name and exits 1: another version, and no answer", async () => {
@@ -426,9 +428,9 @@ describe("the doctor", () => {
     const other = await rendererService("9.9.9", 1, { templates: true });
     const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
     expect(mixed.code).toBe(1);
-    expect(mixed.lines[7]).toMatch(/^fail renderer /);
-    expect(mixed.lines[7]).toContain("9.9.9");
-    expect(mixed.lines[7]).toContain(VERSION);
+    expect(mixed.lines[8]).toMatch(/^fail renderer /);
+    expect(mixed.lines[8]).toContain("9.9.9");
+    expect(mixed.lines[8]).toContain(VERSION);
 
     await other.close();
     const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
@@ -461,7 +463,7 @@ describe("the doctor", () => {
 
     const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
     expect(noFfmpeg.code).toBe(1);
-    expect(noFfmpeg.lines[9]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+    expect(noFfmpeg.lines[10]).toMatch(/^fail tools +.*ffmpeg is not installed/);
 
     const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
     expect(noHeif).toMatchObject({ status: "fail" });
@@ -525,7 +527,7 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_TIME_ZONE: undefined });
     const { code, lines } = await command([], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[10]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines[11]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
   });
 
@@ -537,6 +539,7 @@ describe("the doctor", () => {
       "ok settings",
       "ok data",
       "ok telegram",
+      "ok groups",
       "ok claude",
       "ok designer",
       "ok conversation",
@@ -615,6 +618,33 @@ describe("the doctor", () => {
     expect(named(await diagnose(env, m.opts), "conversation").detail).toBe(
       "on: gemini-flash-latest, up to 1 round a message, 12 earlier turns remembered",
     );
+  });
+
+  it("says whether the bot may be added to groups, and what it hears there", async () => {
+    const m = await machine();
+    const groups = async (): Promise<Check> => named(await diagnose(m.env, m.opts), "groups");
+    expect(await groups()).toMatchObject({
+      status: "ok",
+      detail: "it may be added to them; it hears all that is said in one as its administrator only",
+    });
+    m.telegram.groups.readsAll = true;
+    expect(await groups()).toMatchObject({
+      status: "ok",
+      detail: "it may be added to them, and hears all that is said there",
+    });
+    m.telegram.groups.joins = false;
+    const closed = await groups();
+    expect(closed.status).toBe("warn");
+    expect(closed.detail).toContain("/setjoingroups");
+    // Everything else works without them.
+    expect((await command([], m.env, m.opts)).code).toBe(0);
+
+    // Telegram is asked once for both lines, and when it does not answer there is one line of it.
+    const before = m.telegram.calls.length;
+    await diagnose(m.env, m.opts);
+    expect(m.telegram.calls.length).toBe(before + 1);
+    m.telegram.unplug();
+    expect((await diagnose(m.env, m.opts)).map((c) => c.name)).not.toContain("groups");
   });
 
   it("says whether voice messages are understood, and asks the service nothing without --live", async () => {
@@ -697,8 +727,8 @@ describe("the doctor", () => {
     const m = await machine();
     const { code, lines } = await command(["--live"], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[11]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
-    expect(lines[12]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+    expect(lines[12]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[13]).toMatch(/^ok {3}admins +2 of 2 were told$/);
 
     expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");

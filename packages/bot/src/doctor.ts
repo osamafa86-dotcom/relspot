@@ -130,7 +130,18 @@ async function telegram(
   };
 }
 
-async function checkTelegram(config: BotConfig, send: typeof fetch): Promise<Finding> {
+/** What the bot's owner allows it in groups, as Telegram tells of it. */
+interface GroupRights {
+  can_join_groups?: boolean;
+  can_read_all_group_messages?: boolean;
+}
+
+/** Asks Telegram who the bot is. `known` is given what it says of the bot in groups. */
+async function checkTelegram(
+  config: BotConfig,
+  send: typeof fetch,
+  known: (rights: GroupRights) => void,
+): Promise<Finding> {
   let answer: Awaited<ReturnType<typeof telegram>>;
   try {
     answer = await telegram(config, send, "getMe");
@@ -140,14 +151,33 @@ async function checkTelegram(config: BotConfig, send: typeof fetch): Promise<Fin
       detail: `Telegram could not be reached at ${config.telegram.apiRoot} (${reason(error)})`,
     };
   }
-  const username = (answer.result as { username?: unknown } | undefined)?.username;
-  if (answer.ok && typeof username === "string") return { status: "ok", detail: `@${username}` };
+  const me = answer.result as ({ username?: unknown } & GroupRights) | undefined;
+  if (answer.ok && typeof me?.username === "string") {
+    known(me);
+    return { status: "ok", detail: `@${me.username}` };
+  }
   const said = `${answer.status} ${answer.description}`.trim();
   // A token Telegram does not know is 401; one that is not a token at all is 404.
   if (answer.status === 401 || answer.status === 404) {
     return { status: "fail", detail: `the token was refused (${said})` };
   }
   return { status: "fail", detail: `Telegram answered ${said}` };
+}
+
+/** Whether the bot can work in groups: be added to them, and hear what is said there. */
+function checkGroups(rights: GroupRights): Finding {
+  if (rights.can_join_groups !== true) {
+    return {
+      status: "warn",
+      detail: "it may not be added to groups: in @BotFather, /setjoingroups, then the bot, then Enable",
+    };
+  }
+  return {
+    status: "ok",
+    detail: rights.can_read_all_group_messages
+      ? "it may be added to them, and hears all that is said there"
+      : "it may be added to them; it hears all that is said in one as its administrator only",
+  };
 }
 
 /** Sends each admin one line, to see that the bot can reach them. */
@@ -505,7 +535,16 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
   const ai = provider(settings, env, opts);
 
   await look("data", () => checkData(settings, opts.disk ?? systemDisk));
-  const telegramStatus = await look("telegram", () => checkTelegram(settings, send));
+  let rights: GroupRights | undefined;
+  const telegramStatus = await look("telegram", () =>
+    checkTelegram(settings, send, (found) => {
+      rights = found;
+    }),
+  );
+  if (rights !== undefined) {
+    const found: GroupRights = rights;
+    await look("groups", () => checkGroups(found));
+  }
   const aiStatus = await look(settings.ai, async () => {
     const { ok, detail } = await ai.check();
     return { status: ok ? "ok" : "fail", detail };

@@ -772,10 +772,16 @@ export class JobEngine {
     return "queued";
   }
 
+  /** Whether the bot still works where this job's messages go: a group may have let it go since. */
+  #served(job: JobRow): boolean {
+    return !isGroup(job.chatId) || this.#deps.store.groupOf(job) !== undefined;
+  }
+
   /** A finished job can be opened again while it has a design and its media, here or in the archive. */
   reopenable(job: JobRow): boolean {
     return (
       REOPENABLE.includes(job.state) &&
+      this.#served(job) &&
       this.#design(job) !== undefined &&
       (job.mediaDeletedAt === null || this.#fetchable(job))
     );
@@ -798,7 +804,7 @@ export class JobEngine {
   ): Promise<"queued" | "fetching" | "media_gone" | "template_gone" | "not_finished"> {
     const { store, track } = this.#deps;
     const job = store.getJob(jobId);
-    if (job === undefined || !REOPENABLE.includes(job.state)) return "not_finished";
+    if (job === undefined || !REOPENABLE.includes(job.state) || !this.#served(job)) return "not_finished";
     if (this.#design(job) === undefined) {
       // A design made in a template that was deleted since has nothing to be drawn with.
       const templateId = draftSchema.safeParse(job.draft).data?.templateId;

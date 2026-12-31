@@ -1,12 +1,13 @@
 import { OWN_TEMPLATE_ID } from "@relspot/core";
-import { type Api, type Bot, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
+import { type Api, type Bot, type Context, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import type { AppDeps } from "./app.ts";
 import { draftSchema } from "./claude/schemas.ts";
 import type { JobEngine } from "./engine.ts";
+import { memberName, placeName } from "./groups.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED } from "./job-states.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
-import { type Address, addressOf, threadAlone, threadOf } from "./places.ts";
+import { type Address, addressOf, answerIn, isGroup, type Place, threadAlone, threadOf } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import type { JobRow } from "./store/store.ts";
 
@@ -14,9 +15,11 @@ import type { JobRow } from "./store/store.ts";
 export const COMMANDS: { command: string; description: string }[] = (
   ["start", "help", "templates", "status", "history", "cancel"] as const
 ).map((command) => ({ command, description: M.commands[command] }));
-/** What a group is offered: the same, and /link. */
+/** What a group is offered: the same for its place, and /link. */
 export const GROUP_COMMANDS: { command: string; description: string }[] = [
-  ...COMMANDS.filter((offered) => offered.command !== "start"),
+  ...COMMANDS.filter((offered) => offered.command !== "start").map((offered) =>
+    offered.command === "history" ? { ...offered, description: M.commands.placeHistory } : offered,
+  ),
   { command: "link", description: M.commands.link },
 ];
 /** What the admins are offered: the editors' commands, /groups, /users and /deltemplate. */
@@ -122,6 +125,15 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
     year: "numeric",
   });
 
+  /** The place a command speaks of: in a group, that group or topic; alone with the bot, none. */
+  const placeOf = (ctx: Context): Place | undefined =>
+    ctx.chat !== undefined && isGroup(ctx.chat.id)
+      ? { chatId: ctx.chat.id, threadId: threadOf(ctx.msg) }
+      : undefined;
+  /** In a private list, the group a request was made in. */
+  const groupIn = (place: Place | undefined, job: JobRow): { group?: string } =>
+    place === undefined && isGroup(job.chatId) ? { group: placeName(store, job) } : {};
+
   bot.command("templates", async (ctx) => {
     await sendTemplates(
       ctx.api,
@@ -137,32 +149,41 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
 
   bot.command("status", async (ctx) => {
     if (!ctx.from) return;
+    const place = placeOf(ctx);
     const admin = isAdmin(ctx.from.id);
-    // An admin watches the whole team's work; an editor, their own.
-    const running = store
-      .listJobs({ states: RUNNING, ...(admin ? {} : { ownerId: ctx.from.id }) })
-      .sort((a, b) => a.id - b.id);
+    // A group sees its own work, and nobody there sees more. Alone with the bot, an admin
+    // watches the whole team's work; an editor, their own.
+    const whose = place !== undefined ? { place } : admin ? {} : { ownerId: ctx.from.id };
+    const running = store.listJobs({ states: RUNNING, ...whose }).sort((a, b) => a.id - b.id);
     if (running.length === 0) {
-      await ctx.reply(M.noRunning);
+      await answerIn(ctx, M.noRunning);
       return;
     }
+    const ownerOf = (job: JobRow): string =>
+      place !== undefined
+        ? memberName(store, job.ownerId)
+        : (store.getUser(job.ownerId)?.name ??
+          (isGroup(job.chatId) ? memberName(store, job.ownerId) : String(job.ownerId)));
     const lines = running.slice(0, STATUS_LINES).map((job) =>
       M.statusLine({
         jobId: job.id,
         state: job.state,
         ...(QUEUED.includes(job.state) ? { place: store.queuedAhead(job.id) + 1 } : {}),
-        ...(admin ? { owner: store.getUser(job.ownerId)?.name ?? String(job.ownerId) } : {}),
+        ...(place !== undefined || admin ? { owner: ownerOf(job) } : {}),
+        ...groupIn(place, job),
       }),
     );
     const hidden = running.length - lines.length;
-    await ctx.reply([M.statusHead, ...lines, ...(hidden > 0 ? [M.andMore(hidden)] : [])].join("\n"));
+    await answerIn(ctx, [M.statusHead, ...lines, ...(hidden > 0 ? [M.andMore(hidden)] : [])].join("\n"));
   });
 
   bot.command("history", async (ctx) => {
     if (!ctx.from) return;
-    const jobs = store.listJobs({ ownerId: ctx.from.id, limit: HISTORY_LINES });
+    const place = placeOf(ctx);
+    const whose = place === undefined ? { ownerId: ctx.from.id } : { place };
+    const jobs = store.listJobs({ ...whose, limit: HISTORY_LINES });
     if (jobs.length === 0) {
-      await ctx.reply(M.noHistory);
+      await answerIn(ctx, M.noHistory);
       return;
     }
     const names = new Map(renderer.templates().map((t) => [t.manifest.id, t.manifest.name]));
@@ -186,29 +207,35 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
         state: job.state,
         date: day.format(job.createdAt),
         ...(template === undefined ? {} : { template }),
+        ...(place === undefined ? {} : { owner: memberName(store, job.ownerId) }),
+        ...groupIn(place, job),
       });
     });
-    await ctx.reply([M.historyHead, ...lines].join("\n"), offers > 0 ? { reply_markup: keyboard } : {});
+    const head = place === undefined ? M.historyHead : M.placeHistoryHead;
+    await answerIn(ctx, [head, ...lines].join("\n"), offers > 0 ? { reply_markup: keyboard } : {});
   });
 
   bot.command("cancel", async (ctx) => {
     if (!ctx.from) return;
     const by = ctx.from.id;
-    const mine = store.listJobs({ ownerId: by, states: STOPPABLE }).sort((a, b) => a.id - b.id);
+    const place = placeOf(ctx);
+    const mine = store
+      .listJobs({ ownerId: by, states: STOPPABLE, ...(place === undefined ? {} : { place }) })
+      .sort((a, b) => a.id - b.id);
     const [only] = mine;
     if (only === undefined) {
-      await ctx.reply(M.nothingToCancel);
+      await answerIn(ctx, M.nothingToCancel);
       return;
     }
     if (mine.length > 1) {
       const keyboard = new InlineKeyboard();
       for (const job of mine) keyboard.text(M.cancelButton(job.id), `j:${job.id}:cancel`).row();
-      await ctx.reply(M.chooseCancel, { reply_markup: keyboard });
+      await answerIn(ctx, M.chooseCancel, { reply_markup: keyboard });
       return;
     }
-    // A job without a card gets a new message from the engine saying so: one is enough.
-    const hadCard = only.receiptMessageId !== null;
-    if (!(await engine.cancel(only.id, by))) await ctx.reply(M.nothingToCancel);
-    else if (hadCard) await ctx.reply(M.cancelled(only.id));
+    // A job without a card gets a new message from the engine saying so: one in a chat is enough.
+    const saidHere = only.receiptMessageId === null && only.chatId === ctx.chat.id;
+    if (!(await engine.cancel(only.id, by))) await answerIn(ctx, M.nothingToCancel);
+    else if (!saidHere) await answerIn(ctx, M.cancelled(only.id));
   });
 }
