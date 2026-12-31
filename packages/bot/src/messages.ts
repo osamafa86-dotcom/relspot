@@ -139,9 +139,18 @@ export const M = {
     `وصلت هذه المادة بعد أن بدأ العمل على الطلب #${jobId}، فلم تُضف إليه. أرسلها مع نصها طلباً جديداً إن أردت.`,
   unsupportedKind:
     "هذا النوع من الملفات غير مدعوم. أرسل صورة (JPEG أو PNG أو WebP) أو مقطع فيديو (MP4 أو MOV)، مباشرةً أو كملف.",
-  /** Refused at once: Telegram hands a bot no file larger than this. */
-  fileTooBig: (limitMb: number): string =>
-    `هذا الملف أكبر من ${limitMb} ميغابايت، وهو أقصى ما يسلّمه تيليجرام للبوت. أرسل نسخة أصغر أو أقصر.`,
+  /**
+   * Refused at once: Telegram hands a bot no file larger than this. A clip that came as a
+   * file can come again as an ordinary video, which Telegram compresses.
+   */
+  fileTooBig: (limitMb: number, sent?: "clip" | "clipAsFile"): string => {
+    const limit = `أكبر من ${limitMb} ميغابايت، وهو أقصى ما يسلّمه تيليجرام للبوت.`;
+    if (sent === "clipAsFile") {
+      return `هذا المقطع ${limit} أرسله كفيديو عادي لا كملف (تيليجرام يضغطه فيصغر)، أو أرسل مقطعاً أقصر.`;
+    }
+    if (sent === "clip") return `هذا المقطع ${limit} أرسل مقطعاً أقصر.`;
+    return `هذا الملف ${limit} أرسل نسخة أصغر.`;
+  },
   filesTooBig: (count: number, limitMb: number): string =>
     `تجاوزتُ ملفات في الألبوم أكبر من ${limitMb} ميغابايت (${count}): هذا أقصى ما يسلّمه تيليجرام للبوت.`,
   filesSkipped: (count: number): string => `تجاوزتُ ملفات في الألبوم ليست صوراً ولا مقاطع (${count}).`,
@@ -366,7 +375,7 @@ export const M = {
   // ----- general
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",
-    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف.",
+    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
     "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)",
   ].join("\n\n"),
   unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",

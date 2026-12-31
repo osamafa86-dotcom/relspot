@@ -336,7 +336,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         return;
       }
       if (tooBig(incoming)) {
-        await ctx.reply(M.fileTooBig(limitMb));
+        await ctx.reply(
+          M.fileTooBig(
+            limitMb,
+            incoming.kind === "video" ? (incoming.sentAsFile ? "clipAsFile" : "clip") : undefined,
+          ),
+        );
         return;
       }
       const jobId = await takeMedia(ctx, msg, incoming);

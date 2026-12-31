@@ -440,7 +440,12 @@ describe("a clip", () => {
       name: "big.mp4",
       bytes: 20 * 1024 * 1024 + 1,
     });
-    expect(said()).toEqual([M.fileTooBig(20), M.fileTooBig(20)]);
+    // A clip sent as a file can come again as an ordinary video, which Telegram compresses.
+    expect(said()).toEqual([M.fileTooBig(20, "clip"), M.fileTooBig(20, "clipAsFile")]);
+    expect(M.fileTooBig(20, "clipAsFile")).toContain("كفيديو عادي");
+    expect(M.fileTooBig(20, "clip")).not.toContain("كفيديو عادي");
+    expect(M.fileTooBig(20, "clip")).toContain("أقصر");
+    expect(M.help).toContain("كفيديو عادي");
     expect(store.listJobs({})).toEqual([]);
     expect(admitted).toEqual([]);
     // Exactly the limit is taken.
@@ -455,7 +460,7 @@ describe("a clip", () => {
     expect(ready).toEqual([1]);
     expect(store.listMedia(1)).toMatchObject([{ kind: "video", bytes: 25 * 1024 * 1024 }]);
     await tg.video(editor, { caption: "نص", bytes: 2000 * 1024 * 1024 + 1 });
-    expect(said()).toEqual([M.fileTooBig(2000)]);
+    expect(said()).toEqual([M.fileTooBig(2000, "clip")]);
   });
 
   it("refuses a picture that is too large the same way", async () => {

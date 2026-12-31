@@ -75,6 +75,9 @@ services:
       start_period: 60s
     # 0 is no limit. With a limit, the renderer derives how many renders run at once and
     # how large a picture may be from the limit, not from the machine.
+    # A stop lets the render in hand finish: without this Docker gives ten seconds, and a
+    # clip takes minutes.
+    stop_grace_period: ${RELSPOT_STOP_GRACE:-15m}
     cpus: ${RELSPOT_RENDERER_CPUS:-0}
     mem_limit: ${RELSPOT_RENDERER_MEMORY:-0}
     shm_size: ${RELSPOT_RENDERER_SHM:-1gb}

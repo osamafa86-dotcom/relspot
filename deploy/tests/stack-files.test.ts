@@ -180,6 +180,12 @@ describe("the stack's files", () => {
     expect(bot.stop_grace_period).toBe("${RELSPOT_STOP_GRACE:-15m}");
   });
 
+  it("a stop gives the renderer as long as the bot to finish the render in hand", () => {
+    // Without it Docker gives ten seconds: a clip that is being rendered would be cut off.
+    expect(renderer.stop_grace_period).toBe("${RELSPOT_STOP_GRACE:-15m}");
+    expect(renderer.stop_grace_period).toBe(bot.stop_grace_period);
+  });
+
   it("the image is the one the build named, for both services", () => {
     expect(stack.name).toBe("relspot");
     expect(renderer.image).toBe("relspot:${RELSPOT_BUILD:?RELSPOT_BUILD is not set}");
