@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
+import type { Motion } from "./motion.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
 
 export const MEDIA_KINDS = ["image", "video"] as const;
@@ -25,7 +26,7 @@ export interface TemplateManifest {
   sizes: SizeId[];
   fields: FieldDef[];
   media: MediaSlotDef[];
-  motion?: { inSec: number; outSec: number } | undefined;
+  motion?: Motion | undefined;
   example: { fields: Record<string, FieldValue> };
 }
 
@@ -83,7 +84,13 @@ const manifestSchema = z.strictObject({
   sizes: z.array(z.enum(SIZE_IDS)).min(1),
   fields: z.array(fieldSchema),
   media: z.array(slotSchema),
-  motion: z.strictObject({ inSec: z.number().min(0), outSec: z.number().min(0) }).optional(),
+  motion: z
+    .strictObject({
+      inSec: z.number().min(0),
+      outSec: z.number().min(0),
+      fullSec: z.number().min(0).optional(),
+    })
+    .optional(),
   example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
 });
 
@@ -122,6 +129,9 @@ export function parseManifest(json: unknown): TemplateManifest {
       );
     }
   });
+  if (m.motion?.fullSec !== undefined && m.motion.fullSec < m.motion.inSec + m.motion.outSec) {
+    issues.push("motion.fullSec: shorter than inSec and outSec together");
+  }
   for (const d of findDuplicates(m.sizes)) issues.push(`sizes.${d.index}: duplicate size "${d.value}"`);
   for (const d of findDuplicates(m.kinds)) issues.push(`kinds.${d.index}: duplicate kind "${d.value}"`);
 

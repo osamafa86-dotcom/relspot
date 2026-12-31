@@ -1,5 +1,5 @@
-import type { FieldDef, FieldValue, MediaFit, MediaKind, SizeId } from "@relspot/core";
-import type { Browser, Page } from "playwright";
+import type { FieldDef, FieldValue, MediaFit, MediaKind, MotionForm, SizeId } from "@relspot/core";
+import type { Browser, CDPSession, Page } from "playwright";
 import { type Brand, brandCss } from "./brand.ts";
 import { findMissingGlyphs, type GlyphIssue } from "./glyphs.ts";
 import { attachRouter, ORIGIN } from "./resources.ts";
@@ -36,6 +36,29 @@ export interface PageData {
   fields: Record<string, FieldValue>;
   media: Record<string, PageMedia[]>;
   brand: { name: string; logoUrl: string; logoOnDarkUrl: string };
+  /**
+   * The length of the clip the page lies over, in seconds. With it the page moves in time
+   * and is drawn instant by instant; without it the page is the still design.
+   */
+  duration?: number | undefined;
+  /** Which form of its motion the template plays in a clip of that length. */
+  motion?: MotionForm | undefined;
+}
+
+/** Where a clip goes in the page, and how it fills its place. */
+export interface VideoSlot {
+  slot: string;
+  mediaId: string;
+  /** The slot's box in page pixels. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fit: MediaFit;
+  focusX: number;
+  focusY: number;
+  /** The slot's own colour, "#rrggbb": what shows around footage that is shown whole. */
+  background: string;
 }
 
 export interface OverflowIssue {
@@ -53,6 +76,9 @@ export interface PageReport {
   overflow: OverflowIssue[];
   /** Ids of pictures with fewer pixels than their place in the published picture. */
   lowRes: string[];
+  /** The stretches in which the page moves, in seconds, merged and in order. */
+  timeline: [number, number][];
+  videoSlots: VideoSlot[];
 }
 
 /** The page did not finish in its time: it never said it was ready, or it stopped answering after. */
@@ -80,8 +106,18 @@ export interface OpenedPage {
   missing: string[];
   /** Text that a font of the machine drew, because the brand's fonts lack its characters. */
   missingGlyphs: GlyphIssue[];
+  /** The stretches in which the page moves, in seconds. Empty for a page that does not move. */
+  timeline: [number, number][];
+  /** Where each clip goes. */
+  videoSlots: VideoSlot[];
   /** Takes the page's picture as PNG, within what is left of the page's time. */
   capture(): Promise<Buffer>;
+  /**
+   * The page as it is at this instant, as a PNG with a see-through background, and the blur
+   * it asks of the footage under it, in page pixels. The same instant gives the same
+   * picture. Each call has the page's time anew.
+   */
+  frame(atSec: number): Promise<{ png: Buffer; videoBlur: number }>;
   close(): Promise<void>;
 }
 
@@ -109,7 +145,8 @@ export async function openTemplatePage(
   const { template, data, mediaFiles } = opts;
   const context = await browser.newContext({
     viewport: { width: data.size.width, height: data.size.height },
-    deviceScaleFactor: opts.scale,
+    // The browser draws at whole device pixels or more; a smaller picture is asked for per frame.
+    deviceScaleFactor: Math.max(1, opts.scale),
     serviceWorkers: "block",
     colorScheme: "light",
   });
@@ -149,7 +186,7 @@ export async function openTemplatePage(
     const id = template.manifest.id;
     const deadline = Date.now() + opts.timeoutMs;
     /** Waits for something asked of the page, but never past the page's deadline. */
-    const within = async <T>(work: Promise<T>): Promise<T> => {
+    const within = async <T>(work: Promise<T>, until = deadline): Promise<T> => {
       let timer: NodeJS.Timeout | undefined;
       const expired = new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -164,7 +201,7 @@ export async function openTemplatePage(
               ),
             );
           },
-          Math.max(1, deadline - Date.now()),
+          Math.max(1, until - Date.now()),
         );
       });
       // What was asked of a page that ran out of time fails later, when the page is closed.
@@ -189,9 +226,32 @@ export async function openTemplatePage(
     if (typeof failure === "string") throw new TemplatePageError(`template "${id}": ${failure}`);
     const report = (await within(page.evaluate("window.RELSPOT_REPORT()"))) as PageReport;
     const missingGlyphs = await within(findMissingGlyphs(page));
+
+    let session: CDPSession | undefined;
+    const drawAt = async (atSec: number): Promise<{ png: Buffer; videoBlur: number }> => {
+      if (session === undefined) {
+        session = await context.newCDPSession(page);
+        await session.send("Emulation.setDefaultBackgroundColorOverride", {
+          color: { r: 0, g: 0, b: 0, a: 0 },
+        });
+      }
+      if (!Number.isFinite(atSec)) throw new Error(`${atSec} is not an instant`);
+      const state = (await page.evaluate(`window.RELSPOT_SEEK(${atSec})`)) as { videoBlur: number };
+      const shot = await session.send("Page.captureScreenshot", {
+        format: "png",
+        optimizeForSpeed: true,
+        ...(opts.scale < 1
+          ? { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } }
+          : {}),
+      });
+      return { png: Buffer.from(shot.data, "base64"), videoBlur: state.videoBlur };
+    };
     return {
       page,
       report,
+      timeline: report.timeline ?? [],
+      videoSlots: report.videoSlots ?? [],
+      frame: (atSec) => within(drawAt(atSec), Date.now() + opts.timeoutMs),
       blocked: router.blocked,
       missing: router.missing,
       missingGlyphs,

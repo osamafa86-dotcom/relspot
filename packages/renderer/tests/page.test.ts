@@ -241,7 +241,7 @@ describe("fonts and fitting", () => {
     const o = await open({ fields: { headline: "Short headline" } });
     expect(await fontSize(o)).toBe(96);
     expect(await loadedFonts(o)).toContain("Archivo");
-    expect(o.report).toEqual({ overflow: [], lowRes: [] });
+    expect(o.report).toEqual({ overflow: [], lowRes: [], timeline: [], videoSlots: [] });
     expect(o.blocked).toEqual([]);
     expect(o.missing).toEqual([]);
   });
@@ -325,7 +325,7 @@ describe("identity-only pages", () => {
     expect(await o.page.locator("[data-if]").count()).toBe(0);
     expect(await headline(o).textContent()).toBe("");
     expect(await o.page.locator('[data-slot="main"] img').first().isVisible()).toBe(true);
-    expect(o.report).toEqual({ overflow: [], lowRes: ["id-only"] });
+    expect(o.report).toEqual({ overflow: [], lowRes: ["id-only"], timeline: [], videoSlots: [] });
   });
 
   it("an ordinary page is not marked", async () => {

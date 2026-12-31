@@ -1,0 +1,65 @@
+/* Each element's own style is how it looks at rest. Motion takes it away and brings it back. */
+.slot {
+  position: absolute;
+  inset: 0 0 50% 0;
+  background: #0000ff;
+}
+
+.box {
+  position: absolute;
+  left: 100px;
+  top: 60%;
+  width: 400px;
+  height: 100px;
+  background: var(--brand-accent);
+}
+
+.mask {
+  position: absolute;
+  left: 100px;
+  top: 75%;
+  width: 800px;
+  height: 120px;
+  margin: 0;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 60px;
+  line-height: 120px;
+}
+
+.rise {
+  display: block;
+}
+
+/* From 1.0 s to 1.5 s the box slides in and the text rises from behind its mask. */
+html[data-motion] .box {
+  animation: slide 0.5s linear 1s both;
+}
+
+html[data-motion] .rise {
+  animation: rise 0.5s linear 1s both;
+}
+
+/* In the clip's last second the footage blurs. */
+html[data-motion] {
+  animation: blur 1s linear calc(var(--duration) - 1s) both;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-600px);
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes blur {
+  to {
+    --video-blur: 20px;
+  }
+}

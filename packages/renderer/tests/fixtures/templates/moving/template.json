@@ -1,0 +1,21 @@
+{
+  "id": "moving",
+  "name": "قالب اختبار الحركة",
+  "description": "قالب صغير يختبر عقد الزمن: مربع يدخل، ونص يصعد من خلف قناع، وتمويه للمقطع في آخره",
+  "version": 1,
+  "kinds": ["image", "video"],
+  "sizes": ["9:16", "1:1", "4:5", "16:9"],
+  "fields": [{ "key": "headline", "label": "العنوان", "type": "text", "required": false, "maxChars": 2000 }],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 0,
+      "max": 1,
+      "fits": ["cover", "contain", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "motion": { "inSec": 1.5, "outSec": 1 },
+  "example": { "fields": { "headline": "عنوان تجريبي" } }
+}

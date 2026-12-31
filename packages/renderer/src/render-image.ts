@@ -1,6 +1,6 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type FieldValue, type Piece, SIZES, type SizeId } from "@relspot/core";
+import { type FieldValue, motionForm, type Piece, SIZES, type SizeId } from "@relspot/core";
 import type { Browser } from "playwright";
 import sharp from "sharp";
 import type { Brand } from "./brand.ts";
@@ -101,7 +101,7 @@ export function buildPageData(
   piece: Piece,
   size: SizeId,
   media: PreparedMedia[],
-  opts: { mode?: RenderMode; outputScale?: number } = {},
+  opts: { mode?: RenderMode; outputScale?: number; duration?: number } = {},
 ): PageData {
   const fields: Record<string, FieldValue> = {};
   for (const field of template.manifest.fields) {
@@ -144,6 +144,9 @@ export function buildPageData(
       logoUrl: `/brand/${brand.logo.file}`,
       logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
     },
+    ...(opts.duration === undefined
+      ? {}
+      : { duration: opts.duration, motion: motionForm(template.manifest.motion, opts.duration) }),
   };
 }
 

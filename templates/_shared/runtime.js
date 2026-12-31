@@ -4,7 +4,9 @@
 (() => {
   const data = window.RELSPOT;
   const root = document.documentElement;
-  const report = { overflow: [], lowRes: [] };
+  const report = { overflow: [], lowRes: [], timeline: [], videoSlots: [] };
+  /** The page is drawn in time: it lies over a clip whose length it was told. */
+  const moving = data && data.mode === "overlay" && typeof data.duration === "number";
   const TOLERANCE = 1;
   const RTL = /^(ar|he|fa|ur|ps|sd|ug|yi|dv|ckb)(-|$)/i;
   const LETTER = /\p{L}/u;
@@ -13,6 +15,10 @@
 
   window.RELSPOT_READY = false;
   window.RELSPOT_REPORT = () => report;
+  /** The blur the page asks of the footage under it, in page pixels. */
+  const videoBlur = () => Number.parseFloat(getComputedStyle(root).getPropertyValue("--video-blur")) || 0;
+  // A page that does not move looks the same at every instant.
+  window.RELSPOT_SEEK = () => ({ videoBlur: videoBlur() });
 
   const kebab = (key) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
   const percent = (fraction) => `${Number((fraction * 100).toFixed(2))}%`;
@@ -22,6 +28,11 @@
     root.dir = RTL.test(data.lang) ? "rtl" : "ltr";
     root.dataset.size = data.size.slug;
     root.dataset.mode = data.mode;
+    if (moving) {
+      // Which form of its motion the template plays in a clip of this length, and the length.
+      root.dataset.motion = data.motion || "full";
+      root.style.setProperty("--duration", `${data.duration}s`);
+    }
     // A slide that carries the brand only: the template hides its text parts by this mark.
     if (data.identityOnly) root.dataset.identityOnly = "";
     for (const [key, value] of Object.entries(data.fields)) {
@@ -105,11 +116,34 @@
     return { img, what: `media "${item.id}"`, slot, item, fit, blurred };
   }
 
+  const videoSlots = [];
+
+  /** "rgb(0, 0, 255)" as "#0000ff". A colour that is not solid counts as black. */
+  function hex(color) {
+    const parts =
+      /^rgba?\(([^)]+)\)$/
+        .exec(color)?.[1]
+        .split(/[,\s/]+/)
+        .filter(Boolean) ?? [];
+    if (parts.length < 3 || (parts.length > 3 && Number.parseFloat(parts[3]) < 1)) return "#000000";
+    return `#${parts
+      .slice(0, 3)
+      .map((part) => Math.round(Number.parseFloat(part)).toString(16).padStart(2, "0"))
+      .join("")}`;
+  }
+
   function fillSlots() {
     const pictures = [];
     for (const slot of document.querySelectorAll("[data-slot]")) {
       const item = (data.media[slot.dataset.slot] || [])[Number(slot.dataset.index || 0)];
-      // A video is laid under the page later; its place stays empty and see-through.
+      if (item?.kind === "video") {
+        // The clip is laid under the page later. Its place is noted, with the slot's own
+        // colour, and then made see-through.
+        videoSlots.push({ el: slot, item, background: hex(getComputedStyle(slot).backgroundColor) });
+        slot.setAttribute("data-video", "");
+        slot.style.background = "transparent";
+        continue;
+      }
       if (item?.kind !== "image") continue;
       if (item.fit === "contain-blur") pictures.push(addPicture(slot, item, "cover", true));
       pictures.push(addPicture(slot, item, item.fit === "cover" ? "cover" : "contain", false));
@@ -261,8 +295,73 @@
     }
   }
 
+  /** Where each clip goes: its slot's box in page pixels, and how it fills the box. */
+  function findVideoSlots() {
+    for (const { el, item, background } of videoSlots) {
+      const box = el.getBoundingClientRect();
+      report.videoSlots.push({
+        slot: el.dataset.slot,
+        mediaId: item.id,
+        x: box.left,
+        y: box.top,
+        width: box.width,
+        height: box.height,
+        fit: item.fit,
+        focusX: item.focusX,
+        focusY: item.focusY,
+        background,
+      });
+    }
+  }
+
+  /** Writes the box of every element marked data-rect="name" on the page, as --rect-name-x, -y, -w and -h. */
+  function measureRects() {
+    for (const el of document.querySelectorAll("[data-rect]")) {
+      const box = el.getBoundingClientRect();
+      const name = el.dataset.rect;
+      root.style.setProperty(`--rect-${name}-x`, `${box.left}px`);
+      root.style.setProperty(`--rect-${name}-y`, `${box.top}px`);
+      root.style.setProperty(`--rect-${name}-w`, `${box.width}px`);
+      root.style.setProperty(`--rect-${name}-h`, `${box.height}px`);
+    }
+  }
+
+  /**
+   * Takes the page's time into the renderer's hands: every animation is paused, and
+   * RELSPOT_SEEK sets them all to an instant. The stretches in which anything moves are
+   * reported, merged and in order.
+   */
+  function holdTime() {
+    void document.body.offsetHeight;
+    const animations = document.getAnimations();
+    const spans = [];
+    const last = data.duration * 1000;
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = 0;
+      const timing = animation.effect.getComputedTiming();
+      const from = Math.max(0, Math.round(timing.delay));
+      const to = Math.min(last, Math.round(timing.endTime));
+      if (from <= last && to >= from) spans.push([from, to]);
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    for (const [from, to] of spans) {
+      const before = report.timeline.at(-1);
+      if (before && from <= before[1] * 1000) before[1] = Math.max(before[1], to / 1000);
+      else report.timeline.push([from / 1000, to / 1000]);
+    }
+    window.RELSPOT_SEEK = (seconds) => {
+      for (const animation of animations) animation.currentTime = seconds * 1000;
+      return { videoBlur: videoBlur() };
+    };
+  }
+
   async function main() {
     if (!data) throw new Error("the page was opened without its data");
+    // Everything is measured at rest: no animation plays until the page has been measured.
+    const rest = document.createElement("style");
+    rest.textContent = "*, *::before, *::after { animation: none !important; }";
+    if (moving) document.head.append(rest);
     describeRoot();
     applyConditions();
     fillFields();
@@ -274,6 +373,12 @@
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     findOverflow();
     findLowRes(pictures);
+    findVideoSlots();
+    measureRects();
+    if (moving) {
+      rest.remove();
+      holdTime();
+    }
     window.RELSPOT_READY = true;
   }
 
