@@ -31,6 +31,12 @@ export interface IntakeHooks {
 }
 
 export interface Intake {
+  /**
+   * The text of the chat's gathering request, as a message with that text would give it:
+   * the request starts, or waits for the rest when the message was long enough to have
+   * been split (`rawLength` is its length as it arrived). False: no request is gathering.
+   */
+  giveText(chatId: number, text: string, rawLength: number): Promise<boolean>;
   /** Takes up the requests that were still gathering when the last process ended. */
   recover(): void;
   /** Forgets every wait: what still gathers is taken up at the next start. */
@@ -469,24 +475,29 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       return;
     }
     const text = raw.trim();
-    // The rest of a text Telegram split, or a text sent along with an album, belongs to that job.
-    const current = store.findCollecting(msg.chat.id);
-    const more = current !== undefined && current.editorText !== "" && busy(current.id);
-    if (!more && (await hooks.text(ctx, text))) return;
+    if (!continues(msg.chat.id) && (await hooks.text(ctx, text))) return;
+    if (!(await giveText(msg.chat.id, text, raw.length))) await ctx.reply(M.sendMedia);
+  }
 
-    const job = more ? current : gathering(msg.chat.id);
-    if (job === undefined) {
-      await ctx.reply(M.sendMedia);
-      return;
-    }
-    const withText = addText(job, text);
-    if (raw.length >= MAY_CONTINUE) {
+  /** The chat's gathering job has a text and still waits: for the rest of it, or for its album. */
+  function continues(chatId: number): boolean {
+    const current = store.findCollecting(chatId);
+    return current !== undefined && current.editorText !== "" && busy(current.id);
+  }
+
+  async function giveText(chatId: number, text: string, rawLength: number): Promise<boolean> {
+    // The rest of a text Telegram split, or a text sent along with an album, belongs to that job.
+    const job = continues(chatId) ? store.findCollecting(chatId) : gathering(chatId);
+    if (job === undefined) return false;
+    const withText = addText(job, text.trim());
+    if (rawLength >= MAY_CONTINUE) {
       waitForMore(job.id);
-      return;
+      return true;
     }
     waits.get(job.id)?.();
     waits.delete(job.id);
     if (!busy(job.id)) await start(withText);
+    return true;
   }
 
   bot.on("message", async (ctx) => {
@@ -496,6 +507,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   });
 
   return {
+    giveText,
     recover() {
       for (const job of store.listJobs({ states: ["collecting"] }).reverse()) {
         // What Telegram still holds of the request arrives right after the start: the job

@@ -176,6 +176,40 @@ describe("understandRequest", () => {
   });
 });
 
+describe("a request of text alone", () => {
+  const alone = understandRequest({ ...base, media: [] });
+
+  it("says that there is no picture, and that the template must need none", () => {
+    const text = lastText(alone);
+    expect(alone.content.map((c) => c.type)).toEqual(["text"]);
+    expect(text).toMatch(/text alone/);
+    expect(text).toMatch(/no picture/);
+    expect(text).toMatch(/template whose every media place accepts none/);
+    expect(text).not.toMatch(/pictures above/i);
+    expect(text.endsWith("</editor_text>")).toBe(true);
+  });
+
+  it("says the same to the step that applies a change", () => {
+    const text = lastText(
+      editRequest({
+        editorText: "نص",
+        instruction: "اختصر",
+        media: [],
+        previews: [],
+        current: draft,
+        templates,
+      }),
+    );
+    expect(text).toMatch(/text alone/);
+    expect(text).not.toMatch(/0 pictures/);
+    expect(text).not.toMatch(/The pictures sent/);
+  });
+
+  it("says nothing of the kind for a request with a picture", () => {
+    expect(lastText(understandRequest(base))).not.toMatch(/text alone/);
+  });
+});
+
 describe("a request with clips", () => {
   const request = understandRequest({ ...base, media: [clipBrief, { ...second, id: "m2" }] });
   const silent = understandRequest({

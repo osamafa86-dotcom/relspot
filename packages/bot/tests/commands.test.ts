@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADMIN_COMMANDS, COMMANDS } from "../src/commands.ts";
+import { ADMIN_COMMANDS, COMMANDS, sendTemplates } from "../src/commands.ts";
 import { loadBotConfig } from "../src/config.ts";
 import { JOB_STATES } from "../src/job-states.ts";
 import { B, M } from "../src/messages.ts";
@@ -51,6 +51,17 @@ describe("/templates", () => {
       templates.map((x) => `«${x.manifest.name}» — ${x.manifest.description}`),
     );
     expect(shown.filter((m) => m.caption?.startsWith("«خبر» — "))).toHaveLength(1);
+  });
+
+  it("is what the bot sends when it is asked for the templates in any other way", async () => {
+    const t = await makeApp();
+    t.tg.open(t.editor);
+    expect(await sendTemplates(t.app.bot.api, t.editor.id, t.renderer)).toBe(3);
+    const shown = t.tg.to(t.editor.id);
+    expect(shown.map((m) => m.method)).toEqual(["sendMediaGroup", "sendMediaGroup", "sendMediaGroup"]);
+    expect(shown.map((m) => m.caption)).toEqual(
+      t.renderer.templates().map((x) => `«${x.manifest.name}» — ${x.manifest.description}`),
+    );
   });
 
   it("sends a lone picture as a photo, and lists the templates that have none", async () => {

@@ -345,6 +345,9 @@ const mediaList = (media: MediaBrief[]): string => media.map(mediaLine).join("\n
 const clipNote = (media: MediaBrief[]): string =>
   media.some((m) => m.kind === "video") ? " The picture of a clip shows three moments of it, in order." : "";
 
+/** Said of a request that came as words only. */
+const TEXT_ALONE = "The request is text alone: the editor sent no picture and no clip.";
+
 const refused = (problems: string[] | undefined, what: string): string[] =>
   problems && problems.length > 0
     ? [
@@ -357,7 +360,9 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 /** The first step: from the editor's pictures or clips and text to a draft. */
 export function understandRequest(input: UnderstandInput): StepRequest {
   const parts = [
-    `The pictures above, in the order they were sent:${clipNote(input.media)}\n${mediaList(input.media)}`,
+    input.media.length === 0
+      ? `${TEXT_ALONE} Choose a template whose every media place accepts none (min 0), and place nothing.`
+      : `The pictures above, in the order they were sent:${clipNote(input.media)}\n${mediaList(input.media)}`,
     `Default sizes: ${input.defaultSizes.join(", ")}`,
     ...(input.pinnedTemplateId ? [`The editor chose the template "${input.pinnedTemplateId}". Use it.`] : []),
     ...(input.exchange
@@ -376,12 +381,19 @@ export function understandRequest(input: UnderstandInput): StepRequest {
 
 /** The second step: a change the editor asked for, applied to the current draft. */
 export function editRequest(input: EditInput): StepRequest {
-  const shown =
-    input.previews.length > 0
-      ? `Above, in order: ${plural(input.media.length, "picture")} the editor sent, then ${plural(input.previews.length, "preview picture")} of the current draft as the editor saw it.`
-      : `Above: ${plural(input.media.length, "picture")} the editor sent. No preview has been shown yet.`;
+  const previews = `${plural(input.previews.length, "preview picture")} of the current draft as the editor saw it`;
+  const sent =
+    input.media.length === 0
+      ? `${TEXT_ALONE} A template that cannot do without a picture cannot be chosen.${
+          input.previews.length > 0 ? ` Above: ${previews}.` : " No preview has been shown yet."
+        }`
+      : `${
+          input.previews.length > 0
+            ? `Above, in order: ${plural(input.media.length, "picture")} the editor sent, then ${previews}.`
+            : `Above: ${plural(input.media.length, "picture")} the editor sent. No preview has been shown yet.`
+        }${clipNote(input.media)}\nThe pictures sent:\n${mediaList(input.media)}`;
   const parts = [
-    `${shown}${clipNote(input.media)}\nThe pictures sent:\n${mediaList(input.media)}`,
+    sent,
     `The current draft:\n${JSON.stringify(input.current, null, 2)}`,
     ...refused(input.problems, "your previous answer"),
     `The editor's original text:\n${sealed("editor_text", input.editorText)}`,
@@ -403,19 +415,24 @@ const fileList = (files: DesignFile[]): string =>
 /** The designer's step: a template written for this one request, or the present one changed. */
 export function designRequest(input: DesignInput): StepRequest {
   const { review } = input;
+  const alone = input.media.length === 0;
   const shown = [
     ...(input.reference ? ["a reference picture from the editor"] : []),
-    `${plural(input.media.length, "picture")} of the request`,
+    ...(alone ? [] : [`${plural(input.media.length, "picture")} of the request`]),
     ...(review && review.pictures.length > 0
       ? [`${plural(review.pictures.length, "picture")} of your design as the program drew it`]
       : []),
   ];
   const parts = [
-    `Above, in order: ${shown.join(", then ")}.${clipNote(input.media)}${
+    `${shown.length > 0 ? `Above, in order: ${shown.join(", then ")}.` : ""}${clipNote(input.media)}${
       input.reference
         ? " The first picture is a reference: a guide to style only. Its words, its logo and the people in it are not content."
         : ""
-    }\nThe request's pictures:\n${mediaList(input.media)}`,
+    }${
+      alone
+        ? `${shown.length > 0 ? "\n" : ""}${TEXT_ALONE} The template must need no picture: it has no media place, or one with min 0, and its design is whole without one.`
+        : `\nThe request's pictures:\n${mediaList(input.media)}`
+    }`,
     `The sizes the design must work in: ${input.sizes.join(", ")}`,
     `The request's present draft:\n${JSON.stringify(input.current, null, 2)}`,
     input.base.role === "current"

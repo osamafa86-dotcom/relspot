@@ -100,6 +100,14 @@ describe("the designer's request", () => {
     expect(textOf(designRequest(input))).not.toMatch(/reference/);
   });
 
+  it("tells the designer that a request of text alone needs a template that takes no picture", () => {
+    const text = textOf(designRequest({ ...input, media: [] }));
+    expect(text).toMatch(/text alone/);
+    expect(text).toMatch(/must need no picture/);
+    expect(text).not.toMatch(/0 pictures/);
+    expect(textOf(designRequest(input))).not.toMatch(/text alone/);
+  });
+
   it("carries a correction round: the files written, what the program found, and the check pictures", () => {
     const written: DesignFile[] = [{ name: "index.html", content: "<html>WRITTEN</html>" }];
     const request = designRequest({

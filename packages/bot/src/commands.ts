@@ -6,6 +6,7 @@ import type { JobEngine } from "./engine.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED } from "./job-states.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import type { RendererPort } from "./renderer-port.ts";
 import type { JobRow } from "./store/store.ts";
 
 /** The commands Telegram offers everyone in its menu. */
@@ -49,6 +50,39 @@ export async function publishCommands(api: Api, adminIds: number[], log: Logger)
   }
 }
 
+/**
+ * Shows the chat every template with its picture: those the bot ships with first, then
+ * those the team saved. Gives how many there are; none is said in words.
+ */
+export async function sendTemplates(api: Api, chatId: number, renderer: RendererPort): Promise<number> {
+  const listed = renderer.templates();
+  const templates = [...listed.filter((t) => t.builtin), ...listed.filter((t) => !t.builtin)];
+  if (templates.length === 0) {
+    await api.sendMessage(chatId, M.noTemplates);
+    return 0;
+  }
+  const caption = (t: (typeof templates)[number]): string =>
+    M.templateCaption(t.manifest.name, t.manifest.description, !t.builtin);
+  const pictured = templates.filter((t) => t.previewFile !== undefined);
+  for (let at = 0; at < pictured.length; at += ALBUM) {
+    const group = pictured.slice(at, at + ALBUM);
+    const [only] = group;
+    if (group.length === 1 && only !== undefined) {
+      await api.sendPhoto(chatId, new InputFile(only.previewFile as string), { caption: caption(only) });
+    } else {
+      await api.sendMediaGroup(
+        chatId,
+        group.map((t) =>
+          InputMediaBuilder.photo(new InputFile(t.previewFile as string), { caption: caption(t) }),
+        ),
+      );
+    }
+  }
+  const plain = templates.filter((t) => t.previewFile === undefined);
+  if (plain.length > 0) await api.sendMessage(chatId, plain.map(caption).join("\n\n"));
+  return templates.length;
+}
+
 /** The editors' commands. Registered after the gate, so only the allowed reach them. */
 export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): void {
   const { store, config, renderer } = deps;
@@ -61,31 +95,7 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
   });
 
   bot.command("templates", async (ctx) => {
-    // Those the bot ships with first, then those the team saved.
-    const listed = renderer.templates();
-    const templates = [...listed.filter((t) => t.builtin), ...listed.filter((t) => !t.builtin)];
-    if (templates.length === 0) {
-      await ctx.reply(M.noTemplates);
-      return;
-    }
-    const caption = (t: (typeof templates)[number]): string =>
-      M.templateCaption(t.manifest.name, t.manifest.description, !t.builtin);
-    const pictured = templates.filter((t) => t.previewFile !== undefined);
-    for (let at = 0; at < pictured.length; at += ALBUM) {
-      const group = pictured.slice(at, at + ALBUM);
-      const [only] = group;
-      if (group.length === 1 && only !== undefined) {
-        await ctx.replyWithPhoto(new InputFile(only.previewFile as string), { caption: caption(only) });
-      } else {
-        await ctx.replyWithMediaGroup(
-          group.map((t) =>
-            InputMediaBuilder.photo(new InputFile(t.previewFile as string), { caption: caption(t) }),
-          ),
-        );
-      }
-    }
-    const plain = templates.filter((t) => t.previewFile === undefined);
-    if (plain.length > 0) await ctx.reply(plain.map(caption).join("\n\n"));
+    await sendTemplates(ctx.api, ctx.chat.id, renderer);
   });
 
   bot.command("status", async (ctx) => {

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ADMIN_COMMANDS, COMMANDS } from "../src/commands.ts";
 import { B, M } from "../src/messages.ts";
 import { teamTemplatesDir } from "../src/team-templates.ts";
+import { askDeleteTemplate } from "../src/template-actions.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { Sent } from "./helpers/fake-telegram.ts";
 import { datas, labels, last, now, SAVED_ID, SAVED_NAME, savedStyle, usualDraft } from "./helpers/flow.ts";
@@ -60,6 +61,27 @@ describe("/deltemplate", () => {
     expect(list.text).toBe(M.chooseTemplateToDelete);
     expect(labels(list)).toEqual([SAVED_NAME]);
     expect(datas(list)).toEqual([`t:del:${SAVED_ID}`]);
+  });
+
+  it("asks the same question when the template was named in words, and deletes nothing", async () => {
+    const t = await savedStyle();
+    expect(await askDeleteTemplate(t.app.bot.api, t.store, t.admin.id, SAVED_ID)).toBe(true);
+    const question = last(t, t.admin);
+    expect(question.text).toBe(`حذف القالب «${SAVED_NAME}»؟`);
+    expect(datas(question)).toEqual([`t:delok:${SAVED_ID}`, "t:back"]);
+    expect(t.store.teamTemplate(SAVED_ID)).toBeDefined();
+    // Its buttons are the command's: the confirmation deletes the template.
+    expect(await t.tg.press(t.admin, question, B.deleteTemplate)).toBeUndefined();
+    expect(t.store.teamTemplate(SAVED_ID)).toBeUndefined();
+    expect(now(t, question).text).toBe(M.templateDeleted(SAVED_NAME));
+  });
+
+  it("asks nothing for a template the team did not save", async () => {
+    const t = await savedStyle();
+    const before = t.tg.to(t.admin.id).length;
+    expect(await askDeleteTemplate(t.app.bot.api, t.store, t.admin.id, "news")).toBe(false);
+    expect(await askDeleteTemplate(t.app.bot.api, t.store, t.admin.id, "team-99")).toBe(false);
+    expect(t.tg.to(t.admin.id)).toHaveLength(before);
   });
 
   it("asks before it deletes", async () => {

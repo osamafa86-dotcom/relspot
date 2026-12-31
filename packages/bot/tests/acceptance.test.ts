@@ -164,6 +164,30 @@ describe("a whole conversation, with the real renderer and the repository's temp
   });
 });
 
+describe("a request of text alone, with the real renderer and the repository's templates and brand", () => {
+  it("is drawn as a quote in every size, with no picture in it", { timeout: 120_000 }, async () => {
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    onTestFinished(() => renderer.close());
+    const t = await makeApp({ port: renderer });
+    t.tg.open(t.editor);
+    const said = "قال رئيس البلدية: سنفتتح الخط الجديد هذا الشهر.";
+    expect(await t.app.engine.fromText(t.editor.id, t.editor.id, said, "quote")).toBe(1);
+    await t.app.settled();
+    const card = last(t);
+    expect(card.text).toContain("«اقتباس»");
+
+    await t.tg.press(t.editor, card, B.go);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", failure: null });
+    expect(await shapes(pictures(t, t.editor))).toEqual(["jpeg 1080x1920", "jpeg 1080x1080"]);
+
+    await t.tg.press(t.editor, last(t), B.approve);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(await shapes(documents(t))).toEqual(["jpeg 2160x3840", "jpeg 2160x2160"]);
+  });
+});
+
 describe("a clip, with the real renderer and the repository's templates and brand", () => {
   it("goes from a clip and its text to four videos, one for each size", { timeout: 600_000 }, async () => {
     const renderer = await createLocalRenderer(loadRendererConfig({ RELSPOT_VIDEO_PRESET: "superfast" }));

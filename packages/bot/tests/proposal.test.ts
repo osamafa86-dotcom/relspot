@@ -613,7 +613,8 @@ describe("[إلغاء] and who may press", () => {
     expect(t.store.getJob(1)?.state).toBe("proposed");
     expect(await t.tg.pressData(t.admin, 1, "j:1:cancel")).toBeUndefined();
     expect(t.store.getJob(1)?.state).toBe("cancelled");
-    expect(last(t)).toMatchObject({ id: t.card.id, text: M.cancelled(1) });
+    // The owner's chat says that it was not the owner.
+    expect(last(t)).toMatchObject({ id: t.card.id, text: `${M.byAdmin}\n${M.cancelled(1)}` });
   });
 
   it("answers a button of a job that does not exist, or an action it does not know, as stale", async () => {

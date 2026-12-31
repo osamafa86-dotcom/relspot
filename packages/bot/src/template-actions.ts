@@ -1,8 +1,9 @@
 import path from "node:path";
-import { type Bot, type Context, GrammyError, InlineKeyboard } from "grammy";
+import { type Api, type Bot, type Context, GrammyError, InlineKeyboard } from "grammy";
 import type { AppDeps } from "./app.ts";
 import { removeTemplateFolder } from "./design-files.ts";
 import { B, M } from "./messages.ts";
+import type { Store, TeamTemplateRow } from "./store/store.ts";
 import { teamTemplatesDir } from "./team-templates.ts";
 
 /** Telegram refuses an edit that changes nothing: the message already says it. */
@@ -12,6 +13,36 @@ const unchanged = (error: unknown): boolean =>
 interface View {
   text: string;
   keyboard?: InlineKeyboard;
+}
+
+/** The question before a template of the team is deleted: its name, the deletion and a way back. */
+function confirmation(saved: TeamTemplateRow): View {
+  return {
+    text: M.confirmDeleteTemplate(saved.name),
+    keyboard: new InlineKeyboard().text(B.deleteTemplate, `t:delok:${saved.id}`).text(B.back, "t:back"),
+  };
+}
+
+/**
+ * Asks the chat whether to delete this template of the team, in a message of its own with
+ * the buttons /deltemplate shows after a press: only a press on them deletes anything, and
+ * only an admin's. False, and nothing is sent, when the team saved no such template.
+ */
+export async function askDeleteTemplate(
+  api: Api,
+  store: Store,
+  chatId: number,
+  templateId: string,
+): Promise<boolean> {
+  const saved = store.teamTemplate(templateId);
+  if (saved === undefined) return false;
+  const view = confirmation(saved);
+  await api.sendMessage(
+    chatId,
+    view.text,
+    view.keyboard === undefined ? {} : { reply_markup: view.keyboard },
+  );
+  return true;
 }
 
 /**
@@ -71,10 +102,7 @@ export function registerTemplateActions(bot: Bot, deps: AppDeps): void {
       return;
     }
     if (action === "del") {
-      const keyboard = new InlineKeyboard()
-        .text(B.deleteTemplate, `t:delok:${saved.id}`)
-        .text(B.back, "t:back");
-      await show(ctx, { text: M.confirmDeleteTemplate(saved.name), keyboard });
+      await show(ctx, confirmation(saved));
       await ctx.answerCallbackQuery();
       return;
     }

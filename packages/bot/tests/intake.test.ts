@@ -32,7 +32,7 @@ async function setup(env: Record<string, string> = {}) {
   const references: { fileName: string | null; mime: string | null; words: string }[] = [];
   /** What the intake asked room for: the bytes and, for a clip, its seconds. */
   const admitted: [bytes: number, seconds: number | undefined][] = [];
-  registerIntake(
+  const intake = registerIntake(
     bot,
     {
       config,
@@ -63,7 +63,7 @@ async function setup(env: Record<string, string> = {}) {
     while (work.length > 0) await work.shift();
   };
   const said = () => tg.to(editor.id).map((m) => m.text);
-  return { tg, config, store, clock, ready, offered, hooks, admitted, references, pass, said };
+  return { tg, config, store, clock, ready, offered, hooks, admitted, references, pass, said, intake };
 }
 
 describe("media with its text", () => {
@@ -560,6 +560,45 @@ describe("a long text that Telegram split", () => {
     const { tg, ready } = await setup();
     await tg.photo(editor, { file: photo });
     await tg.text(editor, "ن".repeat(1999));
+    expect(ready).toEqual([1]);
+  });
+});
+
+describe("a text handed over for the chat's gathering request", () => {
+  it("completes the request and starts it", async () => {
+    const { tg, store, ready, intake } = await setup();
+    await tg.photo(editor, { file: photo });
+    expect(await intake.giveText(editor.id, "  نص الخبر \n", 12)).toBe(true);
+    expect(ready).toEqual([1]);
+    expect(store.getJob(1)).toMatchObject({ state: "understanding", editorText: "نص الخبر" });
+  });
+
+  it("is not taken when no request is gathering, and nothing is said", async () => {
+    const { store, ready, said, intake } = await setup();
+    expect(await intake.giveText(editor.id, "نص الخبر", 8)).toBe(false);
+    expect(ready).toEqual([]);
+    expect(store.listJobs({})).toEqual([]);
+    expect(said()).toEqual([]);
+  });
+
+  it("waits for the rest of a text of 2000 characters, and both parts are the request's text", async () => {
+    const { tg, store, ready, intake } = await setup();
+    const first = "ن".repeat(2000);
+    await tg.photo(editor, { file: photo });
+    expect(await intake.giveText(editor.id, first, first.length)).toBe(true);
+    expect(ready).toEqual([]);
+    // The rest arrives as a message of its own, and is not offered to anyone else.
+    await tg.text(editor, "البقية");
+    expect(ready).toEqual([1]);
+    expect(store.getJob(1)?.editorText).toBe(`${first}\nالبقية`);
+  });
+
+  it("starts after the quiet period when no rest comes", async () => {
+    const { tg, config, ready, pass, intake } = await setup();
+    const first = "ن".repeat(2000);
+    await tg.photo(editor, { file: photo });
+    await intake.giveText(editor.id, first, first.length);
+    await pass(config.albumWaitMs);
     expect(ready).toEqual([1]);
   });
 });

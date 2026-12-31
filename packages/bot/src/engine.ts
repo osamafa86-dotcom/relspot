@@ -60,7 +60,7 @@ import {
   STYLE_OF_REFERENCE,
   storedManifest,
 } from "./designing.ts";
-import { buildJobSpec } from "./draft.ts";
+import { buildJobSpec, shownFields } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
@@ -192,6 +192,22 @@ export type Said =
   /** There is no such job. */
   | "none";
 
+/** What a conversation is told of a job: its design in words, and what can still be done with it. */
+export interface JobView {
+  template?: { id: string; name: string };
+  sizes: string[];
+  slides: number;
+  clips: number;
+  /** The design's text, as its proposal shows it. */
+  fields: { label: string; value: string }[];
+  /** The question the job waits for an answer to. */
+  question?: string;
+  failure?: { stage: string; detail: string };
+  reopenable: boolean;
+  /** Delivered in a style of its own that the team has not saved. */
+  unsavedStyle: boolean;
+}
+
 /** The texts that go with a delivery: one for each platform that got one. */
 interface Texts {
   byPlatform: Map<string, string>;
@@ -238,6 +254,10 @@ interface Left {
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
+/** A job in one of these waits for a person, or is over: nothing of the bot's own is on its way. */
+const RESTING: JobState[] = ["collecting", "asking", "proposed", "preview_ready", ...FINISHED];
+/** How much of a failure's own words a conversation is given. */
+const FAILURE_SHOWN = 300;
 /** The stages of the bot's own work: a job is in one only while something works on it. */
 const WORKING: JobState[] = [
   "understanding",
@@ -373,6 +393,149 @@ export class JobEngine {
       });
     this.#chains.set(jobId, tail);
     return run;
+  }
+
+  /**
+   * A request with no picture: its text, and the template when the editor named one. Gives
+   * the job's number, or why none was made: "empty" for no text, "no_template" for a
+   * template that does not exist, "needs_picture" for one that cannot do without a
+   * picture, "no_room" while the disk has none.
+   */
+  async fromText(
+    by: number,
+    chatId: number,
+    text: string,
+    templateId?: string,
+  ): Promise<number | "no_room" | "no_template" | "needs_picture" | "empty"> {
+    const { store, clock, admit } = this.#deps;
+    const words = text.trim();
+    if (words === "") return "empty";
+    if (templateId !== undefined) {
+      const manifest = this.#manifests().find((candidate) => candidate.id === templateId);
+      if (manifest === undefined) return "no_template";
+      if (manifest.media.some((slot) => slot.min > 0)) return "needs_picture";
+    }
+    // Asked before anything of the request is recorded: a refused request leaves no trace.
+    if (admit !== undefined && (await admit(0)) !== "ok") return "no_room";
+    const job = store.createJob({ ownerId: by, chatId, now: clock.now() });
+    store.patchJob(job.id, { editorText: words }, clock.now());
+    store.moveJob(
+      job.id,
+      "collecting",
+      "understanding",
+      { actor: `user:${by}`, now: clock.now(), note: "text alone" },
+      { pending: templateId === undefined ? null : { pinnedTemplateId: templateId } },
+    );
+    await this.accept(job.id);
+    return job.id;
+  }
+
+  /**
+   * Resolves once the job is where it waits for a person, or is over, with that job; with
+   * nothing when `ms` passed or `signal` fired first, when a design is being made for it
+   * (that takes minutes), or when there is no such job. A job that rests already is given
+   * at once; with no time to wait, nothing is waited for.
+   */
+  rested(jobId: number, ms: number, signal?: AbortSignal): Promise<JobRow | undefined> {
+    const { store, clock } = this.#deps;
+    /** The job when it rests; "designing" and "gone" end the wait; "working" goes on with it. */
+    const look = (): JobRow | "working" | undefined => {
+      const job = store.getJob(jobId);
+      if (job === undefined || job.state === "designing") return undefined;
+      return RESTING.includes(job.state) ? job : "working";
+    };
+    const first = look();
+    if (first !== "working") {
+      // Whatever still writes the job's messages is let finish, when there is time for it.
+      const busy = first === undefined || ms <= 0 ? undefined : this.#chains.get(jobId);
+      if (busy === undefined) return Promise.resolve(first);
+    } else if (ms <= 0 || signal?.aborted === true) {
+      return Promise.resolve(undefined);
+    }
+    return new Promise((resolve) => {
+      let over = false;
+      const end = (found: JobRow | undefined): void => {
+        if (over) return;
+        over = true;
+        unheard();
+        cancel();
+        signal?.removeEventListener("abort", cut);
+        resolve(found);
+      };
+      const cut = (): void => end(undefined);
+      /** The job moved, or its work let go: when it rests and nothing works on it, the wait is over. */
+      const check = (): void => {
+        if (over) return;
+        const found = look();
+        if (found === "working") return;
+        const busy = found === undefined ? undefined : this.#chains.get(jobId);
+        if (busy === undefined) end(found);
+        else void busy.then(check);
+      };
+      const unheard = store.onMove((moved) => {
+        if (moved === jobId) check();
+      });
+      const cancel = clock.after(ms, cut);
+      signal?.addEventListener("abort", cut, { once: true });
+      check();
+    });
+  }
+
+  /**
+   * Takes back what the chat is asked for this job: the question for a new style goes, and
+   * a change in words or a template's name is no longer waited for. False when the chat is
+   * asked nothing for it. The job's own question is not taken back: it is answered, or the
+   * job is cancelled.
+   */
+  async withdraw(jobId: number): Promise<boolean> {
+    const { store } = this.#deps;
+    const job = store.getJob(jobId);
+    const awaited = job === undefined ? undefined : store.awaiting(job.chatId);
+    if (job === undefined || awaited === undefined || awaited.jobId !== jobId) return false;
+    if (awaited.kind === "answer") return false;
+    if (awaited.kind === "style") await this.#closeStyleAsk(jobId, "taken back");
+    else store.setAwaiting(job.chatId, null);
+    return true;
+  }
+
+  /** What a conversation is told of a job. */
+  view(job: JobRow): JobView {
+    const design = this.#design(job);
+    const { question } = notesOf(job);
+    const clips = new Set(
+      (design?.spec.media ?? []).filter((item) => item.kind === "video").map((item) => item.id),
+    );
+    const pieces = design?.spec.pieces ?? [];
+    return {
+      ...(design === undefined ? {} : { template: { id: design.manifest.id, name: design.manifest.name } }),
+      sizes: pieces[0]?.sizes ?? [],
+      slides: pieces.length,
+      clips: pieces.filter((piece) =>
+        Object.values(piece.media).some((placed) => placed.some((p) => clips.has(p.mediaId))),
+      ).length,
+      fields: design === undefined ? [] : shownFields(design.draft, design.manifest),
+      ...(job.state === "asking" && question !== undefined ? { question } : {}),
+      ...(job.state === "failed" && job.failure !== null
+        ? {
+            failure: {
+              stage: job.failure.stage,
+              detail: `${job.failure.code}: ${job.failure.detail}`.slice(0, FAILURE_SHOWN),
+            },
+          }
+        : {}),
+      reopenable: this.reopenable(job),
+      unsavedStyle: job.state === "delivered" && this.#unsavedStyle(job) !== undefined,
+    };
+  }
+
+  /** The provider refused the key outside a job's own work: the admins are told, once. */
+  keyRefused(): void {
+    this.#tellAdminsOfKey();
+  }
+
+  /** What the owner's chat is told first when someone else acted on the job: an admin did. */
+  #lead(job: JobRow, by: number): string {
+    return by === job.ownerId ? "" : `${M.byAdmin}\n`;
   }
 
   /** A request has its media and its text: says so to the editor, and starts on it. */
@@ -1104,7 +1267,7 @@ export class JobEngine {
     this.#texts.delete(jobId);
     if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
     await this.#disarmPreviews(jobId);
-    await this.#show(jobId, { text: M.cancelled(jobId) });
+    await this.#show(jobId, { text: `${this.#lead(job, by)}${M.cancelled(jobId)}` });
     return true;
   }
 
@@ -1115,25 +1278,26 @@ export class JobEngine {
     if (job?.state !== "failed" || job.failure === null) return false;
     if (job.mediaDeletedAt !== null) return "media_gone";
     const event = { actor: `user:${by}`, now: clock.now(), note: `retry: ${job.failure.stage}` };
+    const lead = this.#lead(job, by);
     switch (job.failure.stage) {
       case "download":
       case "understanding":
         if (!store.moveJob(jobId, "failed", "understanding", event, { failure: null })) return false;
-        await this.#show(jobId, { text: M.receiptWorking(jobId) });
+        await this.#show(jobId, { text: `${lead}${M.receiptWorking(jobId)}` });
         this.#deps.track(this.begin(jobId));
         return true;
       case "preview":
         if (!store.moveJob(jobId, "failed", "preview_queued", event, { failure: null })) return false;
-        await this.#enqueued(jobId, "preview");
+        await this.#enqueued(jobId, "preview", lead);
         return true;
       case "final":
         if (!store.moveJob(jobId, "failed", "final_queued", event, { failure: null })) return false;
-        await this.#enqueued(jobId, "final");
+        await this.#enqueued(jobId, "final", lead);
         return true;
       case "delivery":
         // What already arrived is not sent again.
         if (!store.moveJob(jobId, "failed", "delivering", event, { failure: null })) return false;
-        await this.#show(jobId, { text: M.delivering(jobId) });
+        await this.#show(jobId, { text: `${lead}${M.delivering(jobId)}` });
         this.#deps.track(this.exclusive(jobId, () => this.#deliver(jobId)));
         return true;
       default:
@@ -1379,6 +1543,8 @@ export class JobEngine {
   /** Has the renderer read every file. Gives what Claude is told of each picture and clip. */
   async #inspect(job: JobRow, media: { rows: JobMediaRow[]; items: MediaItem[] }): Promise<MediaBrief[]> {
     const { store, renderer, config } = this.#deps;
+    // A request of text alone has nothing to be read.
+    if (media.items.length === 0) return [];
     const dir = jobDir(config.dataDir, job.id);
     const seen = await renderer.inspect(dir, media.items);
     const briefs: MediaBrief[] = [];
@@ -1591,8 +1757,11 @@ export class JobEngine {
 
   // ----- the preview
 
-  /** A render was asked for: the card says where the job stands, and the queue is told. */
-  async #enqueued(jobId: number, quality: Quality): Promise<void> {
+  /**
+   * A render was asked for: the card says where the job stands, and the queue is told.
+   * `lead` is said before it, when someone other than the owner asked.
+   */
+  async #enqueued(jobId: number, quality: Quality, lead = ""): Promise<void> {
     const { store, clock, config } = this.#deps;
     const say =
       quality === "preview"
@@ -1602,7 +1771,7 @@ export class JobEngine {
       const waits = this.#queue.running().length >= config.queueSlots;
       if (waits) this.#saidToWait.add(jobId);
       const text = waits ? say.queued(jobId, store.queuedAhead(jobId)) : say.working(jobId);
-      await this.#show(jobId, renderingCard(jobId, text));
+      await this.#show(jobId, renderingCard(jobId, `${lead}${text}`));
       // While its finals are made and sent, the job's card is its status message.
       if (quality === "final") {
         store.patchJob(

@@ -176,6 +176,8 @@ export const M = {
     `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\nأرسل الجواب في رسالة.`,
   chooseTemplate: (jobId: number): string => `الطلب #${jobId} · اختر القالب:`,
   cancelled: (jobId: number): string => `أُلغي الطلب #${jobId}.`,
+  /** Said before what follows when an admin acted on a colleague's request. */
+  byAdmin: "بطلب من أحد المشرفين:",
   stale: "هذا الزر لم يعد صالحاً.",
   notYours: "هذا الطلب لزميل آخر.",
   // `ai` is the name of the provider in use: "Claude" unless the settings name another.
