@@ -116,6 +116,8 @@ export interface OutputFacts {
   frames: number;
   videoCodec: string;
   profile: string;
+  /** The level the stream says it needs, times ten: 40 is level 4.0. */
+  level: number;
   pixFmt: string;
   colorSpace: string | undefined;
   /** Bits per second of the picture track. */
@@ -179,6 +181,7 @@ export async function probeOutput(file: string): Promise<OutputFacts> {
     frames: Number(video.nb_read_frames),
     videoCodec: String(video.codec_name),
     profile: String(video.profile),
+    level: Number(video.level),
     pixFmt: String(video.pix_fmt),
     colorSpace: video.color_space === undefined ? undefined : String(video.color_space),
     videoBitRate: Number(video.bit_rate),

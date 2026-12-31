@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { captureOverlay, frameFile, type OverlayFrames } from "../src/capture.ts";
-import { composeStill, composeVideo, type EncodeSettings, filterGraph } from "../src/compose.ts";
+import { composeStill, composeVideo, type EncodeSettings, filterGraph, h264Level } from "../src/compose.ts";
 import { MediaError, type PreparedVideo } from "../src/media.ts";
 import type { VideoSlot } from "../src/page.ts";
 import type { RenderDeps } from "../src/render-image.ts";
@@ -334,6 +334,45 @@ describe("a limit on the file's size", () => {
     }
     const long = await compose(wide, frames, { maxBytes: 1999 * 1024 * 1024 });
     expect(long.limited).toBe(false);
+  });
+
+  it("spends what the limit allows when the clip needs more than that", async () => {
+    // Noise needs far more than any limit gives: under a wide limit the file must come out
+    // just under it, not far below.
+    const free = await compose(noisy, noise, { slot: { fit: "cover" } });
+    const maxBytes = Math.max(12_500_000, Math.round(free.bytes * 0.6));
+    expect(free.bytes).toBeGreaterThan(maxBytes);
+    const held = await compose(noisy, noise, { slot: { fit: "cover" }, maxBytes });
+    expect(held.bytes).toBeLessThanOrEqual(maxBytes);
+    expect(held.bytes).toBeGreaterThan(maxBytes * 0.7);
+    expect(held.limited).toBe(true);
+  });
+
+  it("says the level its picture needs, whatever the limit and the scale", async () => {
+    // 1080x1080 at 30 frames a second is level 3.2; twice the size is level 5.0.
+    expect((await probeOutput((await compose(wide, frames)).out)).level).toBe(32);
+    const wideLimit = await compose(wide, frames, { maxBytes: 1999 * 1024 * 1024 });
+    expect((await probeOutput(wideLimit.out)).level).toBe(32);
+
+    const short = await clip({ seconds: 1, width: 640, height: 360 });
+    const doubled = await layer(short, short.fps, 2);
+    expect([doubled.width, doubled.height]).toEqual([2160, 2160]);
+    // A limit that allows 250 Mbit/s: more than level 5.0 says a stream may spend.
+    const done = await compose(short, doubled, { maxBytes: 41_500_000 });
+    expect(done.limited).toBe(false);
+    expect((await probeOutput(done.out)).level).toBe(50);
+  });
+
+  it("knows the level of the sizes the bot writes", () => {
+    const at = (rate: number) => ({ num: rate, den: 1 });
+    expect(h264Level(540, 960, at(30))).toBe("3.1");
+    expect(h264Level(1080, 1350, at(30))).toBe("4.0");
+    expect(h264Level(1080, 1920, at(30))).toBe("4.0");
+    expect(h264Level(1920, 1080, { num: 60_000, den: 1001 })).toBe("4.2");
+    expect(h264Level(2160, 3840, at(30))).toBe("5.1");
+    expect(h264Level(3840, 2160, at(60))).toBe("5.2");
+    expect(h264Level(7680, 4320, at(60))).toBe("6.1");
+    expect(h264Level(16_000, 9000, at(60))).toBeUndefined();
   });
 
   it("refuses a limit that leaves the picture nothing", async () => {

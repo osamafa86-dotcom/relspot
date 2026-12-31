@@ -29,14 +29,47 @@ const LEAST_VIDEO_BPS = 200_000;
 const TIGHT_VIDEO_BPS = 2_000_000;
 /** Part of a size limit that is left for the container and for the encoder's misses. */
 const HEADROOM = 0.94;
-/**
- * Bits for each pixel of each frame that no encode at these qualities spends. A size limit
- * that allows more than this is no limit on the encoder: it would only raise the level the
- * file claims to need, and above 2 Gbit/s the encoder refuses the number.
- */
-const FREE_BITS_PER_PIXEL = 0.5;
-/** The highest rate the encoder takes as a limit. */
+/** The highest number the encoder takes for a rate or for a buffer: above it, it refuses. */
 const MOST_RATE_BPS = 2_000_000_000;
+/**
+ * H.264's levels from 3.0 up: the largest frame in macroblocks, and the most macroblocks a
+ * second. Level 4.1 is left out: it differs from 4.0 only in the rate a stream may spend.
+ */
+const LEVELS: readonly (readonly [name: string, frame: number, aSecond: number])[] = [
+  ["3.0", 1620, 40_500],
+  ["3.1", 3600, 108_000],
+  ["3.2", 5120, 216_000],
+  ["4.0", 8192, 245_760],
+  ["4.2", 8704, 522_240],
+  ["5.0", 22_080, 589_824],
+  ["5.1", 36_864, 983_040],
+  ["5.2", 36_864, 2_073_600],
+  ["6.0", 139_264, 4_177_920],
+  ["6.1", 139_264, 8_355_840],
+  ["6.2", 139_264, 16_711_680],
+];
+
+/**
+ * The lowest level a picture of this size and rate needs. It is said to the encoder, which
+ * would otherwise raise the level with the size limit it is given: a file allowed 2000 MB
+ * would claim the highest level there is, and a phone's decoder may refuse it. The encoder
+ * keeps as many reference frames as the level allows. Undefined for a picture beyond the
+ * last level: the encoder then decides.
+ */
+export function h264Level(
+  width: number,
+  height: number,
+  fps: { num: number; den: number },
+): string | undefined {
+  const across = Math.ceil(width / 16);
+  const down = Math.ceil(height / 16);
+  const frame = across * down;
+  const aSecond = (frame * fps.num) / fps.den;
+  return LEVELS.find(
+    ([, most, mostASecond]) =>
+      frame <= most && aSecond <= mostASecond && Math.max(across, down) <= Math.sqrt(8 * most),
+  )?.[0];
+}
 
 const SCALER = "lanczos+accurate_rnd+full_chroma_int";
 const rate = (fps: { num: number; den: number }): string => `${fps.num}/${fps.den}`;
@@ -351,6 +384,8 @@ export async function composeVideo(input: {
     ...(audio ? { audio } : {}),
   });
 
+  // The frames are the output's size already; the picture is written with even sides.
+  const level = h264Level(even(frames.width), even(frames.height), fps);
   const partial = `${input.out}.partial`;
   const encode = (limit: number | undefined): Promise<unknown> =>
     runFfmpeg(
@@ -395,13 +430,14 @@ export async function composeVideo(input: {
         String(Math.max(1, Math.round((2 * fps.num) / fps.den))),
         "-threads",
         String(settings.threads),
+        ...(level ? ["-level:v", level] : []),
         ...(limit === undefined
           ? []
           : [
-              "-maxrate",
-              String(Math.floor(limit)),
-              "-bufsize",
-              String(Math.max(1, Math.floor(limit * buffer))),
+              "-maxrate:v",
+              String(Math.floor(Math.min(limit, MOST_RATE_BPS))),
+              "-bufsize:v",
+              String(Math.max(1, Math.floor(Math.min(limit, MOST_RATE_BPS) * buffer))),
             ]),
         "-colorspace",
         "bt709",
@@ -427,20 +463,15 @@ export async function composeVideo(input: {
       { ...run, durationSec, ...(input.onProgress ? { onProgress: input.onProgress } : {}) },
     );
 
-  // A limit far above what the picture can spend is left to the check after the encode.
-  const allowed = maxrate;
-  const even = (side: number): number => Math.floor((side * frames.scale) / 2) * 2;
-  const free = (even(frames.width) * even(frames.height) * FREE_BITS_PER_PIXEL * fps.num) / fps.den;
-  if (maxrate !== undefined && maxrate >= free) maxrate = undefined;
-
   try {
     await encode(maxrate);
     let bytes = (await stat(partial)).size;
-    if (input.maxBytes !== undefined && allowed !== undefined && bytes > input.maxBytes) {
-      // The encoder overran its rate, or spent more than was thought possible when it was
-      // left free. Once more, lower by as much as it overran.
-      const from = Math.min(maxrate ?? allowed, MOST_RATE_BPS, (bytes * 8) / durationSec);
-      maxrate = Math.max(LEAST_VIDEO_BPS / 2, from * (input.maxBytes / bytes) * 0.92);
+    if (input.maxBytes !== undefined && maxrate !== undefined && bytes > input.maxBytes) {
+      // The encoder overran its rate. Once more, lower by as much as it overran.
+      maxrate = Math.max(
+        LEAST_VIDEO_BPS / 2,
+        Math.min(maxrate, MOST_RATE_BPS) * (input.maxBytes / bytes) * 0.92,
+      );
       await encode(maxrate);
       bytes = (await stat(partial)).size;
       if (bytes > input.maxBytes) {
