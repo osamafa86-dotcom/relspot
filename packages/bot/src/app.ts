@@ -13,7 +13,7 @@ import { publishCommands, registerCommands } from "./commands.ts";
 import type { BotConfig } from "./config.ts";
 import { JobEngine } from "./engine.ts";
 import { startHeartbeat } from "./heartbeat.ts";
-import { registerIntake } from "./intake.ts";
+import { type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import type { RendererPort } from "./renderer-port.ts";
@@ -45,6 +45,8 @@ export interface App {
   bot: Bot;
   /** What carries the jobs: for what has no message or button of its own. */
   engine: JobEngine;
+  /** What takes pictures, clips and their texts in. */
+  intake: Intake;
   /** Takes up what the last run left unfinished, then begins receiving updates. Resolves once the bot is listening. */
   start(): Promise<void>;
   /**
@@ -333,6 +335,7 @@ export function createApp(deps: AppDeps): App {
   return {
     bot,
     engine,
+    intake,
     track,
     settled,
     failed,

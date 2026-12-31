@@ -586,7 +586,13 @@ export class JobEngine {
   async showTemplates(jobId: number): Promise<boolean> {
     const state = this.#deps.store.getJob(jobId)?.state;
     if (state !== "proposed" && state !== "preview_ready") return false;
-    await this.#show(jobId, templateMenu(jobId, this.#manifests()));
+    await this.#show(
+      jobId,
+      templateMenu(
+        jobId,
+        this.#manifests().filter((manifest) => this.#suits(jobId, manifest)),
+      ),
+    );
     return true;
   }
 
@@ -609,10 +615,16 @@ export class JobEngine {
     return true;
   }
 
+  /** A request of text alone can be made only in a template that needs no picture. */
+  #suits(jobId: number, manifest: TemplateManifest): boolean {
+    return this.#deps.store.listMedia(jobId).length > 0 || manifest.media.every((slot) => slot.min === 0);
+  }
+
   /** The editor chose the template: Claude fills that one. */
   async chooseTemplate(jobId: number, templateId: string, by: number): Promise<boolean> {
     const { store, clock } = this.#deps;
-    if (!this.#manifests().some((manifest) => manifest.id === templateId)) return false;
+    const chosen = this.#manifests().find((manifest) => manifest.id === templateId);
+    if (chosen === undefined || !this.#suits(jobId, chosen)) return false;
     const moved = store.moveJob(
       jobId,
       ["proposed", "preview_ready"],

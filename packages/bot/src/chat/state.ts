@@ -83,6 +83,10 @@ const PHRASES: Record<JobState, string> = {
   expired: "expired: its text never came",
 };
 
+/** Where a job stands, in the words the model is told it in. */
+export const phraseOf = (job: JobRow): string =>
+  job.state === "collecting" && job.editorText === "" ? "waiting for its text" : PHRASES[job.state];
+
 const cut = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most)}…` : text);
 
 /** What the engine would accept for a job now, whoever asks. */
@@ -161,7 +165,7 @@ export function chatState(
     if (awaited?.jobId === job.id && awaited.kind !== "answer") can.push("withdraw");
     return {
       id: job.id,
-      state: takesText ? "waiting for its text" : PHRASES[job.state],
+      state: phraseOf(job),
       can,
       created: minuteIn(job.createdAt, config.timeZone),
       text: cut(job.editorText, TEXT_SHOWN),
