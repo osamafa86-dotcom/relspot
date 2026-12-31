@@ -61,7 +61,7 @@ import {
   storedManifest,
 } from "./designing.ts";
 import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
-import { ANONYMOUS_ADMIN } from "./groups.ts";
+import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
@@ -557,12 +557,7 @@ export class JobEngine {
    */
   #lead(job: JobRow, by: number): string {
     if (by === job.ownerId) return "";
-    return `${isGroup(job.chatId) ? M.byMember(this.#name(by)) : M.byAdmin}\n`;
-  }
-
-  #name(userId: number): string {
-    if (userId === ANONYMOUS_ADMIN) return M.hiddenAdmin;
-    return this.#deps.store.personName(userId) ?? M.someone;
+    return `${isGroup(job.chatId) ? M.byMember(memberName(this.#deps.store, by)) : M.byAdmin}\n`;
   }
 
   /** Sends a message about the job to where the job is. */
@@ -587,7 +582,7 @@ export class JobEngine {
     const { store } = this.#deps;
     let asked: { message_id: number };
     if (isGroup(job.chatId)) {
-      const name = this.#name(by);
+      const name = memberName(this.#deps.store, by);
       asked = await this.#tell(job, M.toPerson(name, text), {
         ...extra,
         ...(by === ANONYMOUS_ADMIN
@@ -3012,7 +3007,7 @@ export class JobEngine {
       .filter((event) => event.from === "preview_ready" && event.to === "final_queued")
       .at(-1);
     const id = Number(/^user:(\d+)$/.exec(approval?.actor ?? "")?.[1]);
-    return Number.isNaN(id) ? undefined : this.#name(id);
+    return Number.isNaN(id) ? undefined : memberName(this.#deps.store, id);
   }
 
   /** Starts writing the job's platform texts. The work never rejects: a failure is texts that are not complete. */

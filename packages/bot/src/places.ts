@@ -59,6 +59,10 @@ export function addressOf(job: Place & { replyTo: number | null }): Address {
   };
 }
 
+/** The same place, without answering a message again: for what follows the first message of an answer. */
+export const threadAlone = (address: Address): Address =>
+  address.message_thread_id === undefined ? {} : { message_thread_id: address.message_thread_id };
+
 /** Answers the message or the press at hand: in a group as a reply to it, so that it is seen whom it is for. */
 export function answerIn(
   ctx: Context,

@@ -3,13 +3,18 @@ import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import { B, M } from "./messages.ts";
 import { answerIn, isGroup, type Place, threadOf, whereOf } from "./places.ts";
-import type { GroupRow } from "./store/store.ts";
+import type { GroupRow, Store } from "./store/store.ts";
 
 /**
  * Who Telegram names as the writer when an administrator of a group hides who they are. Which
  * person it is cannot be known.
  */
 export const ANONYMOUS_ADMIN = 1087968824;
+/** What a person of a group is called before the others. */
+export function memberName(store: Pick<Store, "personName">, userId: number): string {
+  return userId === ANONYMOUS_ADMIN ? M.hiddenAdmin : (store.personName(userId) ?? M.someone);
+}
+
 /** Telegram shows this many buttons under one message, and the last two are no styles. */
 const STYLES_OFFERED = 98;
 

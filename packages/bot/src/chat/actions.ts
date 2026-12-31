@@ -7,10 +7,11 @@ import { misfit } from "../draft.ts";
 import type { JobEngine, Said } from "../engine.ts";
 import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
+import { addressOf, isGroup, type Place, whereOf } from "../places.ts";
 import type { JobRow } from "../store/store.ts";
 import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
 import { askDeleteTemplate } from "../template-actions.ts";
-import { phraseOf } from "./state.ts";
+import { groupTitle, phraseOf } from "./state.ts";
 
 /** What an action is carried out with: the operations the buttons and the commands use. */
 export interface ActionOps {
@@ -19,35 +20,46 @@ export interface ActionOps {
   api: Api;
 }
 
-/** The message a turn answers, as far as an action needs it. */
 /** Approved, and its finished files not yet with the person. */
 const APPROVED: readonly JobState[] = ["final_queued", "rendering_final", "delivering"];
+
+/** On its way to a preview, which in a group nobody has to ask for. */
+const ON_THE_WAY: readonly JobState[] = ["understanding", "editing", "preview_queued", "previewing"];
 
 /** Why a turn's waits were ended when the bot itself is stopping, and not because the person wrote again. */
 export const STOPPED = "stopped";
 
+/** The message a turn answers, as far as an action needs it. */
 export interface TurnContext {
   chatId: number;
+  /** The topic of a group it was written in. */
+  threadId?: number;
   by: number;
+  /** The message itself: in a group what is made or shown for it answers it. */
+  messageId?: number;
   /** The person's message, word for word. */
   said: string;
   /** Its length as it arrived: a long one may be the first part of a longer text. */
   rawLength: number;
-  /** The previews the speaker had been shown when the message arrived: request → revision. */
+  /** The previews the speaker had before them when the message arrived: request → revision. */
   shown: Map<number, number>;
-  /** The message of the bot's that the person's message replies to. */
+  /** The message that the person's message replies to. */
   repliedTo?: number;
   /** Fires when the chat's next message arrives: a wait ends. */
   hurry: AbortSignal;
 }
 
-type Deps = Pick<AppDeps, "config" | "store" | "renderer" | "log">;
+type Deps = Pick<AppDeps, "config" | "store" | "clock" | "renderer" | "log">;
 
-/** The previews this person has before them now: the newest one of each request that waits at its preview. */
-export function shownPreviews(deps: Pick<AppDeps, "store">, by: number): Map<number, number> {
+/**
+ * The previews this person has before them now: the newest one of each request that waits at
+ * its preview. In a group they see those of the place, whoever sent the request.
+ */
+export function shownPreviews(deps: Pick<AppDeps, "store">, by: number, place?: Place): Map<number, number> {
   const { store } = deps;
   const shown = new Map<number, number>();
-  for (const job of store.listJobs({ ownerId: by, states: ["preview_ready"] })) {
+  const whose = place !== undefined && isGroup(place.chatId) ? { place } : { ownerId: by };
+  for (const job of store.listJobs({ ...whose, states: ["preview_ready"] })) {
     const sent = store.messagesOf(job.id, "preview").some((message) => message.rev === job.specRev);
     if (sent) shown.set(job.id, job.specRev);
   }
@@ -66,7 +78,8 @@ const isRefusal = (found: JobRow | ChatDone): found is ChatDone => "result" in f
 /**
  * Carries out one action for this speaker, through the operations the buttons use and
  * under their rules: a request is its owner's, and an admin may call a colleague's off or
- * try it again. It never throws for a refusal: the result says, for the model, what
+ * try it again; in a group the requests of the place are everyone's there, and no others are
+ * reached from it. It never throws for a refusal: the result says, for the model, what
  * happened and what the chat shows now, or why nothing was done.
  */
 export async function runAction(
@@ -76,7 +89,15 @@ export async function runAction(
   turn: TurnContext,
 ): Promise<ChatDone> {
   try {
-    return await carryOut(deps, ops, action, turn);
+    const done = await carryOut(deps, ops, action, turn);
+    const job = done.done && done.jobId !== null ? deps.store.getJob(done.jobId) : undefined;
+    // From their private chat a person reaches what they sent in a group; it goes on over there.
+    return job !== undefined && isGroup(job.chatId) && job.chatId !== turn.chatId
+      ? {
+          ...done,
+          result: `${done.result} This request is in the group «${groupTitle(deps.store, job)}»: what the bot posts about it appears there, not in this chat.`,
+        }
+      : done;
   } catch (error) {
     deps.log.error("an action of a conversation failed", { do: action.do, jobId: action.jobId, error });
     return {
@@ -95,8 +116,13 @@ async function carryOut(
   action: ChatAction,
   turn: TurnContext,
 ): Promise<ChatDone> {
-  const { config, store, renderer } = deps;
+  const { config, store, clock, renderer } = deps;
   const { engine } = ops;
+  const inGroup = isGroup(turn.chatId);
+  const threadId = turn.threadId ?? 0;
+  const where = whereOf({ id: turn.chatId }, threadId, turn.by);
+  /** What the bot posts of a request once it is understood: a group is shown the design itself. */
+  const comes = (job: Place): string => (isGroup(job.chatId) ? "preview" : "proposal");
   const admin = config.adminIds.includes(turn.by);
   const text = action.text?.trim() ?? "";
   const templateId = action.templateId?.trim() ?? "";
@@ -123,6 +149,11 @@ async function carryOut(
   const owned = (jobId: number | null = action.jobId): JobRow | ChatDone => {
     if (jobId === null) return no("This action needs the number of a request, in `jobId`.");
     const job = store.getJob(jobId);
+    if (inGroup) {
+      return job !== undefined && job.chatId === turn.chatId && job.threadId === threadId
+        ? job
+        : no(`There is no request #${jobId} in this group.`, jobId);
+    }
     const mine = job?.ownerId === turn.by;
     // A colleague's request is not spoken of to someone who could do nothing with it.
     if (job === undefined || (!mine && !admin)) {
@@ -193,6 +224,14 @@ async function carryOut(
     }
   };
 
+  /** Who else is told of what was done to a request that is not the speaker's. */
+  const told = (job: JobRow): string => {
+    if (job.ownerId === turn.by) return "";
+    return isGroup(job.chatId)
+      ? " The bot says in the group who did it."
+      : " Its owner's chat says that an admin did it.";
+  };
+
   const templatesLine = (): string =>
     `The templates are: ${renderer
       .templates()
@@ -201,8 +240,11 @@ async function carryOut(
 
   switch (action.do) {
     case "start": {
-      const waiting = store.findCollecting(turn.chatId);
-      if (waiting === undefined || waiting.ownerId !== turn.by) {
+      // In a group a colleague's request is named by its number.
+      const named = inGroup && action.jobId !== null ? owned() : undefined;
+      if (named !== undefined && isRefusal(named)) return named;
+      const waiting = named?.state === "collecting" ? named : store.findCollecting(where);
+      if (waiting === undefined || (!inGroup && waiting.ownerId !== turn.by)) {
         return no(
           "No request is waiting for its text in this chat. A post made of words alone is begun with `create`.",
         );
@@ -211,7 +253,7 @@ async function carryOut(
         return no(`Request #${action.jobId} is not waiting for its text; request #${waiting.id} is.`);
       }
       // The whole message, word for word: what the model wrote in `text` is not used.
-      if (!(await ops.giveText(turn.chatId, turn.said, turn.rawLength))) {
+      if (!(await ops.giveText(where, turn.said, turn.rawLength, inGroup ? waiting.id : undefined))) {
         return no(
           `Request #${waiting.id} takes no text any more: its pictures waited too long. They have to be sent again.`,
           waiting.id,
@@ -223,7 +265,7 @@ async function carryOut(
             waiting.id,
           )
         : yes(
-            `Request #${waiting.id} began with the person's message as its text, word for word. The bot is preparing its proposal and posts it.`,
+            `Request #${waiting.id} began with the person's message as its text, word for word. The bot is preparing its ${comes(waiting)} and posts it.`,
             waiting.id,
           );
     }
@@ -231,25 +273,34 @@ async function carryOut(
     case "create": {
       const made = await engine.fromText(
         turn.by,
-        turn.chatId,
+        where,
         text,
         templateId === "" ? undefined : templateId,
+        inGroup ? turn.messageId : undefined,
       );
+      // Nobody named a template: the one that does not do is the group's.
+      const groups = inGroup && templateId === "";
       switch (made) {
         case "empty":
           return no("`text` must hold the post's content, as the person gave it.", null);
         case "no_template":
+          if (groups) {
+            return no(
+              `The style of this group was deleted since the group was linked to it. Nothing was made. An admin of the bot chooses another with the /link command; until then a template can be named. ${templatesLine()}`,
+              null,
+            );
+          }
           return no(`There is no template "${templateId}". ${templatesLine()}`, null);
         case "needs_picture":
           return no(
-            `The template "${templateId}" cannot do without a picture: the person sends a picture or a clip first, or another template is used (one whose needsPicture is false).`,
+            `${groups ? "The style of this group" : `The template "${templateId}"`} cannot do without a picture: the person sends a picture or a clip first, or another template is used (one whose needsPicture is false).`,
             null,
           );
         case "no_room":
           return no("The bot's disk has no room for a new request right now. Nothing was made.", null);
         default:
           return yes(
-            `Request #${made} was made from the text. The bot posted that it is working on it, and posts its proposal next.`,
+            `Request #${made} was made from the text. The bot posted that it is working on it, and posts its ${inGroup ? "preview next, by itself" : "proposal next"}.`,
             made,
           );
       }
@@ -258,6 +309,11 @@ async function carryOut(
     case "go": {
       const job = owned();
       if (isRefusal(job)) return job;
+      if (isGroup(job.chatId) && ON_THE_WAY.includes(job.state)) {
+        return yes(
+          `Nothing had to be done for this: in a group the preview of request #${job.id} is drawn and posted by itself, and it is on its way.`,
+        );
+      }
       const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       return (await engine.go(job.id, turn.by))
@@ -278,9 +334,11 @@ async function carryOut(
         );
       }
       // The button under an older preview approves nothing, and neither does a reply to it.
-      const answered = store
-        .messagesOf(job.id, "preview")
-        .find((message) => message.messageId === turn.repliedTo);
+      // Messages are numbered chat by chat: a request of a group has none of a private chat's.
+      const answered =
+        job.chatId === turn.chatId
+          ? store.messagesOf(job.id, "preview").find((message) => message.messageId === turn.repliedTo)
+          : undefined;
       if (answered !== undefined && answered.rev !== rev) {
         return no(
           `The person replied to an older preview of request #${job.id}; a newer one has replaced it, and only the newest can be approved. Nothing was approved. Ask whether they mean the newest preview; if they want the older design back, that is a change (edit).`,
@@ -318,9 +376,9 @@ async function carryOut(
       const job = owned();
       if (isRefusal(job)) return job;
       if (text === "") return no("`text` must hold the person's answer.");
-      return (await engine.answer(job.id, text))
+      return (await engine.answer(job.id, text, turn.by))
         ? yes(
-            `The answer was passed on to request #${job.id}. The bot is preparing its proposal and posts it.`,
+            `The answer was passed on to request #${job.id}. The bot is preparing its ${comes(job)} and posts it.`,
           )
         : no(`Request #${job.id} is not waiting for an answer. ${stands(job.id)}`);
     }
@@ -349,7 +407,7 @@ async function carryOut(
       }
       return (await engine.chooseTemplate(job.id, templateId, turn.by))
         ? yes(
-            `Request #${job.id} is being made again in the template "${chosen.manifest.name}". The bot posts the new proposal.`,
+            `Request #${job.id} is being made again in the template "${chosen.manifest.name}". The bot posts the new ${comes(job)}.`,
           )
         : no(`Another template cannot be chosen for request #${job.id} now. ${stands(job.id)}`);
     }
@@ -360,7 +418,7 @@ async function carryOut(
       const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       if (text === "") {
-        return (await engine.askStyle(job.id))
+        return (await engine.askStyle(job.id, turn.by))
           ? yes(
               `The bot asked the person to describe the look they want for request #${job.id}, in words or with a reference picture. Their next message is taken as that description.`,
             )
@@ -391,7 +449,7 @@ async function carryOut(
       if (isRefusal(ready)) return ready;
       const noLook = `Request #${job.id} has no look of its own waiting to be saved: only a delivered request whose design was made for it alone can become a template. ${stands(job.id)}`;
       if (text === "") {
-        return (await engine.askTemplateName(job.id))
+        return (await engine.askTemplateName(job.id, turn.by))
           ? yes(`The bot asked the person for the template's name. Their next message is taken as the name.`)
           : no(noLook);
       }
@@ -426,8 +484,7 @@ async function carryOut(
         now !== undefined && engine.reopenable(now)
           ? "It can be opened again (reopen) for as long as its files are kept."
           : "It cannot be opened again: the material would have to be sent anew.";
-      const told = job.ownerId === turn.by ? "" : " Its owner's chat says that an admin did it.";
-      return yes(`Request #${job.id} was called off.${told} ${again}`);
+      return yes(`Request #${job.id} was called off.${told(job)} ${again}`);
     }
 
     case "retry": {
@@ -435,8 +492,7 @@ async function carryOut(
       if (isRefusal(job)) return job;
       const outcome = await engine.retry(job.id, turn.by);
       if (outcome === true) {
-        const told = job.ownerId === turn.by ? "" : " Its owner's chat says that an admin did it.";
-        return yes(`Request #${job.id} is being tried again from where it failed.${told}`);
+        return yes(`Request #${job.id} is being tried again from where it failed.${told(job)}`);
       }
       if (outcome === "media_gone") {
         return no(
@@ -476,9 +532,9 @@ async function carryOut(
     }
 
     case "withdraw": {
-      const awaited = store.awaiting(turn.chatId);
-      const jobId = action.jobId ?? awaited?.jobId ?? store.findCollecting(turn.chatId)?.id ?? null;
-      if (jobId === null) return no("The bot is waiting for nothing from this chat.");
+      const awaited = store.awaiting(where, inGroup ? clock.now() - config.pendingTextMs : 0);
+      const jobId = action.jobId ?? awaited?.jobId ?? store.findCollecting(where)?.id ?? null;
+      if (jobId === null) return no("The bot is waiting for nothing from this person.");
       const job = owned(jobId);
       if (isRefusal(job)) return job;
       if (awaited?.jobId === jobId) {
@@ -488,7 +544,7 @@ async function carryOut(
             jobId,
           );
         }
-        if (await engine.withdraw(jobId)) {
+        if (await engine.withdraw(jobId, turn.by)) {
           return yes(
             `The bot no longer waits for ${WAITS[awaited.kind]} for request #${jobId}. Nothing else changed.`,
             jobId,
@@ -501,11 +557,16 @@ async function carryOut(
           jobId,
         );
       }
-      return no(`The bot is waiting for nothing from this chat for request #${jobId}.`, jobId);
+      return no(`The bot is waiting for nothing from this person for request #${jobId}.`, jobId);
     }
 
     case "templates": {
-      const count = await sendTemplates(ops.api, turn.chatId, renderer);
+      const count = await sendTemplates(
+        ops.api,
+        turn.chatId,
+        renderer,
+        addressOf({ chatId: turn.chatId, threadId, replyTo: turn.messageId ?? null }),
+      );
       return count > 0
         ? yes(
             `The bot sent the sample pictures of ${count} templates, each with its name and what it is for.`,
@@ -515,6 +576,12 @@ async function carryOut(
     }
 
     case "delete_template": {
+      if (inGroup) {
+        return no(
+          "A template is deleted by an admin in their private chat with the bot, not in a group. Nothing was shown and nothing deleted.",
+          null,
+        );
+      }
       if (!admin) {
         return no(
           "Only an admin can delete a template of the team. Nothing was shown and nothing deleted.",

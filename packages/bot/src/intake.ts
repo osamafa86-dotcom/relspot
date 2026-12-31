@@ -526,11 +526,13 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   const captionOf = (ctx: Context, msg: Message): string => spoken(ctx, msg, msg.caption ?? "");
 
-  /** In a group: the gathering request whose message this one answers, whoever sent its picture. */
+  /** In a group: the gathering request whose message or picture this one answers, whoever sent it. */
   function repliedRequest(msg: Message): number | undefined {
     const replied = isGroup(msg.chat.id) ? answered(msg) : undefined;
     if (replied === undefined) return undefined;
-    const jobId = store.jobOfMessage(msg.chat.id, replied.message_id)?.jobId;
+    const jobId =
+      store.jobOfMessage(msg.chat.id, replied.message_id)?.jobId ??
+      store.jobOfMedia(msg.chat.id, replied.message_id);
     return jobId !== undefined && store.getJob(jobId)?.state === "collecting" ? jobId : undefined;
   }
 

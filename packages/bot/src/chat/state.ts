@@ -2,12 +2,19 @@ import type { AppDeps } from "../app.ts";
 import { minuteIn } from "../claude/prompts.ts";
 import type { ChatDo } from "../claude/schemas.ts";
 import type { JobEngine, JobView } from "../engine.ts";
+import { ANONYMOUS_ADMIN, memberName } from "../groups.ts";
 import { FINISHED, JOB_STATES, type JobState, QUEUED } from "../job-states.ts";
+import { M } from "../messages.ts";
+import { isGroup, type Place, whereOf } from "../places.ts";
 import type { JobRow, MessageRole } from "../store/store.ts";
 
-/** One request of the speaker's, as the model is told of it. A part is left out when it has nothing to say. */
+/** One request, of the speaker's or, in a group, of whoever sent it, as the model is told of it. A part is left out when it has nothing to say. */
 export interface RequestState {
   id: number;
+  /** In a group: who sent it. */
+  owner?: string;
+  /** In a private chat: the group it was sent in, where all that is said of it appears. */
+  in?: string;
   /** Where it stands, in words. */
   state: string;
   /** What can be done with it right now. */
@@ -33,14 +40,21 @@ export interface ChatState {
   /** The time on the team's clock, with the day and the zone. */
   now: string;
   editor: { name: string; admin: boolean };
+  /** The group the conversation is in, and the template its requests are made in; null: the bot chooses. */
+  group?: { title: string; topic?: string; style: { id: string; name: string } | null };
   /** What the chat's next message is taken for, when the bot waits for one. */
   waitingFor?: { what: "text" | "answer" | "style" | "name" | "edit"; jobId: number };
-  /** The bot's message the person replied to, when it belongs to a request. */
-  repliesTo?: { jobId: number; message: MessageRole; newestPreview: boolean };
-  /** The speaker's requests: every unfinished one, then the latest finished ones; newest first. */
+  /** The message the person replied to, when it belongs to a request. "material": a picture or clip of it. */
+  repliesTo?: { jobId: number; message: MessageRole | "material"; newestPreview: boolean };
+  /** In a group: a person's message that this one replies to. */
+  quoted?: { by: string; text: string };
+  /**
+   * The speaker's requests, or in a group those of the place, whoever sent them: every
+   * unfinished one, then the latest finished ones; newest first.
+   */
   requests: RequestState[];
   /** For an admin: colleagues' requests that are under way or failed. `can` is cancel and retry at most. */
-  team?: { id: number; owner: string; state: string; can: ChatDo[] }[];
+  team?: { id: number; owner: string; in?: string; state: string; can: ChatDo[] }[];
   templates: {
     id: string;
     name: string;
@@ -128,27 +142,45 @@ function doable(job: JobRow, view: JobView): ChatDo[] {
   }
 }
 
+/** What the group a request was sent in is called, with its topic. */
+export function groupTitle(store: Pick<AppDeps["store"], "groupOf">, place: Place): string {
+  const link = store.groupOf(place);
+  if (link === undefined) return "a group the bot no longer serves";
+  return link.topic === null ? link.title : `${link.title} · ${link.topic}`;
+}
+
 /**
- * Reads what a conversation's turn is told: the chat's wait, the speaker's requests with
- * what can be done to each, the templates, and for an admin where the colleagues' requests
- * stand. It changes nothing, and holds no text of anyone else's request.
+ * Reads what a conversation's turn is told: what is waited for from the speaker, their
+ * requests with what can be done to each, the templates, and for an admin where the
+ * colleagues' requests stand. In a group the requests are those of the place, whoever sent
+ * them, and nothing is told of any other. It changes nothing, and a private chat's state
+ * holds no text of anyone else's request.
  */
 export function chatState(
   deps: Pick<AppDeps, "config" | "store" | "clock" | "renderer">,
   engine: JobEngine,
-  at: { chatId: number; by: number; repliedTo?: number; voice: boolean },
+  at: {
+    chatId: number;
+    threadId?: number;
+    by: number;
+    repliedTo?: number;
+    quoted?: { by: string; text: string };
+    voice: boolean;
+  },
 ): ChatState {
   const { config, store, clock, renderer } = deps;
   const now = clock.now();
   const admin = config.adminIds.includes(at.by);
+  const inGroup = isGroup(at.chatId);
+  const place: Place = { chatId: at.chatId, threadId: at.threadId ?? 0 };
+  const where = whereOf({ id: at.chatId }, place.threadId, at.by);
 
-  // The chat's gathering request takes the next text unless that text is overdue.
-  const gathering = store.findCollecting(at.chatId);
-  const wantsText =
-    gathering !== undefined &&
-    gathering.editorText === "" &&
-    now - gathering.updatedAt <= config.pendingTextMs;
-  const awaited = store.awaiting(at.chatId);
+  // A gathering request takes a text unless that text is overdue.
+  const takesText = (job: JobRow): boolean =>
+    job.state === "collecting" && job.editorText === "" && now - job.updatedAt <= config.pendingTextMs;
+  const gathering = store.findCollecting(where);
+  const wantsText = gathering !== undefined && takesText(gathering);
+  const awaited = store.awaiting(where, inGroup ? now - config.pendingTextMs : 0);
   const waitingFor: ChatState["waitingFor"] =
     awaited !== undefined
       ? { what: awaited.kind, jobId: awaited.jobId }
@@ -161,12 +193,16 @@ export function chatState(
     const media = store.listMedia(job.id);
     const pictures = media.filter((item) => item.kind === "image").length;
     const clips = media.length - pictures;
-    const takesText = job.state === "collecting" && job.editorText === "";
     const can = doable(job, view);
-    if (takesText && waitingFor?.what === "text" && waitingFor.jobId === job.id) can.unshift("start");
+    // In a group a colleague can give the text too, by a reply.
+    if (takesText(job) && (inGroup || (waitingFor?.what === "text" && waitingFor.jobId === job.id))) {
+      can.unshift("start");
+    }
     if (awaited?.jobId === job.id && awaited.kind !== "answer") can.push("withdraw");
     return {
       id: job.id,
+      ...(inGroup ? { owner: memberName(store, job.ownerId) } : {}),
+      ...(!inGroup && isGroup(job.chatId) ? { in: groupTitle(store, job) } : {}),
       state: phraseOf(job),
       can,
       created: minuteIn(job.createdAt, config.timeZone),
@@ -190,36 +226,69 @@ export function chatState(
     };
   };
 
+  const whose = inGroup ? { place } : { ownerId: at.by };
   const requests = [
-    ...store.listJobs({ ownerId: at.by, states: UNFINISHED }),
-    ...store.listJobs({ ownerId: at.by, states: FINISHED, limit: FINISHED_SHOWN }),
+    ...store.listJobs({ ...whose, states: UNFINISHED }),
+    ...store.listJobs({ ...whose, states: FINISHED, limit: FINISHED_SHOWN }),
   ].map(describe);
 
-  const linked = at.repliedTo === undefined ? undefined : store.jobOfMessage(at.chatId, at.repliedTo);
+  const answers = (
+    messageId: number,
+  ): { jobId: number; role: MessageRole | "material"; rev: number } | undefined => {
+    const said = store.jobOfMessage(at.chatId, messageId);
+    if (said !== undefined) return said;
+    const jobId = store.jobOfMedia(at.chatId, messageId);
+    return jobId === undefined ? undefined : { jobId, role: "material", rev: 0 };
+  };
+  const linked = at.repliedTo === undefined ? undefined : answers(at.repliedTo);
   const replied = linked === undefined ? undefined : store.getJob(linked.jobId);
 
-  const team = admin
-    ? store
-        .listJobs({ states: [...UNFINISHED, "failed"] })
-        .filter((job) => job.ownerId !== at.by)
-        .slice(0, TEAM_SHOWN)
-        .map((job) => ({
-          id: job.id,
-          owner: store.getUser(job.ownerId)?.name ?? String(job.ownerId),
-          state: PHRASES[job.state],
-          // The rest is its owner's.
-          can: doable(job, engine.view(job))
-            .filter((act) => act === "cancel" || act === "retry")
-            .sort((a, b) => a.localeCompare(b)),
-        }))
-    : undefined;
+  const link = inGroup ? store.groupOf(place) : undefined;
+  const style = renderer.templates().find((template) => template.manifest.id === link?.templateId)?.manifest;
+
+  const team =
+    admin && !inGroup
+      ? store
+          .listJobs({ states: [...UNFINISHED, "failed"] })
+          .filter((job) => job.ownerId !== at.by)
+          .slice(0, TEAM_SHOWN)
+          .map((job) => ({
+            id: job.id,
+            owner:
+              job.ownerId === ANONYMOUS_ADMIN
+                ? M.hiddenAdmin
+                : (store.personName(job.ownerId) ?? String(job.ownerId)),
+            ...(isGroup(job.chatId) ? { in: groupTitle(store, job) } : {}),
+            state: PHRASES[job.state],
+            // The rest is its owner's.
+            can: doable(job, engine.view(job))
+              .filter((act) => act === "cancel" || act === "retry")
+              .sort((a, b) => a.localeCompare(b)),
+          }))
+      : undefined;
 
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: config.timeZone, weekday: "long" }).format(
     now,
   );
   return {
     now: `${minuteIn(now, config.timeZone)}, ${weekday} (${config.timeZone})`,
-    editor: { name: store.getUser(at.by)?.name ?? "", admin },
+    editor: { name: inGroup ? memberName(store, at.by) : (store.getUser(at.by)?.name ?? ""), admin },
+    ...(link === undefined
+      ? {}
+      : {
+          group: {
+            title: link.title,
+            ...(link.topic === null ? {} : { topic: link.topic }),
+            // A style that was deleted since keeps its number, so that nobody takes it for a choice of the bot's.
+            style:
+              link.templateId === null
+                ? null
+                : {
+                    id: link.templateId,
+                    name: style?.name ?? "deleted since: an admin chooses another with /link",
+                  },
+          },
+        }),
     ...(waitingFor === undefined ? {} : { waitingFor }),
     ...(linked === undefined || replied === undefined
       ? {}
@@ -233,6 +302,7 @@ export function chatState(
               linked.rev === replied.specRev,
           },
         }),
+    ...(at.quoted === undefined ? {} : { quoted: at.quoted }),
     requests,
     ...(team === undefined ? {} : { team }),
     templates: renderer.templates().map((template) => ({

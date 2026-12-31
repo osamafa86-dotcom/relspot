@@ -6,8 +6,10 @@ import type { Api, Context } from "grammy";
 import { shownPreviews } from "./chat/actions.ts";
 import { type Conversation, pieces } from "./chat/conversation.ts";
 import type { BotConfig } from "./config.ts";
+import { callsBot, itself } from "./groups.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { answerIn, isGroup, threadOf } from "./places.ts";
 import type { Store } from "./store/store.ts";
 import type { TelegramFiles } from "./telegram-files.ts";
 
@@ -161,7 +163,8 @@ export interface VoiceNote {
 /**
  * What a voice message goes through before it is a turn of the conversation: it is
  * fetched, written out by the service, shown to the editor as it was heard, and then
- * handled as if it had been typed. Nothing of the sound is kept.
+ * handled as if it had been typed. Nothing of the sound is kept. In a group, what someone said
+ * without speaking to the bot is shown only once the conversation has taken it for the bot's.
  */
 export function createListener(
   deps: { config: BotConfig; store: Store; log: Logger; track(work: Promise<unknown>): void },
@@ -210,17 +213,25 @@ export function createListener(
     const by = ctx.from?.id;
     if (chatId === undefined || by === undefined) return;
     // What the person had before them when they spoke: writing it out takes a while.
-    const shown = shownPreviews(deps, by);
+    const threadId = threadOf(ctx.msg);
+    const shown = shownPreviews(deps, by, { chatId, threadId });
+    const called =
+      !isGroup(chatId) ||
+      (ctx.message !== undefined && callsBot(ctx.message, itself(ctx), config.groupNames));
     if (ops.transcriber === undefined) {
-      await ops.api.sendMessage(chatId, M.voiceOff);
+      await answerIn(ctx, M.voiceOff);
       return;
     }
     if (note.seconds > config.voice.maxSeconds) {
-      await ops.api.sendMessage(chatId, M.voiceTooLong(config.voice.maxSeconds));
+      await answerIn(ctx, M.voiceTooLong(config.voice.maxSeconds));
       return;
     }
 
-    await ops.api.sendChatAction(chatId, "typing").catch(() => undefined);
+    if (called) {
+      await ops.api
+        .sendChatAction(chatId, "typing", threadId === 0 ? {} : { message_thread_id: threadId })
+        .catch(() => undefined);
+    }
     const file = path.join(dir, `${randomUUID()}.oga`);
     let heard: string;
     try {
@@ -240,16 +251,19 @@ export function createListener(
           ? { code: error.code, status: error.status, said: error.message }
           : { error }),
       });
-      await ops.api.sendMessage(chatId, failed(error));
+      await answerIn(ctx, failed(error));
       return;
     } finally {
       await rm(file, { force: true });
     }
     if (heard === "") {
-      await ops.api.sendMessage(chatId, M.voiceEmpty);
+      await answerIn(ctx, M.voiceEmpty);
       return;
     }
-    for (const piece of pieces(M.heard(heard))) await ops.api.sendMessage(chatId, piece);
-    ops.conversation.take(ctx, heard, "voice", heard.length, shown);
+    const echo = async (): Promise<void> => {
+      for (const piece of pieces(M.heard(heard))) await answerIn(ctx, piece);
+    };
+    if (called) await echo();
+    ops.conversation.take(ctx, heard, "voice", heard.length, { shown, ...(called ? {} : { echo }) });
   };
 }

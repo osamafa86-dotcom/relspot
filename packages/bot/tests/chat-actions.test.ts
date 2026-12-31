@@ -21,7 +21,13 @@ import {
 import { photo } from "./helpers/paths.ts";
 
 const quiet = createLogger({ secrets: [], write: () => {} });
-const deps = (t: TestApp) => ({ config: t.config, store: t.store, renderer: t.renderer, log: quiet });
+const deps = (t: TestApp) => ({
+  config: t.config,
+  store: t.store,
+  clock: t.clock,
+  renderer: t.renderer,
+  log: quiet,
+});
 
 /** Carries out one action as the conversation would: for this speaker, in their own chat. */
 function run(

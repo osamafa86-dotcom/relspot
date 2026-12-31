@@ -6,6 +6,7 @@ import type { JobEngine } from "./engine.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED } from "./job-states.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { type Address, addressOf, threadAlone, threadOf } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import type { JobRow } from "./store/store.ts";
 
@@ -65,11 +66,23 @@ export async function publishCommands(api: Api, adminIds: number[], log: Logger)
  * Shows the chat every template with its picture: those the bot ships with first, then
  * those the team saved. Gives how many there are; none is said in words.
  */
-export async function sendTemplates(api: Api, chatId: number, renderer: RendererPort): Promise<number> {
+export async function sendTemplates(
+  api: Api,
+  chatId: number,
+  renderer: RendererPort,
+  address: Address = {},
+): Promise<number> {
+  // Only the first of the messages answers the one that asked.
+  let next = address;
+  const place = (): Address => {
+    const here = next;
+    next = threadAlone(address);
+    return here;
+  };
   const listed = renderer.templates();
   const templates = [...listed.filter((t) => t.builtin), ...listed.filter((t) => !t.builtin)];
   if (templates.length === 0) {
-    await api.sendMessage(chatId, M.noTemplates);
+    await api.sendMessage(chatId, M.noTemplates, place());
     return 0;
   }
   const caption = (t: (typeof templates)[number]): string =>
@@ -79,18 +92,22 @@ export async function sendTemplates(api: Api, chatId: number, renderer: Renderer
     const group = pictured.slice(at, at + ALBUM);
     const [only] = group;
     if (group.length === 1 && only !== undefined) {
-      await api.sendPhoto(chatId, new InputFile(only.previewFile as string), { caption: caption(only) });
+      await api.sendPhoto(chatId, new InputFile(only.previewFile as string), {
+        ...place(),
+        caption: caption(only),
+      });
     } else {
       await api.sendMediaGroup(
         chatId,
         group.map((t) =>
           InputMediaBuilder.photo(new InputFile(t.previewFile as string), { caption: caption(t) }),
         ),
+        place(),
       );
     }
   }
   const plain = templates.filter((t) => t.previewFile === undefined);
-  if (plain.length > 0) await api.sendMessage(chatId, plain.map(caption).join("\n\n"));
+  if (plain.length > 0) await api.sendMessage(chatId, plain.map(caption).join("\n\n"), place());
   return templates.length;
 }
 
@@ -106,7 +123,16 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
   });
 
   bot.command("templates", async (ctx) => {
-    await sendTemplates(ctx.api, ctx.chat.id, renderer);
+    await sendTemplates(
+      ctx.api,
+      ctx.chat.id,
+      renderer,
+      addressOf({
+        chatId: ctx.chat.id,
+        threadId: threadOf(ctx.msg),
+        replyTo: ctx.msg?.message_id ?? null,
+      }),
+    );
   });
 
   bot.command("status", async (ctx) => {
