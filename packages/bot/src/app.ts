@@ -135,6 +135,22 @@ export function createApp(deps: AppDeps): App {
   };
   bot.api.config.use(reach);
 
+  // A group that is made a supergroup gets a new number. What was on its way to the old one is
+  // refused with the new number, and is sent there, once. A change to a message of the old chat
+  // is not: the new one does not have that message.
+  const follow: Transformer = async (prev, method, payload, signal) => {
+    const answer = await prev(method, payload, signal);
+    const to = answer.ok ? undefined : answer.parameters?.migrate_to_chat_id;
+    const from = (payload as { chat_id?: unknown } | undefined)?.chat_id;
+    if (to === undefined || typeof from !== "number") return answer;
+    moved(from, to);
+    if ("message_id" in payload || "message_ids" in payload) return answer;
+    // The message it answered has another number there, which nobody is told.
+    const { reply_parameters: _, ...rest } = payload as Record<string, unknown>;
+    return prev(method, { ...rest, chat_id: to } as typeof payload, signal);
+  };
+  bot.api.config.use(follow);
+
   const running = new Set<Promise<void>>();
   const track = (work: Promise<unknown>): void => {
     const watched: Promise<void> = work
@@ -148,6 +164,9 @@ export function createApp(deps: AppDeps): App {
   const settled = async (): Promise<void> => {
     while (running.size > 0) await Promise.all(running);
   };
+
+  /** What the bot holds of a group goes to the group's new number at once; showing it again takes its time. */
+  const moved = (from: number, to: number): void => track(engine.movedChat(from, to));
 
   // Once the bot is stopping, an update is left alone: Telegram was not told that it was
   // received, and delivers it again to the next run.
@@ -198,7 +217,7 @@ export function createApp(deps: AppDeps): App {
     store.setMeta(UPDATES_KEY, JSON.stringify(handled));
   });
 
-  registerGroups(bot, deps);
+  registerGroups(bot, deps, { moved, left: (chatId) => engine.leftChat(chatId) });
   registerAccess(bot, deps);
 
   bot.command(["start", "help"], (ctx) =>

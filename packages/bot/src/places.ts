@@ -1,4 +1,4 @@
-import type { Context } from "grammy";
+import { type Context, GrammyError } from "grammy";
 
 /**
  * Where something is said. A place is a chat and a topic of it; a seat is one person in a
@@ -41,6 +41,13 @@ export function whereIn(ctx: Context): Where | undefined {
   const { chat, from, msg } = ctx;
   return chat === undefined || from === undefined ? undefined : whereOf(chat, threadOf(msg), from.id);
 }
+
+/**
+ * The number a group has now, when Telegram refused something because it was made a
+ * supergroup: that gives a group a new number and closes the old one.
+ */
+export const movedTo = (error: unknown): number | undefined =>
+  error instanceof GrammyError ? error.parameters.migrate_to_chat_id : undefined;
 
 /** What a message carries to stand where it belongs. */
 export interface Address {

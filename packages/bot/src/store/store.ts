@@ -593,13 +593,24 @@ export class Store {
   }
 
   /** Jobs, newest first. */
-  listJobs(f: { ownerId?: number; place?: Place; states?: readonly JobState[]; limit?: number }): JobRow[] {
+  listJobs(f: {
+    ownerId?: number;
+    /** A whole chat, with all its topics. */
+    chatId?: number;
+    place?: Place;
+    states?: readonly JobState[];
+    limit?: number;
+  }): JobRow[] {
     if (f.states !== undefined && f.states.length === 0) return [];
     const where: string[] = [];
     const values: unknown[] = [];
     if (f.ownerId !== undefined) {
       where.push("owner_id = ?");
       values.push(f.ownerId);
+    }
+    if (f.chatId !== undefined) {
+      where.push("chat_id = ?");
+      values.push(f.chatId);
     }
     if (f.place !== undefined) {
       where.push("chat_id = ? AND thread_id = ?");
@@ -809,10 +820,11 @@ export class Store {
   linkMessage(chatId: number, messageId: number, jobId: number, role: MessageRole, rev: number): void {
     this.#db
       .prepare(
-        `INSERT INTO job_messages (chat_id, message_id, job_id, role, rev) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO job_messages (chat_id, message_id, job_id, role, rev)
+         VALUES (COALESCE((SELECT chat_id FROM jobs WHERE id = ? AND chat_id < 0), ?), ?, ?, ?, ?)
          ON CONFLICT (chat_id, message_id) DO UPDATE SET job_id = excluded.job_id, role = excluded.role, rev = excluded.rev`,
       )
-      .run(chatId, messageId, jobId, role, rev);
+      .run(jobId, chatId, messageId, jobId, role, rev);
   }
 
   jobOfMessage(

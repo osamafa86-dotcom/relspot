@@ -65,7 +65,7 @@ import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
-import { addressOf, isGroup, seatAt, seatOf, type Where } from "./places.ts";
+import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
 import {
@@ -257,6 +257,8 @@ interface Left {
 
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
+/** Rests under a message of the bot's that has to be pressed or answered. */
+const WAITS_FOR_PEOPLE: readonly JobState[] = ["asking", "proposed", "preview_ready"];
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
 /** The stages `retry` starts a failed job again at. */
 const RETRIED: Stage[] = ["download", "understanding", "preview", "final", "delivery"];
@@ -294,9 +296,11 @@ const notesOf = (job: JobRow): Notes =>
 
 /** Telegram no longer has the message, or no longer lets it change: the card goes into a new one. */
 const gone = (error: unknown): boolean =>
-  error instanceof GrammyError &&
-  error.error_code === 400 &&
-  /message to edit not found|message can't be edited|message_id_invalid/i.test(error.description);
+  // A group that was made a supergroup kept none of its messages where they can be edited.
+  movedTo(error) !== undefined ||
+  (error instanceof GrammyError &&
+    error.error_code === 400 &&
+    /message to edit not found|message can't be edited|message_id_invalid/i.test(error.description));
 const unchanged = (error: unknown): boolean =>
   error instanceof GrammyError && /message is not modified/i.test(error.description);
 
@@ -606,7 +610,8 @@ export class JobEngine {
   /** This person is waited for, for this job. */
   #await(job: JobRow, by: number, kind: "answer" | "edit" | "style" | "name"): void {
     const { store, clock } = this.#deps;
-    store.setAwaiting(seatAt(job, by), { kind, jobId: job.id }, clock.now());
+    // The group may have a new number since this job was read.
+    store.setAwaiting(seatAt(store.getJob(job.id) ?? job, by), { kind, jobId: job.id }, clock.now());
   }
 
   /**
@@ -1353,14 +1358,58 @@ export class JobEngine {
     if (!store.moveJob(jobId, CANCELLABLE, "cancelled", { actor: `user:${by}`, now: clock.now() })) {
       return false;
     }
+    this.#letGo(jobId);
+    await this.#disarmPreviews(jobId);
+    await this.#show(jobId, { text: `${this.#lead(job, by)}${M.cancelled(jobId)}` });
+    return true;
+  }
+
+  /** Ends whatever still works on a job that was called off, or waits for it. */
+  #letGo(jobId: number): void {
     this.#queue.abort(jobId);
     this.#designs.get(jobId)?.abort();
     this.#saidToWait.delete(jobId);
     this.#texts.delete(jobId);
-    store.clearAwaiting(jobId);
-    await this.#disarmPreviews(jobId);
-    await this.#show(jobId, { text: `${this.#lead(job, by)}${M.cancelled(jobId)}` });
-    return true;
+    this.#deps.store.clearAwaiting(jobId);
+  }
+
+  /** The bot is out of this group: what is unfinished there is called off, and nobody can be told. */
+  leftChat(chatId: number): number[] {
+    const { store, clock } = this.#deps;
+    const event = { actor: "bot", now: clock.now(), note: "the bot is out of the group" };
+    return store
+      .listJobs({ chatId, states: CANCELLABLE })
+      .filter((job) => store.moveJob(job.id, CANCELLABLE, "cancelled", event))
+      .map((job) => {
+        this.#letGo(job.id);
+        this.#styleAsks.get(job.id)?.cancel();
+        this.#styleAsks.delete(job.id);
+        return job.id;
+      });
+  }
+
+  /**
+   * The group has a new number. Its links, waits, requests and memory go there at once; then
+   * what waits for people is shown there again, since nothing written under the old number
+   * can be pressed or answered. A second call for the same move finds nothing left to do.
+   */
+  async movedChat(from: number, to: number): Promise<void> {
+    const { store, log } = this.#deps;
+    const open = store.moveChat(from, to);
+    if (open.length > 0) log.info("the requests of a group went to its new number", { from, to, jobs: open });
+    await Promise.all(
+      open.map((jobId) =>
+        this.exclusive(jobId, async () => {
+          const job = store.getJob(jobId);
+          // What is being worked on shows itself there when it is done.
+          if (job !== undefined && WAITS_FOR_PEOPLE.includes(job.state)) await this.#resume(job, "failure");
+        }).catch((error: unknown) =>
+          log.error("a request could not be shown under its group's new number", { jobId, to, error }),
+        ),
+      ),
+    );
+    // A preview is made anew: its files are not kept once they were sent.
+    this.#queue.wake();
   }
 
   /** A failed job that `retry` starts again: it failed at a stage that can be done again, and has its files. */

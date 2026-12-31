@@ -662,6 +662,14 @@ export class FakeTelegram {
           });
         });
         return [];
+      case "getChat": {
+        const place = this.#groups.get(Number(p.chat_id));
+        if (place === undefined) throw bad("chat not found");
+        if (place.status === "left" || place.status === "kicked") {
+          throw new Refusal(403, "Forbidden: bot is not a member of the group chat");
+        }
+        return this.#chat(Number(p.chat_id));
+      }
       case "getChatMember": {
         const place = this.#groups.get(Number(p.chat_id));
         if (place === undefined) throw bad("chat not found");

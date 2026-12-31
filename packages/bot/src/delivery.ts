@@ -5,7 +5,7 @@ import { type Api, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } f
 import { previewButtons } from "./cards.ts";
 import type { Clock } from "./clock.ts";
 import { M } from "./messages.ts";
-import { addressOf, isGroup } from "./places.ts";
+import { addressOf, isGroup, movedTo } from "./places.ts";
 import type { Platform } from "./platforms.ts";
 import type { JobRow, Store } from "./store/store.ts";
 
@@ -220,8 +220,14 @@ export class StatusMessage {
   async #send(text: string): Promise<void> {
     const extra = this.#buttons === undefined ? {} : { reply_markup: this.#buttons };
     if (this.#messageId !== null) {
-      await this.#api.editMessageText(this.#job.chatId, this.#messageId, text, extra);
-      return;
+      try {
+        await this.#api.editMessageText(this.#job.chatId, this.#messageId, text, extra);
+        return;
+      } catch (error) {
+        // The group has a new number since, and nothing of what was written under the old one.
+        if (movedTo(error) === undefined) throw error;
+        this.#job = this.#store.getJob(this.#job.id) ?? this.#job;
+      }
     }
     const sent = await this.#api.sendMessage(this.#job.chatId, text, { ...addressOf(this.#job), ...extra });
     this.#messageId = sent.message_id;

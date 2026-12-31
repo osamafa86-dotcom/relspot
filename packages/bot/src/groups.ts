@@ -148,9 +148,24 @@ export function groupGate(
  * /groups shows an admin what is linked. Must be registered before the access gate: in a
  * group the membership is the permission, and a group nobody linked asks for none.
  */
-export function registerGroups(bot: Bot, deps: AppDeps): void {
+export function registerGroups(
+  bot: Bot,
+  deps: AppDeps,
+  ops: {
+    /** The group has a new number: what the bot holds of it goes there. */
+    moved(from: number, to: number): void;
+    /** The bot is out of the group. Returns the requests that were called off. */
+    left(chatId: number): number[];
+  },
+): void {
   const { config, store, renderer, clock, log } = deps;
   const isAdmin = (id: number | undefined): boolean => id !== undefined && config.adminIds.includes(id);
+  /** The offer of the styles that stands unanswered in a group: the number of its message. */
+  const offerKey = (chatId: number): string => `style-offer:${chatId}`;
+  const openOffer = (chatId: number): number => Number(store.getMeta(offerKey(chatId)) ?? 0);
+  const offerMade = (place: Place, messageId: number | undefined): void => {
+    if (place.threadId === 0) store.setMeta(offerKey(place.chatId), String(messageId ?? 0));
+  };
   const topicKey = (place: Place): string => `topic-name:${place.chatId}:${place.threadId}`;
 
   const styleName = (templateId: string | null): string =>
@@ -184,15 +199,23 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
   }
 
   /** Says something in a group. A group that does not let the bot write is no failure of the bot. */
-  async function tell(place: Place, text: string, keyboard?: InlineKeyboard): Promise<void> {
+  async function tell(place: Place, text: string, keyboard?: InlineKeyboard): Promise<number | undefined> {
     try {
-      await bot.api.sendMessage(place.chatId, text, {
+      const sent = await bot.api.sendMessage(place.chatId, text, {
         ...(place.threadId === 0 ? {} : { message_thread_id: place.threadId }),
         ...(keyboard === undefined ? {} : { reply_markup: keyboard }),
       });
+      return sent.message_id;
     } catch (error) {
       log.warn("a group could not be told something", { chatId: place.chatId, error });
+      return undefined;
     }
+  }
+
+  /** Offers the styles in a group that has not chosen one. */
+  async function offerIn(place: Place): Promise<void> {
+    const { text, keyboard } = offer(place);
+    offerMade(place, await tell(place, text, keyboard));
   }
 
   /** Whether Telegram shows the bot all that is said there. Unknown counts as yes: no false alarm. */
@@ -220,18 +243,23 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
       member.status === "kicked" ||
       (member.status === "restricted" && !member.is_member);
     if (isOut(after)) {
+      // A group that was made a supergroup may look the same: its old chat is closed. Telegram
+      // says so when asked for that chat, and then everything has gone to the new number.
+      await bot.api.getChat(chat.id).catch(() => undefined);
       const links = store.unlinkChat(chat.id);
-      log.info("the bot is out of a group", { chatId: chat.id, links });
+      const cancelled = ops.left(chat.id);
+      log.info("the bot is out of a group", { chatId: chat.id, links, cancelled });
       return;
     }
     if (isOut(before)) {
       log.info("the bot was added to a group", { chatId: chat.id, by: from.id });
+      // The new chat of a group that is linked already.
+      if (store.groups().some((group) => group.chatId === chat.id)) return;
       if (!isAdmin(from.id)) {
         await tell(place, M.groupNeedsAdmin);
         return;
       }
-      const { text, keyboard } = offer(place);
-      await tell(place, text, keyboard);
+      await offerIn(place);
       return;
     }
     if (!store.groups().some((group) => group.chatId === chat.id)) return;
@@ -239,6 +267,26 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
       await tell(place, M.groupSeesAll);
     } else if (before.status === "administrator" && after.status !== "administrator") {
       if (!ctx.me.can_read_all_group_messages) await tell(place, M.groupMakeAdmin);
+    }
+  });
+
+  // Telegram says it in the old chat and in the new one.
+  bot.on(["message:migrate_to_chat_id", "message:migrate_from_chat_id"], async (ctx) => {
+    const from = ctx.message.migrate_from_chat_id ?? ctx.chat.id;
+    const to = ctx.message.migrate_to_chat_id ?? ctx.chat.id;
+    ops.moved(from, to);
+    const linked = store.groups().some((group) => group.chatId === to);
+    const unanswered = openOffer(from) !== 0;
+    const already = openOffer(to);
+    store.setMeta(offerKey(from), "0");
+    if (linked && already !== 0) {
+      // Offered in the new chat before it was known to be this group.
+      store.setMeta(offerKey(to), "0");
+      await bot.api
+        .deleteMessage(to, already)
+        .catch((error: unknown) => log.warn("an offer could not be taken back", { chatId: to, error }));
+    } else if (!linked && unanswered && already === 0) {
+      await offerIn({ chatId: to, threadId: 0 });
     }
   });
 
@@ -267,7 +315,7 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
       store.setMeta(topicKey(place), replied.forum_topic_created.name);
     }
     const { text, keyboard } = offer(place);
-    await answerIn(ctx, text, { reply_markup: keyboard });
+    offerMade(place, (await answerIn(ctx, text, { reply_markup: keyboard })).message_id);
   });
 
   bot.callbackQuery(/^g:(\d+):(set|any|off)(?::(.+))?$/, async (ctx) => {
@@ -294,6 +342,7 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
         await ctx.answerCallbackQuery({ text: M.stale });
         return;
       }
+      offerMade(place, 0);
       log.info("a group was unlinked", { ...place, by: ctx.from.id });
       await show(unlinkedText(place));
       await ctx.answerCallbackQuery();
@@ -313,6 +362,7 @@ export function registerGroups(bot: Bot, deps: AppDeps): void {
       linkedBy: ctx.from.id,
       linkedAt: clock.now(),
     });
+    offerMade(place, 0);
     log.info("a group was linked", { ...place, templateId: chosen, by: ctx.from.id });
     await show(
       [
