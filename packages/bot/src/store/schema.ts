@@ -1,12 +1,12 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
  * what the bot answered and did, and what the provider used for it. A chat's last turns
- * are what the bot remembers of it.
+ * are what the bot remembers of it. `added`: the columns a later version gave the table.
  */
-const CHAT_TABLES = `
+const chatTables = (added = ""): string => `
 CREATE TABLE IF NOT EXISTS chat_turns (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   chat_id INTEGER NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS chat_turns (
   said    TEXT NOT NULL,
   reply   TEXT NOT NULL,
   acts    TEXT NOT NULL,
-  usage   TEXT NOT NULL
+  usage   TEXT NOT NULL${added}
 );
 CREATE INDEX IF NOT EXISTS chat_turns_by_chat ON chat_turns (chat_id, id);
 `;
@@ -45,6 +45,41 @@ CREATE TABLE IF NOT EXISTS job_templates (
 `;
 
 /**
+ * What version 5 added, for groups. The groups, or topics of them, that an admin linked, each
+ * to the template its requests are made in (null: the bot chooses). The names of the people
+ * who spoke to the bot in a group without being users of it. And what the bot waits for from
+ * each person in each place: until then a chat had one person.
+ */
+const GROUP_TABLES = `
+CREATE TABLE IF NOT EXISTS groups (
+  chat_id     INTEGER NOT NULL,
+  thread_id   INTEGER NOT NULL,
+  template_id TEXT,
+  title       TEXT NOT NULL,
+  topic       TEXT,
+  linked_by   INTEGER NOT NULL,
+  linked_at   INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS people (
+  telegram_id INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  username    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chat_waits (
+  chat_id   INTEGER NOT NULL,
+  thread_id INTEGER NOT NULL,
+  user_id   INTEGER NOT NULL,
+  kind      TEXT NOT NULL,
+  job_id    INTEGER NOT NULL,
+  at        INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, thread_id, user_id)
+);
+`;
+
+/**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
@@ -55,7 +90,17 @@ export const MIGRATIONS: Record<number, string> = {
   // Saved templates, and each job's own.
   2: TEMPLATE_TABLES,
   // The conversations' turns.
-  3: CHAT_TABLES,
+  3: chatTables(),
+  // Groups: where a job and a turn belong, and whose words are waited for.
+  4: `
+ALTER TABLE jobs ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN reply_to INTEGER;
+ALTER TABLE chat_turns ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 0;
+${GROUP_TABLES}
+INSERT INTO chat_waits (chat_id, thread_id, user_id, kind, job_id, at)
+  SELECT chat_id, 0, chat_id, kind, job_id, 0 FROM chat_state;
+DROP TABLE chat_state;
+`,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -97,7 +142,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at        INTEGER,
   media_deleted_at   INTEGER,
   bytes              INTEGER NOT NULL DEFAULT 0,
-  archived_at        INTEGER
+  archived_at        INTEGER,
+  -- In a group: the topic, and the message the request began with.
+  thread_id          INTEGER NOT NULL DEFAULT 0,
+  reply_to           INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs (owner_id, id);
@@ -167,9 +215,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-CREATE TABLE IF NOT EXISTS chat_state (
-  chat_id INTEGER PRIMARY KEY,
-  kind    TEXT NOT NULL,
-  job_id  INTEGER NOT NULL
-);
-${TEMPLATE_TABLES}${CHAT_TABLES}`;
+${GROUP_TABLES}${TEMPLATE_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;

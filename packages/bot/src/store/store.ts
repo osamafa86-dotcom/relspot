@@ -6,6 +6,7 @@ import type { ChatDone } from "../claude/prompts.ts";
 import type { ClaudeStep } from "../config.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
+import { type Place, seatOf, type Where } from "../places.ts";
 import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 
 export interface UserRow {
@@ -27,6 +28,10 @@ export interface JobRow {
   id: number;
   ownerId: number;
   chatId: number;
+  /** The topic of the group it was asked for in. 0: none, or a private chat. */
+  threadId: number;
+  /** In a group, the message it began with: all that is said of it is a reply to that one. */
+  replyTo: number | null;
   state: JobState;
   editorText: string;
   /** What Claude proposed, as stored JSON. Null until the request is understood. */
@@ -153,6 +158,17 @@ export interface Awaiting {
   jobId: number;
 }
 
+/** A group, or one topic of it, that an admin linked. */
+export interface GroupRow extends Place {
+  /** The template its requests are made in. Null: the bot chooses one for each. */
+  templateId: string | null;
+  title: string;
+  /** The topic's name, where Telegram said it. */
+  topic: string | null;
+  linkedBy: number;
+  linkedAt: number;
+}
+
 type Row = Record<string, unknown>;
 
 /** What a patch holds that is not a column of the job's row. */
@@ -184,6 +200,8 @@ function toJob(row: Row): JobRow {
     id: row.id as number,
     ownerId: row.owner_id as number,
     chatId: row.chat_id as number,
+    threadId: row.thread_id as number,
+    replyTo: row.reply_to as number | null,
     state: row.state as JobState,
     editorText: row.editor_text as string,
     draft: parsed(row.draft),
@@ -225,10 +243,21 @@ function toUser(row: Row): UserRow {
   };
 }
 
+function toGroup(row: Row): GroupRow {
+  return {
+    chatId: row.chat_id as number,
+    threadId: row.thread_id as number,
+    templateId: row.template_id as string | null,
+    title: row.title as string,
+    topic: row.topic as string | null,
+    linkedBy: row.linked_by as number,
+    linkedAt: row.linked_at as number,
+  };
+}
+
 /** One turn of a conversation with the bot, as it is kept. */
-export interface TurnRow {
+export interface TurnRow extends Place {
   id: number;
-  chatId: number;
   userId: number;
   at: number;
   /** A spoken message was written down by a program. */
@@ -390,14 +419,22 @@ export class Store {
   // ----- jobs
 
   /** Opens a job in `collecting` and logs its first event. */
-  createJob(j: { ownerId: number; chatId: number; mediaGroupId?: string; now: number }): JobRow {
+  createJob(j: {
+    ownerId: number;
+    chatId: number;
+    threadId?: number;
+    replyTo?: number | null;
+    mediaGroupId?: string;
+    now: number;
+  }): JobRow {
     const create = this.#db.transaction((): number => {
       const id = this.#db
         .prepare(
-          `INSERT INTO jobs (owner_id, chat_id, state, media_group_id, created_at, updated_at)
-           VALUES (?, ?, 'collecting', ?, ?, ?)`,
+          `INSERT INTO jobs (owner_id, chat_id, thread_id, reply_to, state, media_group_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'collecting', ?, ?, ?)`,
         )
-        .run(j.ownerId, j.chatId, j.mediaGroupId ?? null, j.now, j.now).lastInsertRowid as number;
+        .run(j.ownerId, j.chatId, j.threadId ?? 0, j.replyTo ?? null, j.mediaGroupId ?? null, j.now, j.now)
+        .lastInsertRowid as number;
       this.#db
         .prepare(
           "INSERT INTO job_events (job_id, at, from_state, to_state, actor) VALUES (?, ?, NULL, 'collecting', ?)",
@@ -535,11 +572,15 @@ export class Store {
     return { assignments, values };
   }
 
-  /** The newest job of the chat that is still collecting its media or text. */
-  findCollecting(chatId: number): JobRow | undefined {
+  /** The newest job of the person there that is still collecting its media or text. */
+  findCollecting(where: Where): JobRow | undefined {
+    const { chatId, threadId, userId } = seatOf(where);
     const row = this.#db
-      .prepare("SELECT * FROM jobs WHERE chat_id = ? AND state = 'collecting' ORDER BY id DESC LIMIT 1")
-      .get(chatId) as Row | undefined;
+      .prepare(
+        `SELECT * FROM jobs WHERE chat_id = ? AND thread_id = ? AND owner_id = ? AND state = 'collecting'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, threadId, userId) as Row | undefined;
     return row === undefined ? undefined : toJob(row);
   }
 
@@ -552,13 +593,17 @@ export class Store {
   }
 
   /** Jobs, newest first. */
-  listJobs(f: { ownerId?: number; states?: readonly JobState[]; limit?: number }): JobRow[] {
+  listJobs(f: { ownerId?: number; place?: Place; states?: readonly JobState[]; limit?: number }): JobRow[] {
     if (f.states !== undefined && f.states.length === 0) return [];
     const where: string[] = [];
     const values: unknown[] = [];
     if (f.ownerId !== undefined) {
       where.push("owner_id = ?");
       values.push(f.ownerId);
+    }
+    if (f.place !== undefined) {
+      where.push("chat_id = ? AND thread_id = ?");
+      values.push(f.place.chatId, f.place.threadId);
     }
     if (f.states !== undefined) {
       where.push(`state IN (${marks(f.states.length)})`);
@@ -828,13 +873,15 @@ export class Store {
 
   // ----- conversations
 
-  addTurn(turn: Omit<TurnRow, "id">): number {
+  addTurn(turn: Omit<TurnRow, "id" | "threadId"> & { threadId?: number }): number {
     const { lastInsertRowid } = this.#db
       .prepare(
-        "INSERT INTO chat_turns (chat_id, user_id, at, heard, said, reply, acts, usage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO chat_turns (chat_id, thread_id, user_id, at, heard, said, reply, acts, usage)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         turn.chatId,
+        turn.threadId ?? 0,
         turn.userId,
         turn.at,
         turn.heard,
@@ -846,14 +893,16 @@ export class Store {
     return Number(lastInsertRowid);
   }
 
-  /** The chat's last `limit` turns, oldest first. */
-  turns(chatId: number, limit: number): TurnRow[] {
+  /** The place's last `limit` turns, whoever spoke, oldest first. A number is a private chat. */
+  turns(place: number | Place, limit: number): TurnRow[] {
+    const { chatId, threadId } = typeof place === "number" ? seatOf(place) : place;
     const rows = this.#db
-      .prepare("SELECT * FROM chat_turns WHERE chat_id = ? ORDER BY id DESC LIMIT ?")
-      .all(chatId, Math.max(0, limit)) as Row[];
+      .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND thread_id = ? ORDER BY id DESC LIMIT ?")
+      .all(chatId, threadId, Math.max(0, limit)) as Row[];
     return rows.reverse().map((row) => ({
       id: row.id as number,
       chatId: row.chat_id as number,
+      threadId: row.thread_id as number,
       userId: row.user_id as number,
       at: row.at as number,
       heard: row.heard as TurnRow["heard"],
@@ -932,28 +981,154 @@ export class Store {
     return row.n as number;
   }
 
-  // ----- what a chat's next text is for
+  // ----- what a person's next text is for
 
-  setAwaiting(chatId: number, a: Awaiting | null): void {
+  setAwaiting(where: Where, a: Awaiting | null, now = 0): void {
+    const { chatId, threadId, userId } = seatOf(where);
     if (a === null) {
-      this.#db.prepare("DELETE FROM chat_state WHERE chat_id = ?").run(chatId);
+      this.#db
+        .prepare("DELETE FROM chat_waits WHERE chat_id = ? AND thread_id = ? AND user_id = ?")
+        .run(chatId, threadId, userId);
       return;
     }
     this.#db
       .prepare(
-        `INSERT INTO chat_state (chat_id, kind, job_id) VALUES (?, ?, ?)
-         ON CONFLICT (chat_id) DO UPDATE SET kind = excluded.kind, job_id = excluded.job_id`,
+        `INSERT INTO chat_waits (chat_id, thread_id, user_id, kind, job_id, at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id, thread_id, user_id)
+         DO UPDATE SET kind = excluded.kind, job_id = excluded.job_id, at = excluded.at`,
       )
-      .run(chatId, a.kind, a.jobId);
+      .run(chatId, threadId, userId, a.kind, a.jobId, now);
   }
 
-  awaiting(chatId: number): Awaiting | undefined {
-    const row = this.#db.prepare("SELECT kind, job_id FROM chat_state WHERE chat_id = ?").get(chatId) as
-      | Row
-      | undefined;
+  /** What the bot waits for from this person there. With `since`, only what it asked for from then on. */
+  awaiting(where: Where, since = 0): Awaiting | undefined {
+    const { chatId, threadId, userId } = seatOf(where);
+    const row = this.#db
+      .prepare(
+        "SELECT kind, job_id FROM chat_waits WHERE chat_id = ? AND thread_id = ? AND user_id = ? AND at >= ?",
+      )
+      .get(chatId, threadId, userId, since) as Row | undefined;
     return row === undefined
       ? undefined
       : { kind: row.kind as Awaiting["kind"], jobId: row.job_id as number };
+  }
+
+  /** Whether anyone's words are waited for about this job, of this kind if one is named. */
+  isAwaited(jobId: number, kind?: Awaiting["kind"]): boolean {
+    return (
+      this.#db
+        .prepare("SELECT 1 FROM chat_waits WHERE job_id = ? AND kind = COALESCE(?, kind) LIMIT 1")
+        .get(jobId, kind ?? null) !== undefined
+    );
+  }
+
+  /** Nobody's words are waited for about this job any more, or none of this kind. */
+  clearAwaiting(jobId: number, kind?: Awaiting["kind"]): void {
+    this.#db
+      .prepare("DELETE FROM chat_waits WHERE job_id = ? AND kind = COALESCE(?, kind)")
+      .run(jobId, kind ?? null);
+  }
+
+  // ----- groups
+
+  /** Links a group or a topic, or changes the link it has. */
+  linkGroup(g: GroupRow): void {
+    this.#db
+      .prepare(
+        `INSERT INTO groups (chat_id, thread_id, template_id, title, topic, linked_by, linked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (chat_id, thread_id) DO UPDATE SET template_id = excluded.template_id, title = excluded.title,
+           topic = COALESCE(excluded.topic, topic), linked_by = excluded.linked_by, linked_at = excluded.linked_at`,
+      )
+      .run(g.chatId, g.threadId, g.templateId, g.title, g.topic, g.linkedBy, g.linkedAt);
+  }
+
+  /** False when that place itself was not linked. */
+  unlinkGroup(place: Place): boolean {
+    return (
+      this.#db
+        .prepare("DELETE FROM groups WHERE chat_id = ? AND thread_id = ?")
+        .run(place.chatId, place.threadId).changes === 1
+    );
+  }
+
+  /** The group and every topic of it. Gives how many links went. */
+  unlinkChat(chatId: number): number {
+    return this.#db.prepare("DELETE FROM groups WHERE chat_id = ?").run(chatId).changes;
+  }
+
+  /** The link that holds there: the topic's own, else the whole group's. */
+  groupOf(place: Place): GroupRow | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT * FROM groups WHERE chat_id = ? AND thread_id IN (0, ?) ORDER BY thread_id DESC LIMIT 1",
+      )
+      .get(place.chatId, place.threadId) as Row | undefined;
+    return row === undefined ? undefined : toGroup(row);
+  }
+
+  groups(): GroupRow[] {
+    const rows = this.#db.prepare("SELECT * FROM groups ORDER BY title, chat_id, thread_id").all() as Row[];
+    return rows.map(toGroup);
+  }
+
+  renameGroup(chatId: number, title: string): void {
+    this.#db.prepare("UPDATE groups SET title = ? WHERE chat_id = ?").run(title, chatId);
+  }
+
+  /**
+   * Telegram gave a group a new number. All that is kept under the old one goes to the new one,
+   * except what names messages of the old chat, which cannot be reached any more. Gives the
+   * unfinished jobs that moved. Done again it changes nothing.
+   */
+  moveChat(from: number, to: number): number[] {
+    return this.#db
+      .transaction((): number[] => {
+        // A link or a wait that is there under the new number already is the newer one.
+        for (const table of ["groups", "chat_waits"]) {
+          this.#db.prepare(`UPDATE OR IGNORE ${table} SET chat_id = ? WHERE chat_id = ?`).run(to, from);
+          this.#db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).run(from);
+        }
+        const open = this.#db
+          .prepare(
+            `SELECT id FROM jobs WHERE chat_id = ? AND state NOT IN (${marks(FINISHED.length)}) ORDER BY id`,
+          )
+          .all(from, ...FINISHED) as Row[];
+        this.#db.prepare("DELETE FROM job_messages WHERE chat_id = ?").run(from);
+        this.#db
+          .prepare(
+            `UPDATE jobs SET chat_id = ?, reply_to = NULL, receipt_message_id = NULL, status_message_id = NULL
+             WHERE chat_id = ?`,
+          )
+          .run(to, from);
+        this.#db.prepare("UPDATE chat_turns SET chat_id = ? WHERE chat_id = ?").run(to, from);
+        return open.map((row) => row.id as number);
+      })
+      .immediate();
+  }
+
+  /** Keeps the name of a person who spoke to the bot in a group. It makes no user of them. */
+  sawPerson(p: { telegramId: number; name: string; username: string | null }): void {
+    const known = this.#db
+      .prepare("UPDATE users SET name = ?, username = ? WHERE telegram_id = ?")
+      .run(p.name, p.username, p.telegramId);
+    if (known.changes === 1) return;
+    this.#db
+      .prepare(
+        `INSERT INTO people (telegram_id, name, username) VALUES (?, ?, ?)
+         ON CONFLICT (telegram_id) DO UPDATE SET name = excluded.name, username = excluded.username`,
+      )
+      .run(p.telegramId, p.name, p.username);
+  }
+
+  /** What the person is called, as a user of the bot or as someone who spoke to it in a group. */
+  personName(id: number): string | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT COALESCE((SELECT name FROM users WHERE telegram_id = ?), (SELECT name FROM people WHERE telegram_id = ?)) AS name",
+      )
+      .get(id, id) as Row;
+    return (row.name as string | null) ?? undefined;
   }
 
   // ----- small named values

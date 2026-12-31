@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { StoredFile } from "../src/design-files.ts";
 import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store, type TeamTemplateRow } from "../src/store/store.ts";
+import { backToVersion4 } from "./helpers/old-schema.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const open: Store[] = [];
@@ -52,7 +53,8 @@ describe("schema 3", () => {
 
     // The file as version 2 left it: neither the saved templates nor a job's own.
     const raw = new Database(file);
-    raw.exec("DROP TABLE templates; DROP TABLE job_templates;");
+    backToVersion4(raw);
+    raw.exec("DROP TABLE templates; DROP TABLE job_templates; DROP TABLE chat_turns;");
     raw.prepare("UPDATE meta SET value = '2' WHERE key = 'schema_version'").run();
     raw.close();
 

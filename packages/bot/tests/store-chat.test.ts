@@ -5,6 +5,7 @@ import type { ChatDone } from "../src/claude/prompts.ts";
 import type { JobState } from "../src/job-states.ts";
 import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { type StepUsage, Store, type TurnRow } from "../src/store/store.ts";
+import { backToVersion4 } from "./helpers/old-schema.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const open: Store[] = [];
@@ -38,6 +39,7 @@ const turn = (
   extra: Partial<TurnRow> = {},
 ): Omit<TurnRow, "id"> => ({
   chatId,
+  threadId: 0,
   userId: chatId,
   at,
   heard: "text",
@@ -49,11 +51,6 @@ const turn = (
 });
 
 describe("schema 4", () => {
-  it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(4);
-    expect(memory().getMeta("schema_version")).toBe("4");
-  });
-
   it("brings a database of version 3 up with its jobs intact, and it then keeps turns", async () => {
     const file = path.join(await tempDir(), "relspot.db");
     const before = new Store(file);
@@ -63,13 +60,14 @@ describe("schema 4", () => {
 
     // The file as version 3 left it: no conversation was kept.
     const raw = new Database(file);
+    backToVersion4(raw);
     raw.exec("DROP TABLE chat_turns;");
     raw.prepare("UPDATE meta SET value = '3' WHERE key = 'schema_version'").run();
     raw.close();
 
     const store = new Store(file);
     open.push(store);
-    expect(store.getMeta("schema_version")).toBe("4");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(job.id)).toMatchObject({ state: "understanding", editorText: "نص", ownerId: 5 });
     expect(store.turns(7, 10)).toEqual([]);
     store.addTurn(turn(7, 100, "مرحبا"));
@@ -84,7 +82,18 @@ describe("a chat's turns", () => {
       turn(7, 100, "اعتمد", { userId: 9, heard: "voice", reply: "", acts, usage: [usage] }),
     );
     expect(store.turns(7, 5)).toEqual([
-      { id, chatId: 7, userId: 9, at: 100, heard: "voice", said: "اعتمد", reply: "", acts, usage: [usage] },
+      {
+        id,
+        chatId: 7,
+        threadId: 0,
+        userId: 9,
+        at: 100,
+        heard: "voice",
+        said: "اعتمد",
+        reply: "",
+        acts,
+        usage: [usage],
+      },
     ]);
   });
 
