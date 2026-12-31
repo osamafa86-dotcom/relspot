@@ -84,9 +84,12 @@ const keyRefused = (status: number, reason: string): boolean =>
 export async function checkGemini(opts: {
   apiKey: string;
   settings: BotConfig["gemini"];
+  /** The model to ask about, with the setting that names it. Without it, the model of the steps. */
+  model?: { id: string; setting: string };
   fetch?: typeof fetch;
 }): Promise<AiCheck> {
   const { apiKey, settings } = opts;
+  const model = opts.model ?? { id: settings.model, setting: "RELSPOT_GEMINI_MODEL" };
   const send = opts.fetch ?? fetch;
   const ask = (route: string): Promise<Response> =>
     send(`${settings.baseUrl}/v1beta/${route}`, {
@@ -95,7 +98,7 @@ export async function checkGemini(opts: {
     });
   let response: Response;
   try {
-    response = await ask(`models/${encodeURIComponent(settings.model)}`);
+    response = await ask(`models/${encodeURIComponent(model.id)}`);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     return { ok: false, detail: `Gemini's API could not be reached at ${settings.baseUrl} (${why})` };
@@ -103,7 +106,7 @@ export async function checkGemini(opts: {
   if (response.ok) {
     const body = (await response.json().catch(() => undefined)) as { displayName?: unknown } | undefined;
     const display = typeof body?.displayName === "string" ? ` (${body.displayName})` : "";
-    return { ok: true, detail: `${settings.model}${display}` };
+    return { ok: true, detail: `${model.id}${display}` };
   }
   const { reason, state } = await told(response);
   if (keyRefused(response.status, reason)) {
@@ -127,7 +130,7 @@ export async function checkGemini(opts: {
   const others = usable.length > 0 ? `; it can use: ${usable.join(", ")}` : "";
   return {
     ok: false,
-    detail: `the key cannot use the model "${settings.model}" (RELSPOT_GEMINI_MODEL)${others}`,
+    detail: `the key cannot use the model "${model.id}" (${model.setting})${others}`,
   };
 }
 

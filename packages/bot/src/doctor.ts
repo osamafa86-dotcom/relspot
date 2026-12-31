@@ -19,13 +19,13 @@ import {
 import { type Archive, archiveKeys, createS3Archive } from "./archive.ts";
 import { databaseVersion } from "./backups.ts";
 import { type AiCheck, ClaudeError, type ClaudePort, checkClaude, createClaude } from "./claude/client.ts";
-import { type BotConfig, BotConfigError, loadBotConfig } from "./config.ts";
+import { type BotConfig, BotConfigError, CLAUDE_STEPS, loadBotConfig } from "./config.ts";
 import { checkGemini, createGemini } from "./gemini/client.ts";
 import { envSecrets, maskOf } from "./log.ts";
 import { M } from "./messages.ts";
 import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
 import { SCHEMA_VERSION } from "./store/schema.ts";
-import { localRendererEnv } from "./team-templates.ts";
+import { localRendererEnv, savedTemplateCount, teamTemplatesDir } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
 
 /** One thing the doctor looked at, and what it found. */
@@ -320,12 +320,23 @@ async function checkTools(run: NonNullable<DoctorOptions["run"]>): Promise<Findi
   return { status: "ok", detail: found.join(", ") };
 }
 
-/** The provider the settings name: a check of its key and model, and the bot's own client for one real request. */
+/**
+ * The provider the settings name: a check of its key and of the models of the steps, a
+ * check of the designer's model, and the bot's own client for one real request.
+ */
 function provider(
   config: BotConfig,
   env: Env,
   opts: DoctorOptions,
-): { check(): Promise<AiCheck>; port(): ClaudePort } {
+): {
+  check(): Promise<AiCheck>;
+  designer: {
+    model: string /** A step uses the same model: the first check asked about it. */;
+    shared: boolean;
+    check(): Promise<AiCheck>;
+  };
+  port(): ClaudePort;
+} {
   if (config.ai === "gemini") {
     const gemini = {
       apiKey: (env.GEMINI_API_KEY ?? "").trim(),
@@ -333,20 +344,61 @@ function provider(
       design: config.design,
       ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
     };
-    return { check: () => checkGemini(gemini), port: () => createGemini(gemini) };
+    const model = config.gemini.designModel;
+    return {
+      check: () => checkGemini(gemini),
+      designer: {
+        model,
+        shared: model === config.gemini.model,
+        check: () => checkGemini({ ...gemini, model: { id: model, setting: "RELSPOT_GEMINI_DESIGN_MODEL" } }),
+      },
+      port: () => createGemini(gemini),
+    };
   }
   const apiKey = env.ANTHROPIC_API_KEY?.trim() || null;
   const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim() || null;
   const baseURL = env.ANTHROPIC_BASE_URL?.trim();
   const client = (): Anthropic =>
     opts.anthropic ?? new Anthropic({ apiKey, authToken, ...(baseURL ? { baseURL } : {}) });
+  const steps = CLAUDE_STEPS.filter((step) => step !== "design");
+  const model = config.claude.models.design;
   return {
     check: async () =>
       opts.anthropic === undefined && apiKey === null && authToken === null
         ? { ok: false, detail: "ANTHROPIC_API_KEY is not set" }
-        : checkClaude(client(), config.claude),
+        : checkClaude(client(), config.claude, steps),
+    designer: {
+      model,
+      shared: steps.some((step) => config.claude.models[step] === model),
+      check: () => checkClaude(client(), config.claude, ["design"]),
+    },
     port: () => createClaude({ client: client(), settings: config.claude, design: config.design }),
   };
+}
+
+/**
+ * The templates the team saved: how many the database holds, and that their folder takes a
+ * file. The bot makes the folder at its start; before that there is nothing to try.
+ */
+async function checkTeamTemplates(config: BotConfig): Promise<Finding> {
+  const dir = teamTemplatesDir(config.dataDir);
+  const file = path.join(config.dataDir, "relspot.db");
+  let saved: number | undefined;
+  try {
+    saved = existsSync(file) ? savedTemplateCount(file) : undefined;
+  } catch {
+    // A database that cannot be read is the data check's finding.
+  }
+  const count = saved === undefined || saved === 0 ? "none saved" : `${saved} saved`;
+  if (!existsSync(dir)) return { status: "ok", detail: `${count}; the bot makes ${dir} at its start` };
+  const probe = path.join(dir, `.doctor-${process.pid}`);
+  try {
+    await writeFile(probe, "");
+    await rm(probe);
+  } catch (error) {
+    return { status: "fail", detail: `${dir} cannot be written (${reason(error)})` };
+  }
+  return { status: "ok", detail: `${count}, laid out in ${dir}` };
 }
 
 /**
@@ -440,7 +492,21 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
     const { ok, detail } = await ai.check();
     return { status: ok ? "ok" : "fail", detail };
   });
+  // New styles and changes beyond the fields need the designer; everything else works without it.
+  await look("designer", async () => {
+    if (aiStatus === "fail") return { status: "fail", detail: `not tried: the ${settings.ai} check failed` };
+    if (!ai.designer.shared) {
+      const { ok, detail } = await ai.designer.check();
+      if (!ok) return { status: "fail", detail };
+    }
+    const { rounds, timeoutMs } = settings.design;
+    return {
+      status: "ok",
+      detail: `${ai.designer.model}, up to ${plural(rounds, "round")} of correction, ${Math.round(timeoutMs / 1000)} s a request`,
+    };
+  });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));
+  await look("team templates", () => checkTeamTemplates(settings));
   const bucket = settings.archive;
   if (bucket !== undefined) {
     await look("archive", () => checkArchive(opts.archive ?? createS3Archive(bucket), bucket.bucket));

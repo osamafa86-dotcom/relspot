@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { type StoredFile, writeTemplateFolder } from "./design-files.ts";
 import type { Store, TeamTemplateRow } from "./store/store.ts";
 
@@ -21,6 +22,21 @@ export const TEMPLATE_NAME_MAX = 40;
 
 /** The picture the renderer draws of a template, once, into its folder. */
 const PREVIEW = "preview.jpg";
+
+/**
+ * How many templates the database at this path holds, read without touching it. Nothing
+ * when it is of a version that had no saved templates yet.
+ */
+export function savedTemplateCount(file: string): number | undefined {
+  const db = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'templates'").get();
+    if (table === undefined) return undefined;
+    return (db.prepare("SELECT COUNT(*) AS n FROM templates").get() as { n: number }).n;
+  } finally {
+    db.close();
+  }
+}
 
 /** A name as it is kept: one line, without space around it. */
 export const cleanTemplateName = (name: string): string => name.normalize("NFC").replace(/\s+/gu, " ").trim();

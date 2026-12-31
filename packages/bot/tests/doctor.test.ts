@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -129,10 +129,14 @@ describe("the doctor", () => {
       "ok data",
       "ok telegram",
       "ok claude",
+      "ok designer",
       "ok renderer",
+      "ok team templates",
       "ok tools",
       "ok time zone",
     ]);
+    expect(named(checks, "designer").detail).toContain("claude-fable-5-2");
+    expect(named(checks, "team templates").detail).toContain("none saved");
     expect(named(checks, "telegram").detail).toBe("@relspot_main_test_bot");
     expect(named(checks, "claude").detail).toContain("claude-opus-5-6");
     expect(named(checks, "renderer").detail).toContain(m.renderer.url);
@@ -259,7 +263,8 @@ describe("the doctor", () => {
     expect(unknown.detail).toContain("RELSPOT_MODEL_UNDERSTAND");
     expect(unknown.detail).toContain('"claude-haiku-5-5"');
     expect(unknown.detail).toContain("RELSPOT_MODEL_TEXTS");
-    expect(unknown.detail).toContain('"claude-fable-5-2" (RELSPOT_MODEL_DESIGN)');
+    // The designer's model has a line of its own.
+    expect(unknown.detail).not.toContain("RELSPOT_MODEL_DESIGN");
 
     m.claude.unplug();
     const silent = named(await diagnose(m.env, m.opts), "claude");
@@ -285,7 +290,9 @@ describe("the doctor", () => {
       "data",
       "telegram",
       "gemini",
+      "designer",
       "renderer",
+      "team templates",
       "tools",
       "time zone",
     ]);
@@ -293,6 +300,10 @@ describe("the doctor", () => {
     expect(named(checks, "gemini").detail).toContain("gemini-flash-latest");
     expect(gemini.calls[0]).toMatchObject({ method: "GET", path: "/v1beta/models/gemini-flash-latest" });
     expect(gemini.calls[0]?.headers["x-goog-api-key"]).toBe(GEMINI_KEY);
+    // The designer's model is the same one unless another is named: it is asked about once.
+    expect(gemini.calls).toHaveLength(1);
+    expect(named(checks, "designer")).toMatchObject({ status: "ok" });
+    expect(named(checks, "designer").detail).toContain("gemini-flash-latest");
     expect(m.claude.calls).toEqual([]);
 
     const unknown = named(await diagnose({ ...env, RELSPOT_GEMINI_MODEL: "gemini-9" }, m.opts), "gemini");
@@ -309,14 +320,108 @@ describe("the doctor", () => {
     });
   });
 
+  it("checks the designer's model in a line of its own: the bot works without it, new styles do not", async () => {
+    const m = await machine();
+    const checks = await diagnose(m.env, m.opts);
+    expect(named(checks, "designer")).toMatchObject({ status: "ok" });
+    // The model, and how far a design is taken: the rounds and the time of one request.
+    expect(named(checks, "designer").detail).toBe(
+      "claude-fable-5-2, up to 3 rounds of correction, 600 s a request",
+    );
+    expect(named(checks, "claude").detail).not.toContain("claude-fable-5-2");
+
+    // Only the designer's model is not the key's to use.
+    m.claude.refuseModel("claude-fable-5-2", 404, "not_found_error", "model: claude-fable-5-2");
+    const partial = await command([], m.env, m.opts);
+    expect(partial.code).toBe(1);
+    expect(partial.lines[3]).toMatch(/^ok {3}claude /);
+    expect(partial.lines[4]).toMatch(
+      /^fail designer +the key cannot use the model "claude-fable-5-2" \(RELSPOT_MODEL_DESIGN\)$/,
+    );
+
+    // A model another step already uses is not asked about twice.
+    const same = await machine({ RELSPOT_MODEL_DESIGN: "claude-opus-5-6", RELSPOT_DESIGN_ROUNDS: "5" });
+    const shared = await diagnose(same.env, same.opts);
+    expect(same.claude.calls.map((call) => call.path)).toEqual(["/v1/models/claude-opus-5-6"]);
+    expect(named(shared, "designer")).toMatchObject({
+      status: "ok",
+      detail: "claude-opus-5-6, up to 5 rounds of correction, 600 s a request",
+    });
+
+    // What keeps the provider from answering keeps the designer from it too, and is said once.
+    same.claude.refuseModels(401, "authentication_error", "invalid x-api-key");
+    const refused = await diagnose(same.env, same.opts);
+    expect(named(refused, "claude").detail).toBe("the key was refused (401)");
+    expect(named(refused, "designer")).toMatchObject({ status: "fail" });
+    expect(named(refused, "designer").detail).toContain("not tried");
+    const keyless = await diagnose({ ...m.env, ANTHROPIC_API_KEY: undefined }, m.opts);
+    expect(named(keyless, "designer").detail).toContain("not tried");
+  });
+
+  it("checks Gemini's designer model when one is named", async () => {
+    const m = await machine();
+    const gemini = await geminiServer();
+    const env = {
+      ...m.env,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: GEMINI_KEY,
+      RELSPOT_GEMINI_BASE_URL: gemini.url,
+      RELSPOT_GEMINI_DESIGN_MODEL: "gemini-pro-latest",
+    };
+    const checks = await diagnose(env, m.opts);
+    expect(named(checks, "gemini").detail).toContain("gemini-flash-latest");
+    expect(named(checks, "designer")).toMatchObject({ status: "ok" });
+    expect(named(checks, "designer").detail).toContain("gemini-pro-latest");
+    expect(gemini.calls.map((call) => call.path)).toEqual([
+      "/v1beta/models/gemini-flash-latest",
+      "/v1beta/models/gemini-pro-latest",
+    ]);
+
+    const unknown = await diagnose({ ...env, RELSPOT_GEMINI_DESIGN_MODEL: "gemini-9" }, m.opts);
+    expect(named(unknown, "gemini")).toMatchObject({ status: "ok" });
+    expect(named(unknown, "designer")).toMatchObject({ status: "fail" });
+    expect(named(unknown, "designer").detail).toContain('"gemini-9" (RELSPOT_GEMINI_DESIGN_MODEL)');
+    expect(named(unknown, "designer").detail).toContain("gemini-flash-latest, gemini-pro-latest");
+  });
+
+  it("counts the templates the team saved, and tries their folder when the bot has made it", async () => {
+    const m = await machine();
+    const dir = path.join(m.dataDir, "templates");
+    const store = new Store(path.join(m.dataDir, "relspot.db"));
+    for (const id of ["team-1", "team-2"]) {
+      store.saveTeamTemplate({ id, name: id, files: [], jobId: null, savedBy: 1001, savedAt: 1 });
+    }
+    store.close();
+
+    // Before the bot's first start with them: the doctor makes no folder of its own.
+    const early = named(await diagnose(m.env, m.opts), "team templates");
+    expect(early).toMatchObject({ status: "ok" });
+    expect(early.detail).toContain("2 saved");
+    expect(early.detail).toContain("at its start");
+    expect(existsSync(dir)).toBe(false);
+
+    mkdirSync(dir);
+    const laid = named(await diagnose(m.env, m.opts), "team templates");
+    expect(laid).toMatchObject({ status: "ok", detail: `2 saved, laid out in ${dir}` });
+    expect(readdirSync(dir)).toEqual([]);
+
+    // Something else where the folder should be: nothing can be laid out there.
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, "");
+    const blocked = await command([], m.env, m.opts);
+    expect(blocked.code).toBe(1);
+    expect(blocked.lines[6]).toMatch(/^fail team templates +.*cannot be written/);
+    expect(blocked.lines[6]).toContain(dir);
+  });
+
   it("fails renderer by name and exits 1: another version, and no answer", async () => {
     const m = await machine();
     const other = await rendererService("9.9.9", 1, { templates: true });
     const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
     expect(mixed.code).toBe(1);
-    expect(mixed.lines[4]).toMatch(/^fail renderer /);
-    expect(mixed.lines[4]).toContain("9.9.9");
-    expect(mixed.lines[4]).toContain(VERSION);
+    expect(mixed.lines[5]).toMatch(/^fail renderer /);
+    expect(mixed.lines[5]).toContain("9.9.9");
+    expect(mixed.lines[5]).toContain(VERSION);
 
     await other.close();
     const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
@@ -349,7 +454,7 @@ describe("the doctor", () => {
 
     const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
     expect(noFfmpeg.code).toBe(1);
-    expect(noFfmpeg.lines[5]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+    expect(noFfmpeg.lines[7]).toMatch(/^fail tools +.*ffmpeg is not installed/);
 
     const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
     expect(noHeif).toMatchObject({ status: "fail" });
@@ -413,7 +518,7 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_TIME_ZONE: undefined });
     const { code, lines } = await command([], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[6]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines[8]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
   });
 
@@ -426,7 +531,9 @@ describe("the doctor", () => {
       "ok data",
       "ok telegram",
       "ok claude",
+      "ok designer",
       "ok renderer",
+      "ok team templates",
       "ok archive",
       "ok tools",
       "ok time zone",
@@ -496,8 +603,8 @@ describe("the doctor", () => {
     const m = await machine();
     const { code, lines } = await command(["--live"], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[7]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
-    expect(lines[8]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+    expect(lines[9]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[10]).toMatch(/^ok {3}admins +2 of 2 were told$/);
 
     expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");

@@ -74,6 +74,7 @@ const TEXTS = JSON.stringify({ texts: [{ platform: "x", text: "جاهز" }] });
  */
 export async function claudeServer() {
   let models: Answer | undefined;
+  const refused = new Map<string, Answer>();
   let messages: Answer | undefined;
   const error = (status: number, type: string, message: string): Answer => ({
     status,
@@ -83,7 +84,8 @@ export async function claudeServer() {
     if (call.path.startsWith("/v1/models/")) {
       const id = decodeURIComponent(call.path.slice("/v1/models/".length).split("?")[0] ?? "");
       return (
-        models ?? {
+        models ??
+        refused.get(id) ?? {
           status: 200,
           body: { type: "model", id, display_name: id, created_at: "2026-01-01T00:00:00Z" },
         }
@@ -115,6 +117,10 @@ export async function claudeServer() {
     /** From now on every question about a model is answered with this error. */
     refuseModels(status: number, type: string, message: string): void {
       models = error(status, type, message);
+    },
+    /** From now on a question about this one model is answered with this error. */
+    refuseModel(id: string, status: number, type: string, message: string): void {
+      refused.set(id, error(status, type, message));
     },
     /** From now on every message is answered with this error. */
     refuseMessages(status: number, type: string, message: string): void {

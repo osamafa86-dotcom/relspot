@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
-import type { BotConfig, ClaudeStep } from "../config.ts";
+import { type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
 import {
   type DesignInput,
@@ -79,9 +79,11 @@ const CHECK_TIMEOUT_MS = 15_000;
 export async function checkClaude(
   client: Pick<Anthropic, "models">,
   settings: BotConfig["claude"],
+  steps: readonly ClaudeStep[] = CLAUDE_STEPS,
 ): Promise<AiCheck> {
   const named = new Map<string, string[]>();
-  for (const [step, model] of Object.entries(settings.models)) {
+  for (const step of steps) {
+    const model = settings.models[step];
     named.set(model, [...(named.get(model) ?? []), `RELSPOT_MODEL_${step.toUpperCase()}`]);
   }
   const unusable: string[] = [];
