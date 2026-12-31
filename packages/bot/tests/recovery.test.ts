@@ -131,6 +131,27 @@ describe("after a restart, a job whose work was cut off", () => {
     expect(said(t)).toContain(M.resumed(1));
   });
 
+  it("gets only the clips that are missing of a delivery of four that was under way", async () => {
+    const old = await previewed({ clip: true, pictures: 2 });
+    const stuck = old.tg.hold("sendDocument", 1);
+    await old.tg.press(old.editor, old.preview, B.approve);
+    await stuck;
+    expect(old.store.getJob(1)?.state).toBe("delivering");
+    expect(documents(old).map((d) => d.files[0]?.name)).toEqual(["relspot-1-p1-9x16.mp4"]);
+
+    const t = await restarted(old);
+    await t.app.settled();
+    expect(documents(t).map((d) => d.files[0]?.name)).toEqual([
+      "relspot-1-p1-9x16.mp4",
+      "relspot-1-p1-1x1.mp4",
+      "relspot-1-p2-9x16.mp4",
+      "relspot-1-p2-1x1.mp4",
+    ]);
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    // Nothing was rendered again.
+    expect(t.renderer.renders).toEqual([]);
+  });
+
   it("asks Claude for no texts when all of them had arrived", async () => {
     const old = await delivered({ env: ONE_SIZE });
     // The record a crash right after the last text leaves: everything arrived, the job never moved on.

@@ -18,6 +18,8 @@ const chunks = <T>(items: T[], size: number): T[][] =>
  * Sends a job's preview pictures, in the order the renderer listed them (piece, then size).
  * One picture goes as a photo with the text and the buttons under it; several go as
  * albums of up to ten, followed by one message that carries the text and the buttons.
+ * A clip is previewed as its stills, which go with the pictures, and as one small moving
+ * clip, which follows them as a video; the message with the buttons comes last.
  * Gives the ids of the messages sent; the buttons are under the last one.
  */
 export async function sendPreview(
@@ -34,7 +36,9 @@ export async function sendPreview(
   const buttons = previewButtons(job.id, job.specRev);
   const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
 
-  const [only] = result.outputs;
+  const pictures = result.outputs.filter((output) => output.kind !== "video");
+  const moving = result.outputs.filter((output) => output.kind === "video");
+  const [only] = pictures;
   if (result.outputs.length === 1 && only !== undefined) {
     const sent = await api.sendPhoto(job.chatId, picture(only.file), {
       caption: text,
@@ -47,7 +51,7 @@ export async function sendPreview(
   const label = (pieceId: string, size: string): string =>
     M.pictureLabel(size, pieces.length > 1 ? pieces.indexOf(pieceId) + 1 : undefined);
   const ids: number[] = [];
-  for (const group of chunks(result.outputs, ALBUM)) {
+  for (const group of chunks(pictures, ALBUM)) {
     const [single] = group;
     if (group.length === 1 && single !== undefined) {
       const sent = await api.sendPhoto(job.chatId, picture(single.file), {
@@ -64,6 +68,17 @@ export async function sendPreview(
     );
     ids.push(...sent.map((message) => message.message_id));
   }
+  for (const output of moving) {
+    const sent = await api.sendVideo(job.chatId, picture(output.file), {
+      caption: M.previewClip(job.id, pieces.length > 1 ? pieces.indexOf(output.pieceId) + 1 : undefined),
+      width: output.width,
+      height: output.height,
+      ...(output.durationSec === undefined ? {} : { duration: Math.max(1, Math.round(output.durationSec)) }),
+      // It plays while it is still arriving.
+      supports_streaming: true,
+    });
+    ids.push(sent.message_id);
+  }
   const closing = await api.sendMessage(job.chatId, text, { reply_markup: buttons });
   ids.push(closing.message_id);
   return ids;
@@ -75,8 +90,8 @@ export function finalFileName(jobId: number, pieceId: string, size: SizeId, ext:
 }
 
 /**
- * Sends one finished picture as a file: Telegram compresses what is sent as a photo.
- * `slide` counts from one and is given for albums only. Gives the message's id.
+ * Sends one finished picture or clip as a file: Telegram compresses what is sent as a photo
+ * or as a video. `slide` counts from one and is given for albums only. Gives the message's id.
  */
 export async function sendFinal(
   api: Api,
@@ -88,7 +103,7 @@ export async function sendFinal(
   const name = finalFileName(job.id, output.pieceId, output.size, ext);
   const sent = await api.sendDocument(job.chatId, new InputFile(path.join(opts.dir, output.file), name), {
     caption: M.fileCaption(job.id, output.size, opts.slide),
-    // Telegram must not look into the file and decide that it is a picture to compress.
+    // Telegram must not look into the file and decide that it is a picture or a video to compress.
     disable_content_type_detection: true,
   });
   return sent.message_id;

@@ -273,8 +273,20 @@ export const M = {
     ahead > 0
       ? `الطلب #${jobId} · اعتُمد · في قائمة الانتظار · قبله ${ahead}`
       : `الطلب #${jobId} · اعتُمد · في قائمة الانتظار · دوره التالي`,
-  finalProgress: (jobId: number, done: number, total: number): string =>
-    `الطلب #${jobId} · الإخراج النهائي ${done}/${total}`,
+  /**
+   * How far the finals have come. Without `part`, `done` files of `total` are finished; with
+   * it (0 to 1), the file in hand is named and how far it has come: a clip takes long.
+   */
+  finalProgress: (jobId: number, done: number, total: number, part?: number): string =>
+    part === undefined
+      ? `الطلب #${jobId} · الإخراج النهائي ${done}/${total}`
+      : `الطلب #${jobId} · الإخراج النهائي ${Math.min(done + 1, total)}/${total} · ${Math.floor(Math.min(1, Math.max(0, part)) * 100)}٪`,
+  /** A final clip was held under what Telegram lets a bot send. */
+  fileLimited: (limitMb: number): string =>
+    `ملاحظة: ضُغط الفيديو ليبقى تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام، فجودته أقل مما يتيحه الأصل. يُرفع هذا الحد بتشغيل خادم Bot API محلي على السيرفر.`,
+  /** No file under the limit can hold the clip at a quality worth sending. */
+  clipTooLong: (jobId: number, limitMb: number): string =>
+    `الطلب #${jobId}: المقطع أطول من أن يُخرَج في ملف تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام. أرسل مقطعاً أقصر مع النص.`,
   delivering: (jobId: number): string => `الطلب #${jobId} · أرسل الملفات…`,
   delivered: (jobId: number, files: number): string => `✅ الطلب #${jobId} · سُلّم: ${fileCount(files)}`,
   /** Under one delivered file. `slide` counts from one, and is given for albums only. */
@@ -295,6 +307,12 @@ export const M = {
       : `الطلب #${jobId} في قائمة الانتظار · دوره التالي`,
   preview: (jobId: number, notes: string[]): string =>
     [`معاينة سريعة · الطلب #${jobId}`, ...notes].join("\n"),
+  /** Under the moving preview of a clip. `slide` counts from one, and is given for albums only. */
+  previewClip: (jobId: number, slide?: number): string =>
+    [
+      `معاينة الحركة · الطلب #${jobId}${slide === undefined ? "" : ` · شريحة ${slide}`}`,
+      "بدقة منخفضة، لمراجعة الحركة والتوقيت فقط.",
+    ].join("\n"),
   /** Under one picture of several. `slide` counts from one, and is given for albums only. */
   pictureLabel: (size: string, slide?: number): string =>
     slide === undefined ? size : `${size} · شريحة ${slide}`,

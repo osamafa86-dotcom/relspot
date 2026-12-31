@@ -7,7 +7,7 @@ import { FakeClaude } from "./fake-claude.ts";
 import { FakeClock } from "./fake-clock.ts";
 import { FakeRenderer } from "./fake-renderer.ts";
 import type { FakeUser, Sent } from "./fake-telegram.ts";
-import { photo } from "./paths.ts";
+import { clip, photo } from "./paths.ts";
 
 /** What the fake Claude proposes for a request unless a test scripts something else. */
 export const usualDraft: Draft = {
@@ -50,6 +50,8 @@ export interface FlowOptions {
   setup?: (t: TestApp) => void;
   /** How many pictures the request has. More than one is an album. */
   pictures?: number;
+  /** The request's files are clips instead of pictures. */
+  clip?: boolean;
   /** The permanent archive, for a bot that has one. */
   archive?: Archive;
 }
@@ -62,15 +64,15 @@ export async function requested(opts: FlowOptions = {}): Promise<TestApp & { car
   });
   opts.setup?.(t);
   const pictures = opts.pictures ?? 1;
+  const send = (extras: { caption?: string; groupId?: string }): Promise<number> =>
+    opts.clip === true
+      ? t.tg.video(t.editor, { file: clip, seconds: 13, ...extras })
+      : t.tg.photo(t.editor, { file: photo, ...extras });
   if (pictures === 1) {
-    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+    await send({ caption: "نص الخبر" });
   } else {
     for (let i = 0; i < pictures; i++) {
-      await t.tg.photo(t.editor, {
-        file: photo,
-        groupId: "album",
-        ...(i === 0 ? { caption: "نص الخبر" } : {}),
-      });
+      await send({ groupId: "album", ...(i === 0 ? { caption: "نص الخبر" } : {}) });
     }
     t.clock.advance(t.config.albumWaitMs);
   }
@@ -119,6 +121,10 @@ export async function restarted(
   onTestFinished(() => next.app.stop());
   return next;
 }
+
+/** What the bot sent after the proposal's card, in order. */
+export const after = (t: TestApp & { card: Sent }): Sent[] =>
+  t.tg.to(t.editor.id).filter((message) => message.id > t.card.id);
 
 /** The files the bot sent, in the order it sent them. */
 export const documents = (t: TestApp, user: FakeUser = t.editor): Sent[] =>

@@ -47,6 +47,28 @@ const REFUSED = new Set([
   "ExpiredToken",
 ]);
 
+const TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+  mp4: "video/mp4",
+  m4v: "video/x-m4v",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  json: "application/json",
+};
+
+/** The type a stored file is given, by its ending: a browser then plays a clip or shows a picture from its link. */
+export function contentTypeOf(key: string): string | undefined {
+  return TYPES[path.extname(key).slice(1).toLowerCase()];
+}
+
 /**
  * An S3-compatible bucket as the archive. Keys are stored below the configured prefix.
  * `opts` is for tests: the size of a listing's page, and how long a silent line is waited on.
@@ -88,7 +110,12 @@ export function createS3Archive(
       try {
         await new Upload({
           client,
-          params: { Bucket: bucket, Key: prefix + key, Body: body },
+          params: {
+            Bucket: bucket,
+            Key: prefix + key,
+            Body: body,
+            ContentType: contentTypeOf(key) ?? "application/octet-stream",
+          },
           partSize: PART_BYTES,
           queueSize: 4,
         }).done();

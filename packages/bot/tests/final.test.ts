@@ -7,6 +7,8 @@ import { folderBytes, jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
 import { xLength } from "../src/platforms.ts";
 import { Store } from "../src/store/store.ts";
+import { makeApp } from "./helpers/app.ts";
+import { FakeArchive } from "./helpers/fake-archive.ts";
 import { FakeClock } from "./helpers/fake-clock.ts";
 import { FakeTelegram } from "./helpers/fake-telegram.ts";
 import {
@@ -20,7 +22,7 @@ import {
   posts,
   previewed,
 } from "./helpers/flow.ts";
-import { photo, repoRoot } from "./helpers/paths.ts";
+import { clip, photo, repoRoot } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const texts = (over: Record<string, string> = {}) =>
@@ -590,5 +592,139 @@ describe("after a delivery", () => {
     const bytes = await folderBytes(dir);
     expect(bytes).toBeGreaterThan(0);
     expect(t.store.getJob(1)?.bytes).toBe(bytes);
+  });
+});
+
+describe("the finals of a clip", () => {
+  const MB = 1024 * 1024;
+
+  it("are delivered as files, one clip for each size, never as videos", async () => {
+    const t = await delivered({ clip: true });
+    expect(names(documents(t))).toEqual(["relspot-1-p1-9x16.mp4", "relspot-1-p1-1x1.mp4"]);
+    expect(documents(t).map((d) => d.caption)).toEqual([M.fileCaption(1, "9:16"), M.fileCaption(1, "1:1")]);
+    expect(documents(t)[0]?.files[0]?.path).toMatch(/output\/final\/p1-9x16\.mp4$/);
+    for (const call of t.tg.calls("sendDocument")) expect(call.disable_content_type_detection).toBe(true);
+    // The only video message is the moving preview.
+    expect(t.tg.to(t.editor.id).filter((m) => m.method === "sendVideo")).toHaveLength(1);
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(posts(t)).toHaveLength(4);
+  });
+
+  it("are rendered under what Telegram's cloud lets a bot send: 50 MB, less one for the envelope", async () => {
+    const t = await delivered({ env: ONE_SIZE, clip: true });
+    expect(t.renderer.renders.map((r) => [r.quality, r.maxFileBytes])).toEqual([
+      ["preview", 49 * MB],
+      ["final", 49 * MB],
+    ]);
+  });
+
+  it("are rendered under 2000 MB through a local Bot API server", async () => {
+    const dataDir = await tempDir();
+    const tg = new FakeTelegram({ dir: dataDir, apiRoot: "http://tg-api:8081", local: true });
+    const t = await makeApp({
+      tg,
+      dataDir,
+      env: { ...ONE_SIZE, RELSPOT_TG_API_ROOT: tg.apiRoot, RELSPOT_TG_FILES_DIR: tg.filesDir },
+    });
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", bytes: 300 * MB });
+    await t.app.settled();
+    await t.tg.press(t.editor, last(t), B.go);
+    await t.app.settled();
+    await t.tg.press(t.editor, last(t), B.approve);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(t.renderer.renders.map((r) => [r.quality, r.maxFileBytes])).toEqual([
+      ["preview", 1999 * MB],
+      ["final", 1999 * MB],
+    ]);
+  });
+
+  it("say once, after the files, that a clip was held under Telegram's limit", async () => {
+    const t = await previewed({ clip: true, setup: (app) => app.renderer.limitClips() });
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await t.app.settled();
+    const sent = t.tg.to(t.editor.id).filter((m) => m.id > t.preview.id);
+    const notes = sent.filter((m) => m.text === M.fileLimited(50));
+    expect(notes).toHaveLength(1);
+    const files = documents(t).map((d) => d.id);
+    expect(notes[0]?.id).toBeGreaterThan(Math.max(...files));
+    expect(notes[0]?.id).toBeLessThan(Math.min(...posts(t).map((p) => p.id)));
+    expect(M.fileLimited(50)).toContain("50");
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+  });
+
+  it("say nothing of a limit when no clip was held", async () => {
+    const t = await delivered({ clip: true });
+    expect(t.tg.to(t.editor.id).map((m) => m.text)).not.toContain(M.fileLimited(50));
+  });
+
+  it("do not repeat the note when the delivery is tried again", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true, setup: (app) => app.renderer.limitClips() });
+    // The first platform text is refused: the files and the note are out by then.
+    t.tg.failNext("sendMessage", { code: 400, description: "Bad Request: message text is empty" }, 1, {
+      after: 2,
+    });
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "failed", failure: { stage: "delivery" } });
+    expect(t.store.deliveredKeys(1, 1)).toEqual(["file:p1:1:1", "note:limited"]);
+    const status = t.tg.to(t.editor.id).find((m) => m.id === t.store.getJob(1)?.statusMessageId);
+    await t.tg.press(t.editor, status as never, B.retry);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(t.tg.to(t.editor.id).filter((m) => m.text === M.fileLimited(50))).toHaveLength(1);
+    expect(documents(t)).toHaveLength(1);
+  });
+
+  it("show on the status how far the clip in hand has come", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true });
+    const gate = t.renderer.hold();
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await t.renderer.held();
+    const status = last(t);
+    t.clock.advance(1000);
+    gate.release();
+    await t.app.settled();
+    const edits = t.tg.calls("editMessageText").filter((call) => call.message_id === status.id);
+    expect(edits.map((call) => call.text)).toEqual([
+      M.finalProgress(1, 0, 1, 0.5),
+      M.delivering(1),
+      M.delivered(1, 1),
+    ]);
+    // The step in hand and how far it is.
+    expect(M.finalProgress(7, 1, 4, 0.37)).toBe("الطلب #7 · الإخراج النهائي 2/4 · 37٪");
+    expect(M.finalProgress(7, 0, 4, 0)).toBe("الطلب #7 · الإخراج النهائي 1/4 · 0٪");
+    expect(M.finalProgress(7, 3, 4, 0.999)).toBe("الطلب #7 · الإخراج النهائي 4/4 · 99٪");
+    expect(M.finalProgress(7, 2, 4)).toBe("الطلب #7 · الإخراج النهائي 2/4");
+  });
+
+  it("say so, with no retry button, when the clip is too long for a file Telegram takes", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true });
+    t.renderer.failNext([
+      {
+        pieceId: "p1",
+        size: "1:1",
+        code: "media_error",
+        message: 'media "m1": the clip could not be brought under 51 MB',
+        details: { mediaId: "m1", code: "too_large" },
+      },
+    ]);
+    await t.tg.press(t.editor, t.preview, B.approve);
+    await t.app.settled();
+    expect(last(t)).toMatchObject({ text: M.clipTooLong(1, 50), buttons: [] });
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "failed",
+      failure: { stage: "final", code: "too_large" },
+    });
+    expect(documents(t)).toEqual([]);
+  });
+
+  it("go to the archive under their own names", async () => {
+    const archive = new FakeArchive();
+    await delivered({ env: ONE_SIZE, clip: true, archive });
+    expect(archive.keys("jobs/1/")).toEqual([
+      "jobs/1/final/round-1/relspot-1-p1-1x1.mp4",
+      "jobs/1/input/m1.mp4",
+    ]);
   });
 });

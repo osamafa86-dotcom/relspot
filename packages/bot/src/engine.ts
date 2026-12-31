@@ -32,7 +32,7 @@ import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "
 import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
-import { DownloadError, type TelegramFiles } from "./telegram-files.ts";
+import { DownloadError, type TelegramFiles, transferLimits } from "./telegram-files.ts";
 
 export type EngineDeps = AppDeps & {
   api: Api;
@@ -129,6 +129,9 @@ interface Texts {
 const MESSAGE_LIMIT = 4096;
 /** Claude is shown this many of a preview's pictures. */
 const PREVIEWS_SHOWN = 4;
+const MB = 1024 * 1024;
+/** The key under which a round records that it said a clip was held under Telegram's limit. */
+const LIMITED_NOTE = "note:limited";
 /** While a job is here, its design can still be changed in words. */
 const EDITABLE: JobState[] = ["proposed", "preview_queued", "previewing", "preview_ready"];
 
@@ -1249,7 +1252,10 @@ export class JobEngine {
 
     let result: JobResult;
     try {
-      result = await renderer.render(jobDir(config.dataDir, job.id), "preview", { signal });
+      result = await renderer.render(jobDir(config.dataDir, job.id), "preview", {
+        signal,
+        maxFileBytes: this.#sendable().bytes,
+      });
     } catch (error) {
       // Called off by an edit or a cancellation, which have already said so.
       if (error instanceof JobCancelledError || signal.aborted) return;
@@ -1279,6 +1285,41 @@ export class JobEngine {
         failed("telegram", error instanceof Error ? error.message : String(error)),
       );
     }
+  }
+
+  /** What Telegram lets this bot send in one file, less a megabyte for what travels with it. */
+  #sendable(): { bytes: number; limitMb: number } {
+    const { uploadBytes } = transferLimits(this.#deps.config.telegram.apiRoot);
+    return { bytes: uploadBytes - MB, limitMb: Math.floor(uploadBytes / MB) };
+  }
+
+  /**
+   * A clip of the job could not be brought under that size at a quality worth sending: no
+   * second try changes that, a shorter clip does.
+   */
+  #tooLong(job: JobRow, failures: RenderFailure[]): Failed | undefined {
+    const clips = new Set(
+      this.#deps.store
+        .listMedia(job.id)
+        .filter((media) => media.kind === "video")
+        .map((media) => media.mediaId),
+    );
+    const found = failures.find((failure) => {
+      const details = failure.details as { mediaId?: unknown; code?: unknown } | undefined;
+      return (
+        failure.code === "media_error" &&
+        details?.code === "too_large" &&
+        typeof details.mediaId === "string" &&
+        clips.has(details.mediaId)
+      );
+    });
+    if (found === undefined) return undefined;
+    return {
+      kind: "failed",
+      failure: { stage: "preview", code: "too_large", detail: found.message },
+      text: M.clipTooLong(job.id, this.#sendable().limitMb),
+      retry: false,
+    };
   }
 
   /** The job, if it is still being previewed at this revision. */
@@ -1340,6 +1381,11 @@ export class JobEngine {
       manifest?.fields.find((def) => def.key === field)?.label ?? "النص";
     log.warn("a preview could not be rendered", { jobId: job.id, failures });
 
+    const tooLong = this.#tooLong(job, failures);
+    if (tooLong !== undefined) {
+      await this.#fail(job.id, "previewing", tooLong);
+      return;
+    }
     const glyphs = failures.find((failure) => failure.code === "missing_glyphs");
     const hard = failures.find((failure) => failure.code !== "overflow" && failure.code !== "missing_glyphs");
     const tight = tightBoxes(failures.filter((failure) => failure.code === "overflow"));
@@ -1648,7 +1694,8 @@ export class JobEngine {
     try {
       result = await renderer.render(jobDir(config.dataDir, job.id), "final", {
         signal,
-        onProgress: ({ done, total }) => void status.set(M.finalProgress(job.id, done, total)),
+        maxFileBytes: this.#sendable().bytes,
+        onProgress: ({ done, total, part }) => void status.set(M.finalProgress(job.id, done, total, part)),
       });
     } catch (error) {
       await status.stop();
@@ -1666,6 +1713,14 @@ export class JobEngine {
     if (signal.aborted) return;
     if (!result.ok) {
       log.warn("the finals could not be rendered", { jobId: job.id, failures: result.failures });
+      const tooLong = this.#tooLong(job, result.failures);
+      if (tooLong !== undefined) {
+        await this.#fail(job.id, "rendering_final", {
+          ...tooLong,
+          failure: { ...tooLong.failure, stage: "final" },
+        });
+        return;
+      }
       const [first] = result.failures;
       await this.#fail(job.id, "rendering_final", failed(first?.code ?? "internal", first?.message ?? ""));
       return;
@@ -1710,6 +1765,12 @@ export class JobEngine {
         });
         store.markDelivered(jobId, job.round, key, messageId, clock.now());
         store.linkMessage(job.chatId, messageId, jobId, "final", job.specRev);
+      }
+      // Said once for the round, after the files: a clip was held under what Telegram takes.
+      if (outputs.some((output) => output.limited === true) && !sent.has(LIMITED_NOTE)) {
+        const note = await api.sendMessage(job.chatId, M.fileLimited(this.#sendable().limitMb));
+        store.markDelivered(jobId, job.round, LIMITED_NOTE, note.message_id, clock.now());
+        store.linkMessage(job.chatId, note.message_id, jobId, "final", job.specRev);
       }
       // The texts never hold the files back: if they could not be written, the editor is told after the files.
       await this.#deliverTexts(job);

@@ -25,9 +25,6 @@ export type RendererCall =
   | { method: "inspect"; jobDir: string; media: string[] }
   | { method: "render"; jobDir: string; quality: Quality };
 
-/** The size a clip is given when the limit it was rendered under is smaller than this. */
-export const FAKE_CLIP_BYTES = 8 * 1024 * 1024;
-
 const PICTURE_STARTS = [
   [0xff, 0xd8, 0xff], // JPEG
   [0x89, 0x50, 0x4e, 0x47], // PNG
@@ -80,6 +77,7 @@ export class FakeRenderer implements RendererPort {
   #manifests = new Map<string, TemplateManifest>(this.#templates.map((t) => [t.manifest.id, t.manifest]));
   #sizes = new Map<string, { width: number; height: number }>();
   #clips = new Map<string, { durationSec: number; hasAudio: boolean }>();
+  #limited = false;
   #failures: JobFailure[][] = [];
   #error: Error | null = null;
   #lowRes = false;
@@ -99,6 +97,11 @@ export class FakeRenderer implements RendererPort {
   /** What inspection reports of this clip. Others run 13 seconds with sound, at 1280x720. */
   clipOf(mediaId: string, clip: { durationSec?: number; hasAudio?: boolean }): void {
     this.#clips.set(mediaId, { durationSec: clip.durationSec ?? 13, hasAudio: clip.hasAudio ?? true });
+  }
+
+  /** From now on every final clip reports that the size limit it was given cost it quality. */
+  limitClips(): void {
+    this.#limited = true;
   }
 
   /** The next render (or the next `times` renders) answers with these failures, and with outputs for the rest. */
@@ -220,7 +223,7 @@ export class FakeRenderer implements RendererPort {
       opts.onProgress?.({ done, total, part: 0.5 });
       if (opts.signal?.aborted) throw new JobCancelledError();
       await copyFile(tinyClip, path.join(jobDir, file));
-      const limited = opts.maxFileBytes !== undefined && opts.maxFileBytes < FAKE_CLIP_BYTES;
+      const limited = final && this.#limited && opts.maxFileBytes !== undefined;
       outputs.push({
         pieceId: piece.id,
         size,

@@ -388,3 +388,49 @@ describe("[قالب آخر] under a preview", () => {
     expect(await t.tg.press(t.editor, t.preview, B.approve)).toBe(M.stalePreview);
   });
 });
+
+describe("an edit of a clip's preview", () => {
+  it("takes a reply to the moving preview, shows Claude the still alone, and brings a new preview", async () => {
+    const t = await previewed({
+      env: ONE_SIZE,
+      clip: true,
+      setup: (app) => app.claude.reply("edit", bigger),
+    });
+    const moving = t.tg.to(t.editor.id).find((m) => m.method === "sendVideo");
+    expect(moving).toBeDefined();
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: moving?.id ?? 0 });
+    await t.app.settled();
+
+    expect(t.claude.inputs("edit")[0]?.previews).toEqual([
+      { mediaType: "image/jpeg", base64: readFileSync(tiny).toString("base64") },
+    ]);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2, draft: bigger });
+    // The old preview stays as it was shown, without its buttons; the new one is whole.
+    expect(now(t, t.preview).buttons).toEqual([]);
+    const sent = t.tg.to(t.editor.id).filter((m) => m.id > t.preview.id && m.method !== "sendMessage");
+    expect(sent.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(t.store.messagesOf(1, "preview").filter((m) => m.rev === 2)).toHaveLength(3);
+  });
+
+  it("takes the whole old preview back when the edit came while its clip was uploading", async () => {
+    const t = await requested({
+      env: ONE_SIZE,
+      clip: true,
+      setup: (app) => app.claude.reply("edit", bigger),
+    });
+    const upload = t.tg.gate("sendVideo");
+    await t.tg.press(t.editor, t.card, B.go);
+    await upload.reached;
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: t.card.id });
+    await vi.waitFor(() => expect(t.store.getJob(1)).toMatchObject({ state: "previewing", specRev: 2 }));
+    upload.release();
+    await t.app.settled();
+
+    const shown = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto" || m.method === "sendVideo");
+    expect(shown.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
+    expect(t.store.messagesOf(1, "preview").every((m) => m.rev === 2)).toBe(true);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
+  });
+});

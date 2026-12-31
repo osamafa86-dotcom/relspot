@@ -27,6 +27,8 @@ export interface Sent {
   buttons: { label: string; data: string }[][];
   files: SentFile[];
   replyTo?: number;
+  /** What a message sent with sendVideo said of its clip. */
+  video?: { width?: number; height?: number; duration?: number; streaming: boolean };
   deleted: boolean;
 }
 
@@ -496,6 +498,23 @@ export class FakeTelegram {
         return this.#message(this.#record(method, p, { files: [this.#upload(p.photo)] }), "photo");
       case "sendDocument":
         return this.#message(this.#record(method, p, { files: [this.#upload(p.document)] }), "document");
+      case "sendVideo": {
+        const sent = this.#record(method, p, { files: [this.#upload(p.video)] });
+        const whole = (value: unknown): number | undefined => {
+          if (value === undefined) return undefined;
+          if (!Number.isInteger(value) || (value as number) <= 0)
+            throw bad("a video's size and length are whole numbers");
+          return value as number;
+        };
+        const video = { width: whole(p.width), height: whole(p.height), duration: whole(p.duration) };
+        sent.video = {
+          ...(video.width === undefined ? {} : { width: video.width }),
+          ...(video.height === undefined ? {} : { height: video.height }),
+          ...(video.duration === undefined ? {} : { duration: video.duration }),
+          streaming: p.supports_streaming === true,
+        };
+        return this.#message(sent, "video");
+      }
       case "sendMediaGroup": {
         const media = p.media as Payload[];
         if (!Array.isArray(media) || media.length < 2 || media.length > 10) {
@@ -603,7 +622,7 @@ export class FakeTelegram {
     return sent;
   }
 
-  #message(sent: Sent, kind?: "photo" | "document"): Record<string, unknown> {
+  #message(sent: Sent, kind?: "photo" | "document" | "video"): Record<string, unknown> {
     const file = sent.files[0];
     const id = `sent-${sent.chatId}-${sent.id}`;
     return {
@@ -615,6 +634,18 @@ export class FakeTelegram {
       ...(sent.caption === undefined ? {} : { caption: sent.caption }),
       ...(kind === "photo"
         ? { photo: [{ file_id: id, file_unique_id: `u${id}`, width: 90, height: 90 }] }
+        : {}),
+      ...(kind === "video"
+        ? {
+            video: {
+              file_id: id,
+              file_unique_id: `u${id}`,
+              width: sent.video?.width ?? 0,
+              height: sent.video?.height ?? 0,
+              duration: sent.video?.duration ?? 0,
+              file_size: file?.bytes,
+            },
+          }
         : {}),
       ...(kind === "document"
         ? {

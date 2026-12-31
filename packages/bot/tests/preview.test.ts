@@ -5,7 +5,9 @@ import type { JobFailure } from "@relspot/renderer";
 import { describe, expect, it } from "vitest";
 import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
+import { makeApp } from "./helpers/app.ts";
 import {
+  after,
   datas,
   labels,
   last,
@@ -16,7 +18,7 @@ import {
   usualDraft,
   withHeadline,
 } from "./helpers/flow.ts";
-import { photo } from "./helpers/paths.ts";
+import { clip, photo } from "./helpers/paths.ts";
 
 const overflow = (ratio = 1.42): JobFailure => ({
   pieceId: "p1",
@@ -392,5 +394,109 @@ describe("[إلغاء] while a preview is made", () => {
     expect(t.tg.to(t.editor.id)).toHaveLength(1);
     expect(last(t)).toMatchObject({ text: M.cancelled(1), buttons: [] });
     expect(t.store.getJob(1)?.state).toBe("cancelled");
+  });
+});
+
+describe("a preview of a clip", () => {
+  const MB = 1024 * 1024;
+
+  it("is a still, then the moving preview, then the message with the buttons", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true });
+    const sent = after(t);
+    expect(sent.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo", "sendMessage"]);
+    const [still, moving, closing] = sent;
+    expect(still?.files[0]?.path).toMatch(/output\/preview\/p1-1x1\.jpg$/);
+    expect(still).toMatchObject({ caption: M.pictureLabel("1:1"), buttons: [] });
+    expect(moving?.files[0]?.path).toMatch(/output\/preview\/p1-1x1\.mp4$/);
+    expect(moving).toMatchObject({
+      caption: M.previewClip(1),
+      buttons: [],
+      video: { width: 540, height: 540, duration: 13, streaming: true },
+    });
+    expect(M.previewClip(1)).toContain("#1");
+    expect(M.previewClip(1, 2)).toContain("شريحة 2");
+    // The buttons are under the last message, and nothing follows them.
+    expect(closing).toMatchObject({ id: t.preview.id, text: M.preview(1, []) });
+    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    // Every message of the preview leads back to the job.
+    expect(t.store.messagesOf(1, "preview").map((m) => m.messageId)).toEqual(sent.map((m) => m.id));
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+    // The record above says that it is a video.
+    expect(now(t, t.card).text?.split("\n")[0]).toBe("الطلب #1 · القالب: «خبر» · المقاسات: 1:1 · فيديو");
+  });
+
+  it("sends the stills of several sizes as an album, and one moving preview of the first size", async () => {
+    const t = await previewed({ clip: true });
+    const sent = after(t);
+    expect(sent.map((m) => m.method)).toEqual([
+      "sendMediaGroup",
+      "sendMediaGroup",
+      "sendVideo",
+      "sendMessage",
+    ]);
+    expect(sent.slice(0, 3).map((m) => path.basename(m.files[0]?.path ?? ""))).toEqual([
+      "p1-9x16.jpg",
+      "p1-1x1.jpg",
+      "p1-9x16.mp4",
+    ]);
+    expect(sent.slice(0, 2).map((m) => m.caption)).toEqual([M.pictureLabel("9:16"), M.pictureLabel("1:1")]);
+    expect(sent[2]).toMatchObject({ caption: M.previewClip(1), video: { width: 540, height: 960 } });
+    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
+  });
+
+  it("keeps the pictures together and names the slide of each moving preview", async () => {
+    const t = await makeApp();
+    await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 3, caption: "نص" });
+    await t.tg.photo(t.editor, { file: photo, groupId: "g", messageId: 4 });
+    await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 5 });
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    const card = last(t);
+    await t.tg.press(t.editor, card, B.go);
+    await t.app.settled();
+    const sent = after({ ...t, card });
+    expect(sent.map((m) => path.basename(m.files[0]?.path ?? m.method))).toEqual([
+      "p1-9x16.jpg",
+      "p1-1x1.jpg",
+      "p2-9x16.jpg",
+      "p2-1x1.jpg",
+      "p3-9x16.jpg",
+      "p3-1x1.jpg",
+      "p1-9x16.mp4",
+      "p3-9x16.mp4",
+      "sendMessage",
+    ]);
+    expect(sent.filter((m) => m.method === "sendVideo").map((m) => m.caption)).toEqual([
+      M.previewClip(1, 1),
+      M.previewClip(1, 3),
+    ]);
+    expect(t.tg.calls("sendMediaGroup")).toHaveLength(1);
+  });
+
+  it("is rendered under what Telegram lets a bot send", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true });
+    expect(t.renderer.renders.map((r) => [r.quality, r.maxFileBytes])).toEqual([["preview", 49 * MB]]);
+  });
+
+  it("says so, with no retry button, when the clip is too long for a file Telegram takes", async () => {
+    const t = await requested({ env: ONE_SIZE, clip: true });
+    t.renderer.failNext([
+      {
+        pieceId: "p1",
+        size: "1:1",
+        code: "media_error",
+        message:
+          'media "m1": the clip is 2400 s long: a file of at most 51 MB leaves its picture under 150 kbit/s',
+        details: { mediaId: "m1", code: "too_large" },
+      },
+    ]);
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.app.settled();
+    expect(now(t, t.card)).toMatchObject({ text: M.clipTooLong(1, 50), buttons: [] });
+    expect(M.clipTooLong(1, 50)).toContain("50");
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "failed",
+      failure: { stage: "preview", code: "too_large" },
+    });
   });
 });

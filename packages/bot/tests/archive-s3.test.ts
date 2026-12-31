@@ -6,7 +6,7 @@ import type { AddressInfo, Socket } from "node:net";
 import path from "node:path";
 import { CreateBucketCommand, S3Client } from "@aws-sdk/client-s3";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { ArchiveError, createS3Archive } from "../src/archive.ts";
+import { ArchiveError, contentTypeOf, createS3Archive } from "../src/archive.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 // Runs against an S3-compatible server when one is named:
@@ -54,6 +54,50 @@ describe("the archive and a storage that breaks off", () => {
     );
     expect(existsSync(dest)).toBe(false);
     expect(readdirSync(path.join(dir, "input"))).toEqual([]);
+  });
+});
+
+describe("what the archive says a file is", () => {
+  it("names the type by the file's ending", () => {
+    expect(contentTypeOf("jobs/1/final/round-1/relspot-1-p1-9x16.mp4")).toBe("video/mp4");
+    expect(contentTypeOf("jobs/1/input/m1.MOV")).toBe("video/quicktime");
+    expect(contentTypeOf("jobs/1/final/round-1/relspot-1-p1-1x1.jpg")).toBe("image/jpeg");
+    expect(contentTypeOf("jobs/1/input/m2.png")).toBe("image/png");
+    expect(contentTypeOf("jobs/1/input/job.json")).toBe("application/json");
+    expect(contentTypeOf("backups/relspot-2026-12-31.sqlite.gz")).toBeUndefined();
+  });
+
+  it("stores a clip with the type video/mp4", async () => {
+    const seen: { path: string | undefined; type: string | undefined }[] = [];
+    const server = http.createServer((request, response) => {
+      seen.push({ path: request.url, type: request.headers["content-type"] });
+      request.resume();
+      request.on("end", () => {
+        response.writeHead(200, { etag: '"0123456789abcdef0123456789abcdef"' });
+        response.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const archive = createS3Archive({
+      endpoint: `http://127.0.0.1:${port}`,
+      region: "us-east-1",
+      bucket: "team-archive",
+      prefix: "",
+      accessKeyId: "AKIATEST",
+      secretAccessKey: "a-secret-of-no-real-store",
+      pathStyle: true,
+    });
+    const dir = await tempDir();
+    await writeFile(path.join(dir, "a.mp4"), randomBytes(2000));
+    await writeFile(path.join(dir, "a.bin"), randomBytes(200));
+    await archive.put("jobs/1/final/round-1/relspot-1-p1-9x16.mp4", path.join(dir, "a.mp4"));
+    await archive.put("backups/relspot.sqlite.gz", path.join(dir, "a.bin"));
+    expect(seen.map((s) => [s.path?.split("?")[0], s.type])).toEqual([
+      ["/team-archive/jobs/1/final/round-1/relspot-1-p1-9x16.mp4", "video/mp4"],
+      ["/team-archive/backups/relspot.sqlite.gz", "application/octet-stream"],
+    ]);
   });
 });
 
