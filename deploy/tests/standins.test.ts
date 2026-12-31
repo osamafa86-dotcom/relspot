@@ -7,6 +7,7 @@ import { type Person, standins } from "../smoke/standins.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const PHOTO = path.join(repoRoot, "examples/sample-job/input/photo.jpg");
+const CLIP = path.join(repoRoot, "packages/bot/tests/fixtures/tiny.mp4");
 const TOKEN = "7000006:TEST-token-of-the-standins";
 const reem: Person = { id: 1001, first_name: "ريم", username: "reem" };
 
@@ -100,6 +101,35 @@ describe("the stand-in for Telegram", () => {
       expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(PHOTO))).toBe(true);
     }
     expect((await fetch(`${root}/file/bot${TOKEN}/photos/none.jpg`)).status).toBe(404);
+  });
+
+  it("hands a person's clip over as a video, and keeps a clip the bot sends as one", async () => {
+    const { s, api, root } = await setup();
+    s.video(reem, CLIP, { seconds: 1, width: 320, height: 180, caption: "خبر مصوّر" });
+    const [update] = await api.getUpdates({ timeout: 0 });
+    expect(update?.message).toMatchObject({
+      caption: "خبر مصوّر",
+      video: { width: 320, height: 180, duration: 1, mime_type: "video/mp4", file_size: 11902 },
+    });
+    const file = await api.getFile(update?.message?.video?.file_id as string);
+    expect(file.file_path).toMatch(/^videos\/.*\.mp4$/);
+    const response = await fetch(`${root}/file/bot${TOKEN}/${file.file_path}`);
+    expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(CLIP))).toBe(true);
+
+    const sent = await api.sendVideo(1001, new InputFile(CLIP, "p1-1x1.mp4"), {
+      caption: "معاينة الحركة",
+      width: 540,
+      height: 540,
+      duration: 1,
+      supports_streaming: true,
+    });
+    expect(sent.video).toMatchObject({ width: 540, height: 540, duration: 1 });
+    expect(s.sent.at(-1)).toMatchObject({
+      method: "sendVideo",
+      caption: "معاينة الحركة",
+      files: [{ name: "p1-1x1.mp4", kind: "video" }],
+    });
+    expect(s.sent.at(-1)?.files[0]?.bytes.equals(readFileSync(CLIP))).toBe(true);
   });
 
   it("sends a press with the message as it stands, and finds a message when it comes", async () => {

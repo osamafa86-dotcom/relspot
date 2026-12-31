@@ -34,12 +34,47 @@ JPEG decoders:
 `;
 const missing = (file: string): Error => Object.assign(new Error(`spawn ${file} ENOENT`), { code: "ENOENT" });
 
-/** The programs of a machine that has them all. A test takes one away by name. */
+/** What `ffmpeg -filters` and `ffmpeg -encoders` print, cut to the lines that matter and a few beside them. */
+const FILTERS = `Filters:
+  T.. = Timeline support
+  .S. = Slice threading
+  A = Audio input/output
+  V = Video input/output
+ ... loudnorm          A->A       EBU R128 loudness normalization
+ T.C boxblur           V->V       Blur the input.
+ TSC gblur             V->V       Apply Gaussian Blur filter.
+ .S. tonemap           V->V       Conversion to/from different dynamic ranges.
+ ... tonemap_vaapi     V->V       VAAPI VPP for tone-mapping
+ .SC zscale            V->V       Apply resizing, colorspace and bit depth conversion.
+`;
+const ENCODERS = `Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ V....D libx264rgb           libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 RGB (codec h264)
+ V....D mpeg4                MPEG-4 part 2
+ A....D aac                  AAC (Advanced Audio Coding)
+ A....D libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)
+`;
+
+/**
+ * The programs of a machine that has them all. A test takes a program away by name, or a
+ * filter or an encoder out of what ffmpeg lists.
+ */
 const tools =
-  (absent: string[] = [], decoders = DECODERS): NonNullable<DoctorOptions["run"]> =>
+  (absent: string[] = [], decoders = DECODERS, lacking: string[] = []): NonNullable<DoctorOptions["run"]> =>
   async (file, args) => {
     if (absent.includes(file)) throw missing(file);
+    const listed = (text: string): string =>
+      text
+        .split("\n")
+        .filter((line) => !lacking.some((name) => line.split(/\s+/)[2] === name))
+        .join("\n");
+    if (file === "ffmpeg" && args.includes("-filters")) return listed(FILTERS);
+    if (file === "ffmpeg" && args.includes("-encoders")) return listed(ENCODERS);
     if (file === "ffmpeg") return "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) the FFmpeg developers\n";
+    if (file === "ffprobe") return "ffprobe version 6.1.1-3ubuntu5 Copyright (c) the FFmpeg developers\n";
     if (args.includes("--list-decoders")) return decoders;
     return "";
   };
@@ -322,6 +357,50 @@ describe("the doctor", () => {
     const newer = await without({ run: tools(["heif-convert"]) });
     expect(newer).toMatchObject({ status: "ok" });
     expect(newer.detail).toContain("heif-dec");
+  });
+
+  it("reads the tools for clips too: ffprobe, the encoders and the filters", async () => {
+    const m = await machine();
+    expect(named(await diagnose(m.env, m.opts), "tools")).toEqual({
+      name: "tools",
+      status: "ok",
+      detail: "ffmpeg 6.1.1, ffprobe, libx264, aac, zscale, tonemap, loudnorm, gblur, heif-dec with libde265",
+    });
+  });
+
+  it("fails tools when ffmpeg lacks what a clip needs, each by name with what brings it", async () => {
+    const m = await machine();
+    const lacking = async (...names: string[]): Promise<Check> =>
+      named(await diagnose(m.env, { ...m.opts, run: tools([], undefined, names) }), "tools");
+
+    const noZscale = await lacking("zscale");
+    expect(noZscale).toMatchObject({ status: "fail" });
+    expect(noZscale.detail).toMatch(/ffmpeg has no filter zscale \(.*libzimg.*\)/);
+    // A filter with a longer name does not stand in for it.
+    expect((await lacking("tonemap")).detail).toMatch(/no filter tonemap \(/);
+
+    const noEncoder = await lacking("libx264", "aac");
+    expect(noEncoder).toMatchObject({ status: "fail" });
+    expect(noEncoder.detail).toMatch(/ffmpeg has no encoder libx264 \(.*libx264.*\)/);
+    expect(noEncoder.detail).toMatch(/ffmpeg has no encoder aac \(/);
+
+    const several = await lacking("loudnorm", "gblur");
+    expect(several.detail).toMatch(/no filter loudnorm \(.*no filter gblur \(/);
+
+    const noProbe = named(await diagnose(m.env, { ...m.opts, run: tools(["ffprobe"]) }), "tools");
+    expect(noProbe).toMatchObject({ status: "fail" });
+    expect(noProbe.detail).toContain("ffprobe is not installed (package ffmpeg)");
+  });
+
+  it("warns when ffmpeg cannot say what it has", async () => {
+    const m = await machine();
+    const run: NonNullable<DoctorOptions["run"]> = async (file, args) => {
+      if (file === "ffmpeg" && args.includes("-filters")) throw new Error("Killed");
+      return tools()(file, args);
+    };
+    const check = named(await diagnose(m.env, { ...m.opts, run }), "tools");
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check.detail).toContain("ffmpeg could not list its filters (Killed)");
   });
 
   it("warns when the time zone is not set, and a warning is not a failure", async () => {

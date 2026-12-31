@@ -314,6 +314,28 @@ describe("a limit on the file's size", () => {
     expect(bytes).toBeLessThan(40_000_000);
   });
 
+  it("writes a short clip with its sound under a limit far above what it needs", async () => {
+    // What Telegram's cloud takes from a bot, and what a local Bot API server takes.
+    const short = await clip({ seconds: 1, width: 640, height: 360 });
+    const overlay = await layer(short);
+    for (const maxBytes of [49 * 1024 * 1024, 1999 * 1024 * 1024]) {
+      const done = await compose(short, overlay, { maxBytes });
+      expect(done.limited).toBe(false);
+      const { stdout } = await run("ffprobe", [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_name",
+        "-of",
+        "csv=p=0",
+        done.out,
+      ]);
+      expect(stdout.trim().split("\n")).toEqual(["h264", "aac"]);
+    }
+    const long = await compose(wide, frames, { maxBytes: 1999 * 1024 * 1024 });
+    expect(long.limited).toBe(false);
+  });
+
   it("refuses a limit that leaves the picture nothing", async () => {
     const error = await compose(noisy, noise, { maxBytes: 150_000 }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(MediaError);

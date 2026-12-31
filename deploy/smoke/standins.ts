@@ -17,8 +17,8 @@ export interface Person {
 export interface SentFile {
   name: string;
   bytes: Buffer;
-  /** How Telegram would show it: compressed as a photo, or as it is as a document. */
-  kind: "photo" | "document";
+  /** How Telegram would show it: compressed as a photo, playing as a video, or as it is as a document. */
+  kind: "photo" | "document" | "video";
 }
 
 /** A message of the bot, as its chat shows it now: edits applied. */
@@ -30,6 +30,8 @@ export interface Sent {
   caption?: string;
   buttons: { label: string; data: string }[][];
   files: SentFile[];
+  /** What a message sent with sendVideo said of its clip. */
+  video?: { width?: unknown; height?: unknown; duration?: unknown };
   deleted: boolean;
 }
 
@@ -53,6 +55,12 @@ export interface Standins {
   photo(from: Person, file: string, caption?: string): number;
   /** A file sent as it is. */
   document(from: Person, file: string, opts: { name: string; mime: string; caption?: string }): number;
+  /** A clip sent as a video, with what Telegram says of it. */
+  video(
+    from: Person,
+    file: string,
+    opts: { seconds: number; width: number; height: number; caption?: string },
+  ): number;
   /** A press of the button with this data on that message. */
   press(from: Person, messageId: number, data: string): void;
   /** The first message that fits, now or as soon as the bot sends or edits one. */
@@ -266,6 +274,17 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     ...(entry.files[0]?.kind === "photo"
       ? { photo: [{ file_id: `sent-${entry.chatId}-${entry.id}`, file_unique_id: "u", width: 1, height: 1 }] }
       : {}),
+    ...(entry.files[0]?.kind === "video"
+      ? {
+          video: {
+            file_id: `sent-${entry.chatId}-${entry.id}`,
+            file_unique_id: "u",
+            width: Number(entry.video?.width ?? 0),
+            height: Number(entry.video?.height ?? 0),
+            duration: Number(entry.video?.duration ?? 0),
+          },
+        }
+      : {}),
     ...(entry.files[0]?.kind === "document"
       ? {
           document: {
@@ -310,6 +329,11 @@ export async function standins(opts: { token: string; host?: string; port?: numb
         return shown(record(method, p, { files: [upload(p.photo, files, "photo")] }));
       case "sendDocument":
         return shown(record(method, p, { files: [upload(p.document, files, "document")] }));
+      case "sendVideo": {
+        const entry = record(method, p, { files: [upload(p.video, files, "video")] });
+        entry.video = { width: p.width, height: p.height, duration: p.duration };
+        return shown(entry);
+      }
       case "sendMediaGroup": {
         const media = p.media as { type: string; media: string; caption?: string }[];
         const out: Payload[] = [];
@@ -505,6 +529,21 @@ export async function standins(opts: { token: string; host?: string; port?: numb
           file_size: statSync(file).size,
         },
         ...(docOpts.caption === undefined ? {} : { caption: docOpts.caption }),
+      });
+    },
+    video(from, file, videoOpts) {
+      const id = register(file, "videos", "mp4");
+      return message(from, {
+        video: {
+          file_id: id,
+          file_unique_id: `u${id}`,
+          width: videoOpts.width,
+          height: videoOpts.height,
+          duration: videoOpts.seconds,
+          mime_type: "video/mp4",
+          file_size: statSync(file).size,
+        },
+        ...(videoOpts.caption === undefined ? {} : { caption: videoOpts.caption }),
       });
     },
     press(from, messageId, data) {

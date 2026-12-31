@@ -29,6 +29,14 @@ const LEAST_VIDEO_BPS = 200_000;
 const TIGHT_VIDEO_BPS = 2_000_000;
 /** Part of a size limit that is left for the container and for the encoder's misses. */
 const HEADROOM = 0.94;
+/**
+ * Bits for each pixel of each frame that no encode at these qualities spends. A size limit
+ * that allows more than this is no limit on the encoder: it would only raise the level the
+ * file claims to need, and above 2 Gbit/s the encoder refuses the number.
+ */
+const FREE_BITS_PER_PIXEL = 0.5;
+/** The highest rate the encoder takes as a limit. */
+const MOST_RATE_BPS = 2_000_000_000;
 
 const SCALER = "lanczos+accurate_rnd+full_chroma_int";
 const rate = (fps: { num: number; den: number }): string => `${fps.num}/${fps.den}`;
@@ -419,12 +427,20 @@ export async function composeVideo(input: {
       { ...run, durationSec, ...(input.onProgress ? { onProgress: input.onProgress } : {}) },
     );
 
+  // A limit far above what the picture can spend is left to the check after the encode.
+  const allowed = maxrate;
+  const even = (side: number): number => Math.floor((side * frames.scale) / 2) * 2;
+  const free = (even(frames.width) * even(frames.height) * FREE_BITS_PER_PIXEL * fps.num) / fps.den;
+  if (maxrate !== undefined && maxrate >= free) maxrate = undefined;
+
   try {
     await encode(maxrate);
     let bytes = (await stat(partial)).size;
-    if (input.maxBytes !== undefined && maxrate !== undefined && bytes > input.maxBytes) {
-      // The encoder overran its rate. Once more, lower by as much as it overran.
-      maxrate = Math.max(LEAST_VIDEO_BPS / 2, maxrate * (input.maxBytes / bytes) * 0.92);
+    if (input.maxBytes !== undefined && allowed !== undefined && bytes > input.maxBytes) {
+      // The encoder overran its rate, or spent more than was thought possible when it was
+      // left free. Once more, lower by as much as it overran.
+      const from = Math.min(maxrate ?? allowed, MOST_RATE_BPS, (bytes * 8) / durationSec);
+      maxrate = Math.max(LEAST_VIDEO_BPS / 2, from * (input.maxBytes / bytes) * 0.92);
       await encode(maxrate);
       bytes = (await stat(partial)).size;
       if (bytes > input.maxBytes) {

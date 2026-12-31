@@ -30,6 +30,8 @@ const TOKEN = "7000010:SMOKE-token-of-no-real-bot";
 const admin: Person = { id: 1001, first_name: "ريم", username: "reem" };
 const PHOTO = path.join(root, "examples/sample-job/input/photo.jpg");
 const TILED = path.join(root, "packages/renderer/tests/fixtures/tiled.heic");
+/** One second of footage with sound, 320 by 180. */
+const CLIP = path.join(root, "packages/bot/tests/fixtures/tiny.mp4");
 const KEY = "smoke-key-of-no-real-account";
 const GRACE_S = 60;
 /** How long a switch may wait for healthy containers in this run. */
@@ -85,7 +87,7 @@ interface Ran {
 function run(
   command: string,
   args: string[],
-  opts: { env?: NodeJS.ProcessEnv; echo?: boolean; input?: string } = {},
+  opts: { env?: NodeJS.ProcessEnv; echo?: boolean; input?: string | Buffer } = {},
 ): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
@@ -258,6 +260,39 @@ async function toPreview(s: Standins, job: number): Promise<{ carrier: Sent; pre
   return { carrier, previews };
 }
 
+/**
+ * What the renderer's own ffprobe reads of a clip that is piped to it: its picture track and
+ * its sound track. Only a file whose index comes first (faststart) can be read from a pipe.
+ */
+async function probed(container: string, clip: Buffer): Promise<string> {
+  const ran = await run(
+    "docker",
+    [
+      "exec",
+      "-i",
+      container,
+      "ffprobe",
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type,codec_name,profile,pix_fmt,width,height,sample_rate,channels",
+      "-of",
+      "json",
+      "-i",
+      "pipe:0",
+    ],
+    { input: clip },
+  );
+  if (ran.code !== 0) fail(`ffprobe could not read the clip from a pipe:\n${ran.out}`);
+  const { streams } = JSON.parse(ran.out) as { streams: Record<string, string | number>[] };
+  const v = streams.find((stream) => stream.codec_type === "video");
+  const a = streams.find((stream) => stream.codec_type === "audio");
+  return [
+    `${v?.codec_name} ${v?.profile} ${v?.pix_fmt} ${v?.width}x${v?.height}`,
+    a === undefined ? "no sound" : `${a.codec_name} ${a.sample_rate} Hz ${a.channels} ch`,
+  ].join(", ");
+}
+
 /** The share of a picture that each of the four quarters' colours takes. */
 async function colours(picture: Buffer): Promise<Record<"red" | "green" | "blue" | "yellow", number>> {
   const { data: raw, info } = await sharp(picture)
@@ -395,9 +430,29 @@ async function main(): Promise<void> {
     ok(`all four quarters are in the preview: ${seen.join(", ")}`);
   }
 
+  title("A clip with a caption comes back moving, then as a video file");
+  s.answer("understand", FRAME_DRAFT);
+  s.video(admin, CLIP, { seconds: 1, width: 320, height: 180, caption: "انشر هذا المقطع كما هو" });
+  const clip = await toPreview(s, 3);
+  const moving = s.sent.filter((m) => m.chatId === admin.id && m.method === "sendVideo");
+  const small = moving.at(-1)?.files[0] ?? fail("request 3 reached its preview without a moving preview");
+  const renderer = await containerOf("renderer");
+  ok(`a still, then a moving preview: ${small.name}, ${await probed(renderer, small.bytes)}`);
+  s.press(admin, clip.carrier.id, buttonOf(clip.carrier, "j:3:ok:"));
+  const video = await s.until(
+    "the final video file",
+    (sent) =>
+      sent
+        .flatMap((m) => m.files)
+        .find((file) => file.kind === "document" && file.name === "relspot-3-p1-1x1.mp4"),
+    600_000,
+  );
+  const read = await probed(renderer, video.bytes);
+  if (read !== "h264 High yuv420p 1080x1080, aac 48000 Hz 2 ch") fail(`the final video is: ${read}`);
+  ok(`sent as a document: ${video.name}, ${read}`);
+
   title("What each container can reach");
   const bot = await containerOf("bot");
-  const renderer = await containerOf("renderer");
   const fromBot = await reach(bot, `${standin}/health`);
   if (fromBot !== "reached 200") fail(`the bot and the stand-in: ${fromBot}`);
   ok("the bot reaches the stand-in");
@@ -601,7 +656,7 @@ async function main(): Promise<void> {
       look,
     ),
   ) as { names: string[]; version: string; jobs: number };
-  if (found.names.length !== 1 || found.jobs !== 2) fail(`the backup holds: ${JSON.stringify(found)}`);
+  if (found.names.length !== 1 || found.jobs !== 3) fail(`the backup holds: ${JSON.stringify(found)}`);
   ok(`${found.names[0]} is a whole database (schema version ${found.version}) with both requests`);
 
   const status = await relspot("status");

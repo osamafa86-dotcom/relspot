@@ -224,21 +224,68 @@ async function checkRenderer(
 const isMissing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
-/** The programs the renderer converts pictures with: ffmpeg, and libheif's tool with an HEVC decoder for iPhone pictures. */
+/** What a clip needs of ffmpeg beyond the program itself, each with what brings it. */
+const CLIP_ENCODERS = [
+  { name: "libx264", from: "ffmpeg built with libx264: the distribution's package ffmpeg has it" },
+  { name: "aac", from: "a full build of ffmpeg: the distribution's package ffmpeg" },
+];
+const CLIP_FILTERS = [
+  { name: "zscale", from: "ffmpeg built with libzimg: the distribution's package ffmpeg has it" },
+  { name: "tonemap", from: "a full build of ffmpeg: the distribution's package ffmpeg" },
+  { name: "loudnorm", from: "a full build of ffmpeg: the distribution's package ffmpeg" },
+  { name: "gblur", from: "a full build of ffmpeg: the distribution's package ffmpeg" },
+];
+
+/** The names in a list ffmpeg prints: a column of flags, then the name. */
+const listedNames = (listing: string): Set<string> =>
+  new Set([...listing.matchAll(/^\s*[A-Z.|]{3,6}\s+(\S+)\s/gm)].map((match) => match[1] as string));
+
+/**
+ * The programs the renderer works with: ffmpeg and ffprobe, the encoders and filters a clip
+ * goes through, and libheif's tool with an HEVC decoder for iPhone pictures.
+ */
 async function checkTools(run: NonNullable<DoctorOptions["run"]>): Promise<Finding> {
   const found: string[] = [];
   const wrong: string[] = [];
   const unsure: string[] = [];
 
+  let ffmpeg = false;
   try {
     const version = /ffmpeg version n?(\d+(?:\.\d+)*)/i.exec(await run("ffmpeg", ["-version"]))?.[1];
     found.push(version === undefined ? "ffmpeg" : `ffmpeg ${version}`);
+    ffmpeg = true;
   } catch (error) {
     wrong.push(
       isMissing(error)
         ? "ffmpeg is not installed (package ffmpeg)"
         : `ffmpeg does not run (${reason(error)})`,
     );
+  }
+  try {
+    await run("ffprobe", ["-version"]);
+    found.push("ffprobe");
+  } catch (error) {
+    wrong.push(
+      isMissing(error)
+        ? "ffprobe is not installed (package ffmpeg)"
+        : `ffprobe does not run (${reason(error)})`,
+    );
+  }
+  if (ffmpeg) {
+    for (const [what, flag, wanted] of [
+      ["encoder", "-encoders", CLIP_ENCODERS],
+      ["filter", "-filters", CLIP_FILTERS],
+    ] as const) {
+      try {
+        const names = listedNames(await run("ffmpeg", ["-hide_banner", flag]));
+        for (const { name, from } of wanted) {
+          if (names.has(name)) found.push(name);
+          else wrong.push(`ffmpeg has no ${what} ${name} (${from})`);
+        }
+      } catch (error) {
+        unsure.push(`ffmpeg could not list its ${what}s (${reason(error)})`);
+      }
+    }
   }
 
   let heif: { tool: string; listed?: string; error?: unknown } | undefined;
