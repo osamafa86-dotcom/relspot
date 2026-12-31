@@ -1,10 +1,11 @@
 import { rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { FRAME_PATTERN, type OverlayFrames } from "./capture.ts";
+import { frameFile, type OverlayFrames } from "./capture.ts";
 import { runFfmpeg } from "./ffmpeg.ts";
 import { MediaError, type PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
+import { type FramePlan, frameTime } from "./timeline.ts";
 import { TONEMAP, VIDEO_INPUT } from "./video-probe.ts";
 
 /** How a clip is encoded. */
@@ -324,6 +325,23 @@ export function blurCommands(blur: readonly number[], fps: { num: number; den: n
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * The design's pictures as FFmpeg's `concat` reads them: each one that was drawn, once, and
+ * for how long it stands. A design rests for much of a clip, and a picture that is read and
+ * converted again for every frame it stands costs as much as one that moves.
+ */
+export function pictureList(plan: FramePlan): string {
+  const { fps, drawn } = plan;
+  // Each length is taken between two rounded instants, so that no error adds up over a long clip.
+  const at = (frame: number): number => Math.round(frameTime(frame, fps) * 1e6);
+  const lines = drawn.map((frame, i) => {
+    const stands = at(drawn[i + 1] ?? plan.frames) - at(frame);
+    // The rate is the clock a picture's instant is counted by: without it, twenty-five a second.
+    return `file ${frameFile(frame)}\noption framerate ${rate(fps)}\nduration ${(stands / 1e6).toFixed(6)}\n`;
+  });
+  return `ffconcat version 1.0\n${lines.join("")}`;
+}
+
 /** The least bits a second a picture of this size is worth sending at. */
 export function leastRate(width: number, height: number, minKbps: number): number {
   return Math.max(LEAST_OF_ALL_BPS, Math.round((minKbps * 1000 * width * height) / LEAST_RATE_PIXELS));
@@ -419,6 +437,8 @@ export async function composeVideo(input: {
     if (firstBlurred < 0) firstBlurred = frame;
     lastBlurred = frame;
   });
+  const pictures = path.join(frames.dir, "design.ffconcat");
+  await writeFile(pictures, pictureList(frames.plan));
   const track = path.join(frames.dir, "blur.cmd");
   if (strongest > 0) await writeFile(track, blurCommands(frames.blur, fps));
 
@@ -486,13 +506,12 @@ export async function composeVideo(input: {
         "-protocol_whitelist",
         "file",
         "-f",
-        "image2",
-        "-framerate",
-        rate(fps),
-        "-start_number",
+        "concat",
+        // The list is written here and names files of its own folder; it could not give a rate otherwise.
+        "-safe",
         "0",
         "-i",
-        path.join(frames.dir, FRAME_PATTERN),
+        pictures,
         "-filter_complex",
         graph,
         "-map",
@@ -570,6 +589,7 @@ export async function composeVideo(input: {
   } finally {
     await rm(partial, { force: true });
     await rm(track, { force: true });
+    await rm(pictures, { force: true });
   }
 }
 

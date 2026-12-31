@@ -14,6 +14,7 @@ import { loadBrand } from "./brand.ts";
 import { BrowserPool } from "./browser.ts";
 import { JobCancelledError } from "./cancel.ts";
 import type { RendererConfig } from "./config.ts";
+import { MadeClips } from "./made-clips.ts";
 import { MediaError, type PreparedMedia, prepareImage } from "./media.ts";
 import { TemplatePageError, TemplateTimeoutError } from "./page.ts";
 import {
@@ -36,7 +37,8 @@ import { Turns } from "./turns.ts";
 import { probeVideo } from "./video-probe.ts";
 
 /**
- * "preview" is quicker, for the editor to judge by. "final" is what gets published.
+ * "preview" is for the editor to judge by: of a clip, one size in motion. "final" is what
+ * gets published.
  * "check" is a preview that nobody is shown: it says whether a design draws, and how it looks.
  */
 export type Quality = "preview" | "final" | "check";
@@ -56,6 +58,11 @@ export interface JobOutput {
   durationSec?: number;
   /** The clip was held under the size limit the render was given, at a cost in quality. */
   limited?: boolean;
+  /**
+   * What a clip's own work took, in seconds: drawing its design, and putting it together with
+   * the footage. Both are 0 for a final that is its approved preview.
+   */
+  took?: { drawSec: number; encodeSec: number };
 }
 
 export type JobFailureCode =
@@ -97,6 +104,11 @@ export interface RenderProgress {
   total: number;
   /** How far the clip in hand has come, from 0 to 1. */
   part?: number;
+  /**
+   * Said once in the preview of a job with a clip, when every still of the job is written:
+   * the design can be looked at while the clip, which takes far longer, is made.
+   */
+  stills?: JobOutput[];
 }
 
 export { JobCancelledError };
@@ -157,6 +169,7 @@ export async function createRenderDeps(
     brand,
     config,
     clipTurns: new Turns(config.video.parallel),
+    madeClips: new MadeClips(),
     problems: catalog.problems,
   };
 }
@@ -272,6 +285,17 @@ export async function renderJob(
       progress.done++;
       tell({ ...progress });
     }
+  };
+  const awaited = moving && spec.pieces.some((piece) => clipsOf(piece).length > 0);
+  const stills = new Map<string, JobOutput>();
+  /** One step for a picture that is written; with the last still of a preview, all of them. */
+  const drew = (output: JobOutput): void => {
+    stills.set(`${output.pieceId} ${output.size}`, output);
+    const all = awaited
+      ? spec.pieces.flatMap((piece) => piece.sizes.map((size) => stills.get(`${piece.id} ${size}`)))
+      : [undefined];
+    progress.done++;
+    tell(all.includes(undefined) ? { ...progress } : { ...progress, stills: all as JobOutput[] });
   };
   /** Says how far the clip in hand has come, a hundredth at a time and never backwards. */
   const partway = (): ((part: number) => void) => {
@@ -392,8 +416,10 @@ export async function renderJob(
           const attempt = async (size: SizeId, write: () => Promise<JobOutput>): Promise<boolean> => {
             try {
               stopIfCancelled();
-              outputs.push(await write());
-              step();
+              const output = await write();
+              outputs.push(output);
+              if (output.kind === "image") drew(output);
+              else step();
               return true;
             } catch (error) {
               if (error instanceof JobCancelledError) throw error;
@@ -469,7 +495,7 @@ export async function renderJob(
               lowResolution: done.lowResolution,
               kind: "image",
             };
-            step();
+            drew(output);
             return { output };
           } catch (error) {
             if (error instanceof JobCancelledError) return { cancelled: true as const };

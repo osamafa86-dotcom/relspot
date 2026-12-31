@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { JobSpec, MediaItem, Piece } from "@relspot/core";
@@ -17,7 +17,7 @@ import { renderVideo, renderVideoStill } from "../src/render-video.ts";
 import { startRendererServer } from "../src/server.ts";
 import { probeVideo } from "../src/video-probe.ts";
 import { cli } from "./helpers/cli.ts";
-import { frameAt, makeClip, pixelAt, probeOutput } from "./helpers/clips.ts";
+import { frameAt, loudnessOf, makeClip, pixelAt, probeOutput } from "./helpers/clips.ts";
 import { makeDeps } from "./helpers/deps.ts";
 import { makeJob } from "./helpers/jobs.ts";
 import { fixtures, repoBrand } from "./helpers/paths.ts";
@@ -330,6 +330,124 @@ describe("a job with a clip", () => {
     ]);
     expect(result.outputs[2]).toMatchObject({ durationSec: 2, limited: false });
     expect(steps.at(-1)).toEqual({ done: 3, total: 3 });
+  });
+
+  it("says once that the stills are written, before the clip is begun", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]), { clip: { seconds: 1 } });
+    const steps: (RenderProgress & { there?: boolean[] })[] = [];
+    const result = await renderJob(deps, dir, {
+      quality: "preview",
+      onProgress: (p) =>
+        steps.push({
+          ...p,
+          ...(p.stills && { there: p.stills.map((o) => existsSync(path.join(dir, o.file))) }),
+        }),
+    });
+    const told = steps.filter((p) => p.stills !== undefined);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.stills).toEqual(result.outputs.slice(0, 2));
+    expect(told[0]?.there).toEqual([true, true]);
+    expect(steps.findIndex((p) => p.stills !== undefined)).toBeLessThan(
+      steps.findIndex((p) => p.part !== undefined),
+    );
+  });
+
+  it("does not say so of stills that are not all there, of pictures alone, or of a check", async () => {
+    const heard = async (spec: JobSpec, quality: "preview" | "check" | "final"): Promise<number> => {
+      const steps: RenderProgress[] = [];
+      const dir = await makeJob(spec, { clip: { seconds: 1 } });
+      await renderJob(deps, dir, { quality, onProgress: (p) => steps.push(p) });
+      return steps.filter((p) => p.stills !== undefined).length;
+    };
+    const long = { headline: "A very long headline ".repeat(60) };
+    expect(await heard(job([moving({ fields: long })]), "preview")).toBe(0);
+    expect(await heard(job([moving()]), "check")).toBe(0);
+    expect(await heard(job([moving()]), "final")).toBe(0);
+    const picture = moving({ media: { main: [{ mediaId: "m1" }] } });
+    expect(await heard(job([picture], [{ id: "m1", kind: "image", file: "m1.jpg" }]), "preview")).toBe(0);
+  });
+
+  describe("after its preview", () => {
+    const two = (patch: Partial<Piece> = {}): JobSpec => job([moving({ sizes: ["1:1", "4:5"], ...patch })]);
+    const bytes = (dir: string, file: string): Promise<Buffer> => readFile(path.join(dir, "output", file));
+    /** The sizes of a final render for which frames were drawn, counted by the step in hand. */
+    const finals = async (dir: string, given = deps): Promise<{ result: JobResult; drawn: number[] }> => {
+      const drawn = new Set<number>();
+      const result = await renderJob(given, dir, {
+        quality: "final",
+        onProgress: (p) => {
+          if (p.part !== undefined) drawn.add(p.done);
+        },
+      });
+      return { result, drawn: [...drawn] };
+    };
+
+    it("is that preview at its size, and is rendered at the others", async () => {
+      const dir = await makeJob(two(), { clip: { seconds: 1 } });
+      const preview = await renderJob(deps, dir, { quality: "preview" });
+      const { result, drawn } = await finals(dir);
+      expect(result.ok).toBe(true);
+      expect((await bytes(dir, "final/p1-1x1.mp4")).equals(await bytes(dir, "preview/p1-1x1.mp4"))).toBe(
+        true,
+      );
+      expect(drawn).toEqual([1]);
+      const shown = preview.outputs.find((output) => output.kind === "video");
+      expect(result.outputs[0]).toEqual({
+        ...shown,
+        file: "output/final/p1-1x1.mp4",
+        took: { drawSec: 0, encodeSec: 0 },
+      });
+      expect(result.outputs[1]?.took?.drawSec).toBeGreaterThan(0);
+      // Nothing half written is left beside them, and the preview is still there.
+      expect(readdirSync(path.join(dir, "output/final")).sort()).toEqual([
+        "p1-1x1.mp4",
+        "p1-4x5.mp4",
+        "result.json",
+      ]);
+      expect(existsSync(path.join(dir, "output/preview/p1-1x1.mp4"))).toBe(true);
+    });
+
+    it("is rendered anew when the text, the clip, the size limit or the preview's file is another", async () => {
+      const dir = await makeJob(two({ sizes: ["1:1"] }), { clip: { seconds: 1 } });
+      const again = async (change: () => Promise<unknown>, given = deps): Promise<number[]> => {
+        await writeFile(path.join(dir, "job.json"), JSON.stringify(two({ sizes: ["1:1"] })));
+        await renderJob(given, dir, { quality: "preview" });
+        await change();
+        return (await finals(dir, given)).drawn;
+      };
+      expect(await again(async () => {})).toEqual([]);
+      const text = two({ sizes: ["1:1"], fields: { headline: "Another" } });
+      expect(await again(() => writeFile(path.join(dir, "job.json"), JSON.stringify(text)))).toEqual([0]);
+      const clip = path.join(dir, "input", "v1.mp4");
+      expect(await again(() => makeClip(clip, { width: 1280, height: 720, seconds: 1.5 }))).toEqual([0]);
+      const shown = path.join(dir, "output/preview/p1-1x1.mp4");
+      expect(await again(() => writeFile(shown, "half a file"))).toEqual([0]);
+    });
+
+    it("is rendered anew when the design has changed under the same name", async () => {
+      const root = await tempDir("relspot-templates-");
+      await cp(path.join(fixtures, "moving"), path.join(root, "moving"), { recursive: true });
+      const given = await makeDeps({ roots: [root] });
+      const dir = await makeJob(two({ sizes: ["1:1"] }), { clip: { seconds: 1 } });
+      await renderJob(given, dir, { quality: "preview" });
+      await appendFile(path.join(root, "moving", "style.css"), "\n/* another design */\n");
+      expect((await finals(dir, given)).drawn).toEqual([0]);
+    });
+
+    it("is rendered anew when previews are set to be lighter than finals", async () => {
+      const light = await makeDeps({ env: { RELSPOT_VIDEO_PREVIEW_CRF: "30" } });
+      const dir = await makeJob(two({ sizes: ["1:1"] }), { clip: { seconds: 1 } });
+      await renderJob(light, dir, { quality: "preview" });
+      expect((await finals(dir, light)).drawn).toEqual([0]);
+    });
+
+    it("has the sound of a final in its preview already", async () => {
+      const dir = await makeJob(two({ sizes: ["1:1"] }), { clip: { seconds: 4 } });
+      await renderJob(deps, dir, { quality: "preview" });
+      expect(Math.abs((await loudnessOf(path.join(dir, "output/preview/p1-1x1.mp4"))) + 14)).toBeLessThan(
+        1.5,
+      );
+    });
   });
 
   it("renders a piece of pictures and a piece with a clip, each by its kind", async () => {

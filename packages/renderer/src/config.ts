@@ -135,20 +135,18 @@ function videoSettings(env: Env, cores: number): VideoSettings {
     scale: scale === 2 ? 2 : 1,
     maxFps: integer(env, "RELSPOT_VIDEO_MAX_FPS", 60, 1, 240),
     crf: integer(env, "RELSPOT_VIDEO_CRF", 16, 0, 51),
-    preset: preset(env, "RELSPOT_VIDEO_PRESET", "slow"),
+    // At the same quality number the slower presets gave neither a better picture nor a
+    // smaller file on news footage, for three times the work.
+    preset: preset(env, "RELSPOT_VIDEO_PRESET", "veryfast"),
     audioKbps: integer(env, "RELSPOT_AUDIO_KBPS", 256, 32, 512),
+    // As the finals are written: an approved preview is then the final of its size.
     previewScale: decimal(env, "RELSPOT_VIDEO_PREVIEW_SCALE", 1, 0.1, 1),
     previewMaxFps: integer(env, "RELSPOT_VIDEO_PREVIEW_MAX_FPS", 60, 1, 240),
-    previewCrf: integer(env, "RELSPOT_VIDEO_PREVIEW_CRF", 18, 0, 51),
-    previewPreset: preset(env, "RELSPOT_VIDEO_PREVIEW_PRESET", "fast"),
-    // A page that draws frames keeps about two cores busy: the browser and the PNG encoder.
-    captureWorkers: integer(
-      env,
-      "RELSPOT_CAPTURE_WORKERS",
-      Math.max(1, Math.min(8, Math.floor(cores / 2))),
-      1,
-      64,
-    ),
+    previewCrf: integer(env, "RELSPOT_VIDEO_PREVIEW_CRF", 16, 0, 51),
+    previewPreset: preset(env, "RELSPOT_VIDEO_PREVIEW_PRESET", "veryfast"),
+    // Pages share one browser process that puts each frame together: past three to four
+    // cores another page adds little.
+    captureWorkers: integer(env, "RELSPOT_CAPTURE_WORKERS", Math.min(8, Math.ceil(cores * 0.75)), 1, 64),
     threads: integer(env, "RELSPOT_VIDEO_THREADS", cores, 1, 256),
     // An 8K frame.
     maxPixels: integer(env, "RELSPOT_VIDEO_MAX_PIXELS", 7680 * 4320, 1),

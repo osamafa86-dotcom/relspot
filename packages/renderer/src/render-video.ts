@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { type Motion, type Piece, playedSec, SIZES, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
@@ -11,8 +12,6 @@ import type { RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
 import { outputFps } from "./timeline.ts";
 
-/** The sound of a moving preview, in kbit/s. */
-const PREVIEW_AUDIO_KBPS = 192;
 /** A still of a clip's preview is a JPEG of this quality, as a picture's preview is. */
 const PREVIEW_JPEG_QUALITY = 80;
 /** However short a clip is, its render has this long. */
@@ -87,16 +86,67 @@ export function tooLongFor(
   return tooLong(video, playedSec(motion, video.durationSec), maxFileBytes, least);
 }
 
+/** What was said of a clip when it was written. */
+export interface RenderedClip {
+  width: number;
+  height: number;
+  durationSec: number;
+  lowResolution: boolean;
+  limited: boolean;
+  took: { drawSec: number; encodeSec: number };
+}
+
+/** The digest of every file in a folder, with their names. */
+async function folderDigest(dir: string): Promise<string> {
+  const digest = createHash("sha256");
+  const files = (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort();
+  for (const file of files) {
+    const content = await readFile(file);
+    digest.update(`${path.relative(dir, file)}\0${content.length}\0`).update(content);
+  }
+  return digest.digest("hex");
+}
+
+/**
+ * Everything a clip's file follows from, in one string: the piece, the footage and pictures,
+ * the design's own files, and how it is drawn and encoded. The brand and the shared runtime
+ * are read once by a process, as its code is, and are the same for all it writes.
+ */
+async function madeFrom(
+  input: VideoRequest & { maxFileBytes?: number },
+  how: { encode: EncodeSettings; maxFps: number; scale: number },
+): Promise<string> {
+  const media = await Promise.all(
+    input.media.map(async (item) => {
+      // A clip may be of gigabytes and stays as it came; a picture is prepared anew for each render.
+      const { size, mtimeMs } = await stat(item.file);
+      const is =
+        item.kind === "video"
+          ? [size, mtimeMs]
+          : createHash("sha256")
+              .update(await readFile(item.file))
+              .digest("hex");
+      return { ...item, is };
+    }),
+  );
+  const { piece, size, template, maxFileBytes } = input;
+  return JSON.stringify([piece, size, media, await folderDigest(template.dir), how, maxFileBytes ?? null]);
+}
+
 /**
  * Renders one piece with a clip at one size: the design is drawn frame by frame and laid
  * over the footage. A final and a preview are each written at their own settings.
  * `onProgress` hears how far it has come, from 0 to 1: drawing is the first two fifths.
- * Its frames are removed from the job's work folder when it ends, however it ends.
+ * Its frames are removed from the job's work folder when it ends, however it ends. A final
+ * that would come out as the preview already did is that preview's file.
  */
 export async function renderVideo(
   deps: RenderDeps,
   input: VideoRequest & { maxFileBytes?: number; onProgress?: (part: number) => void },
-): Promise<{ width: number; height: number; durationSec: number; lowResolution: boolean; limited: boolean }> {
+): Promise<RenderedClip> {
   const settings = deps.config.video;
   const { motion } = input.template.manifest;
   const video = clipOf(input.media);
@@ -131,7 +181,7 @@ export async function renderVideo(
   const work = path.join(input.jobDir, "work");
   const prefix = `frames-${slug(input)}`;
   let dir: string | undefined;
-  const render = async (): Promise<Awaited<ReturnType<typeof renderVideo>>> => {
+  const render = async (): Promise<RenderedClip> => {
     await mkdir(work, { recursive: true });
     for (const left of await readdir(work)) {
       if (left === prefix || left.startsWith(`${prefix}-`)) {
@@ -154,32 +204,32 @@ export async function renderVideo(
         scale = 1;
       }
     }
+    const encode: EncodeSettings = {
+      crf: final ? settings.crf : settings.previewCrf,
+      preset: final ? settings.preset : settings.previewPreset,
+      audioKbps: settings.audioKbps,
+      threads: settings.threads,
+      minKbps: settings.minKbps,
+      ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
+    };
+    const maxFps = final ? settings.maxFps : settings.previewMaxFps;
+    const from = await madeFrom(input, { encode, maxFps, scale });
+    if (final) {
+      const made = (await deps.madeClips.take(from, input.out)) as RenderedClip | undefined;
+      if (made) return { ...made, took: { drawSec: 0, encodeSec: 0 } };
+    }
+    const started = performance.now();
     const frames = await captureOverlay(deps, {
       ...common,
       scale,
-      fps: outputFps(video.fps, final ? settings.maxFps : settings.previewMaxFps, video.clockFps),
+      fps: outputFps(video.fps, maxFps, video.clockFps),
       dir: own,
       workers: settings.captureWorkers,
       ...(input.signal ? { signal: input.signal } : {}),
       onFrame: (done, total) => tell((0.4 * done) / total),
     });
     const delivered = final ? scale : finalScale(deps, video, frames.pageSlot);
-    const encode: EncodeSettings = final
-      ? {
-          crf: settings.crf,
-          preset: settings.preset,
-          audioKbps: settings.audioKbps,
-          threads: settings.threads,
-          minKbps: settings.minKbps,
-          ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
-        }
-      : {
-          crf: settings.previewCrf,
-          preset: settings.previewPreset,
-          audioKbps: PREVIEW_AUDIO_KBPS,
-          threads: settings.threads,
-          minKbps: settings.minKbps,
-        };
+    const drawn = performance.now();
     const done = await composeVideo({
       video,
       frames,
@@ -190,13 +240,18 @@ export async function renderVideo(
       ...(input.signal ? { signal: input.signal } : {}),
       onProgress: (part) => tell(0.4 + 0.6 * part),
     });
-    return {
+    const seconds = (ms: number): number => Math.round(ms / 100) / 10;
+    const said: RenderedClip = {
       width: frames.width - (frames.width % 2),
       height: frames.height - (frames.height % 2),
       durationSec: done.durationSec,
       lowResolution: enlarged(video, frames.pageSlot, delivered) > 1.001 || frames.report.lowRes.length > 0,
       limited: done.limited,
+      took: { drawSec: seconds(drawn - started), encodeSec: seconds(performance.now() - drawn) },
     };
+    // A preview of the size its final is written at may be that final.
+    if (!final && delivered === scale) await deps.madeClips.keep(from, input.out, said);
+    return said;
   };
   try {
     // A preview goes ahead of the finals that wait: an editor is looking at the chat.

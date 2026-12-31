@@ -553,6 +553,60 @@ describe("stopping", () => {
   });
 });
 
+describe("a design that rests", () => {
+  it.each([
+    ["30", { num: 30, den: 1 }],
+    ["30000/1001", { num: 30_000, den: 1001 }],
+    ["60", { num: 60, den: 1 }],
+  ])("shows each drawn picture for as long as it stands, to the frame, at %s", async (rate, fps) => {
+    const footage = await clip({ seconds: 1, fps: rate });
+    const total = 28;
+    // Pictures stand for 7, 6, 1, 13 and 1 frames. Only those that were drawn are there.
+    const drawn = [0, 7, 13, 14, 27];
+    const colours = [
+      [200, 30, 30],
+      [30, 200, 30],
+      [30, 30, 200],
+      [200, 200, 30],
+      [200, 30, 200],
+    ];
+    const dir = path.join(jobDir, "work", `rest-${++count}`);
+    await mkdir(dir, { recursive: true });
+    for (const [i, frame] of drawn.entries()) {
+      const [r = 0, g = 0, b = 0] = colours[i] ?? [];
+      await sharp({ create: { width: 320, height: 320, channels: 4, background: { r, g, b, alpha: 1 } } })
+        .png()
+        .toFile(path.join(dir, frameFile(frame)));
+    }
+    const shows = Array.from({ length: total }, (_, i) => drawn.findLast((frame) => frame <= i) ?? 0);
+    const { out } = await compose(footage, {
+      ...frames,
+      dir,
+      plan: { frames: total, fps, shows, drawn },
+      blur: new Array<number>(total).fill(0),
+      slot: { ...frames.slot, x: 0, y: 0, width: 320, height: 320 },
+      width: 320,
+      height: 320,
+    });
+    const raw = path.join(dir, "frames.rgb");
+    await run("ffmpeg", [
+      ...["-v", "error", "-i", out, "-vf", "scale=1:1:flags=area,format=rgb24"],
+      ...["-fps_mode", "passthrough", "-f", "rawvideo", raw],
+    ]);
+    const pixels = await readFile(raw);
+    expect(pixels.length).toBe(total * 3);
+    // Which of the five a frame shows: the nearest. That a colour is exact is another test's matter.
+    const far = (a: readonly number[], b: readonly number[]): number =>
+      a.reduce((sum, value, channel) => sum + (value - (b[channel] ?? 0)) ** 2, 0);
+    const seen = Array.from({ length: total }, (_, i) => {
+      const shown = [...pixels.subarray(i * 3, i * 3 + 3)];
+      const distances = colours.map((colour) => far(shown, colour));
+      return drawn[distances.indexOf(Math.min(...distances))];
+    });
+    expect(seen).toEqual(shows);
+  });
+});
+
 describe("one frame with the design over it", () => {
   it("writes a JPEG of the page's size with the footage in its place", async () => {
     const out = path.join(jobDir, "output", "still.jpg");

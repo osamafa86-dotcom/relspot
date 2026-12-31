@@ -38,9 +38,6 @@ export interface OverlayFrames {
 /** The file of a frame inside the folder of frames. */
 export const frameFile = (frame: number): string => `f-${String(frame).padStart(6, "0")}.png`;
 
-/** The pattern FFmpeg reads the folder of frames by. */
-export const FRAME_PATTERN = "f-%06d.png";
-
 /** A clip's place in output pixels: whole numbers, inside the picture. */
 function outputSlot(placed: VideoSlot, scale: number, size: { width: number; height: number }): VideoSlot {
   const across = (value: number, most: number): number =>

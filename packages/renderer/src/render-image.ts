@@ -7,6 +7,7 @@ import type { Brand } from "./brand.ts";
 import type { BrowserPool } from "./browser.ts";
 import type { RendererConfig } from "./config.ts";
 import { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
+import type { MadeClips } from "./made-clips.ts";
 import type { PreparedMedia } from "./media.ts";
 import {
   type OpenedPage,
@@ -27,6 +28,8 @@ export interface RenderDeps {
   config: RendererConfig;
   /** Clips take turns: each uses the whole machine. */
   clipTurns: Turns;
+  /** The clips written so far: an approved preview is the final of its size. */
+  madeClips: MadeClips;
 }
 
 export interface RenderImageRequest {

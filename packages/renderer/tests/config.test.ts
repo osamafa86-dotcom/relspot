@@ -117,13 +117,13 @@ describe("the settings of clips", () => {
       scale: 1,
       maxFps: 60,
       crf: 16,
-      preset: "slow",
+      preset: "veryfast",
       audioKbps: 256,
       loudness: -14,
       previewScale: 1,
       previewMaxFps: 60,
-      previewCrf: 18,
-      previewPreset: "fast",
+      previewCrf: 16,
+      previewPreset: "veryfast",
       captureWorkers: 8,
       threads: 16,
       maxPixels: 7680 * 4320,
@@ -141,7 +141,8 @@ describe("the settings of clips", () => {
   it("follows the container's cores", () => {
     const small = cfg({}, { cores: 2, memoryBytes: 3 * GiB }).video;
     expect(small.threads).toBe(2);
-    expect(small.captureWorkers).toBe(1);
+    expect(small.captureWorkers).toBe(2);
+    expect(cfg({}, { cores: 4, memoryBytes: 8 * GiB }).video.captureWorkers).toBe(3);
     expect(cfg({}, { cores: 1, memoryBytes: 1 * GiB }).video.captureWorkers).toBe(1);
   });
 
