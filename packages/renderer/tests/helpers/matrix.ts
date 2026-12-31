@@ -67,8 +67,11 @@ export interface FitCase {
 
 export interface TemplateHarness {
   deps(): RenderDeps;
-  /** Opens the template with the case's content. The caller closes the page. */
-  open(c: Omit<FitCase, "name">, size: SizeId): Promise<OpenedPage>;
+  /**
+   * Opens the template with the case's content. The caller closes the page. With a `clip`,
+   * every slot holds a clip of that length and the page is the layer drawn over it.
+   */
+  open(c: Omit<FitCase, "name">, size: SizeId, clip?: { duration: number }): Promise<OpenedPage>;
 }
 
 /** Sets up what a test file needs to open one of the repository's templates. */
@@ -94,15 +97,32 @@ export function templateHarness(templateId: string): TemplateHarness {
     return made;
   }
 
+  /** A clip of the shape: the page never opens it, the footage is laid under the page afterwards. */
+  const footage = (shape: Shape, durationSec: number): PreparedMedia => {
+    const [width, height] = SHAPES[shape];
+    return {
+      id: shape,
+      kind: "video",
+      file: path.join(dir, `${shape}.mp4`),
+      width,
+      height,
+      durationSec,
+      fps: { num: 30, den: 1 },
+      hasAudio: false,
+      hdr: false,
+      matrix: "bt709",
+    };
+  };
+
   return {
     deps: () => deps,
-    async open(c, size) {
+    async open(c, size, clip) {
       const template = deps.catalog.get(templateId);
       if (!template) throw new Error(`there is no template "${templateId}"`);
       const media: PreparedMedia[] = [];
       const placed: Piece["media"] = {};
       for (const [slot, shape] of Object.entries(c.media ?? {})) {
-        const item = await picture(shape);
+        const item = clip ? footage(shape, clip.duration) : await picture(shape);
         if (!media.includes(item)) media.push(item);
         placed[slot] = [{ mediaId: item.id, ...(c.fit ? { fit: c.fit } : {}) }];
       }
@@ -115,16 +135,17 @@ export function templateHarness(templateId: string): TemplateHarness {
         media: placed,
         sizes: [size],
       };
-      const items: MediaItem[] = media.map((m) => ({ id: m.id, kind: "image", file: path.basename(m.file) }));
+      const items: MediaItem[] = media.map((m) => ({ id: m.id, kind: m.kind, file: path.basename(m.file) }));
       expect(validatePiece(piece, template.manifest, items)).toEqual([]);
+      const how = clip ? ({ mode: "overlay", duration: clip.duration } as const) : {};
       return deps.pool.run((browser) =>
         openTemplatePage(browser, {
           template,
           brand: deps.brand,
           brandDir: deps.config.brandDir,
           sharedDir: deps.config.sharedDir,
-          data: buildPageData(template, deps.brand, piece, size, media),
-          mediaFiles: Object.fromEntries(media.map((m) => [m.id, m.file])),
+          data: buildPageData(template, deps.brand, piece, size, media, how),
+          mediaFiles: Object.fromEntries(media.filter((m) => m.kind === "image").map((m) => [m.id, m.file])),
           scale: 1,
           timeoutMs: deps.config.pageTimeoutMs,
         }),
@@ -163,6 +184,39 @@ export function expectTemplateFits(templateId: string, cases: FitCase[]): void {
             expect(empty).toEqual([]);
           } finally {
             await opened.close();
+          }
+        });
+      }
+    }
+  });
+}
+
+/**
+ * Registers one test for every case at every size the template lists: laid over a clip of
+ * each length, the page holds all its text in every form of its motion, loads only its own
+ * files, and draws every character with the brand's fonts.
+ */
+export function expectVideoFits(templateId: string, cases: FitCase[], opts: { durations: number[] }): void {
+  const file = path.join(repoTemplates, templateId, "template.json");
+  const manifest = parseManifest(JSON.parse(readFileSync(file, "utf8")));
+  describe(`template "${templateId}" holds its content over a clip`, () => {
+    const harness = templateHarness(templateId);
+    for (const c of cases) {
+      for (const size of manifest.sizes) {
+        it(`${c.name} at ${size}`, async () => {
+          for (const duration of opts.durations) {
+            const opened = await harness.open(c, size, { duration });
+            try {
+              const told = `over ${duration} s`;
+              expect(opened.report.overflow, told).toEqual([]);
+              expect(opened.blocked, told).toEqual([]);
+              expect(opened.missing, told).toEqual([]);
+              expect(opened.missingGlyphs, told).toEqual([]);
+              // The first frame can be drawn: the page's motion is sound.
+              expect((await opened.frame(0)).png.length, told).toBeGreaterThan(0);
+            } finally {
+              await opened.close();
+            }
           }
         });
       }

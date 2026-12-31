@@ -72,7 +72,30 @@ Times are seconds from the start. `T` is the total duration.
 | T−3.2 – T−2.5 | logo and square move together to the centre, the logo growing, while the video blurs and darkens |
 | T−2.5 – T | end card holds |
 
-Moves and wipes decelerate sharply (a strong ease-out).
+Moves and wipes decelerate sharply (a strong ease-out). What travels across
+the page (the square on its way to the logo, logo and square on their way to
+the centre) starts and ends gently.
+
+### Clips too short for all of it
+
+The reference runs 29 s. The entrance takes 2.3 s and the end 3.9 s, so a
+shorter clip plays a shorter form of the same motion. The template's manifest
+names the lengths (`motion` in `templates/news/template.json`).
+
+| Clip length `T` | Form | What plays |
+|---|---|---|
+| 12 s and more | `full` | everything above |
+| 6.2 s to 12 s | `short` | the intro card holds until T−3.9, then folds straight into the end card: the text leaves, the box closes to a square, and the square goes to the centre with the logo. No strip |
+| 2.3 s to 6.2 s | `brief` | the intro card comes in and stays to the last frame |
+| under 2.3 s | `still` | the still design from the first frame to the last |
+
+Without a highlight the travelling square starts from the chip, which closes
+to a square; without a chip too it starts from the small red mark of the still
+design. A slide that carries the brand only plays the logo and the end card.
+
+The strip's text is the headline and the highlight on one line. A text too
+long for the line shrinks first (down to 28 px), then takes a second line, and
+the strip grows with it.
 
 ## File properties
 

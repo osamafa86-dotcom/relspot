@@ -22,7 +22,7 @@
       "defaultFit": "cover"
     }
   ],
-  "motion": { "inSec": 2.3, "outSec": 0.6 },
+  "motion": { "inSec": 2.3, "outSec": 3.9, "fullSec": 12 },
   "example": {
     "fields": {
       "category": "Gündem",

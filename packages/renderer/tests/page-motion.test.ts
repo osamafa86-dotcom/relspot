@@ -158,6 +158,13 @@ it("draws twice the size with twice the detail, not an enlarged picture", async 
   expect(differing).toBeGreaterThan(500);
 });
 
+it("carries the parts marked for motion only while it plays", async () => {
+  const count = (page: Opened): Promise<number> => page.page.locator("[data-motion-only]").count();
+  expect(await count(await open())).toBe(1);
+  expect(await count(await open({ duration: 1, motion: "still" }))).toBe(0);
+  expect(await count(await open({ duration: undefined, motion: undefined }))).toBe(0);
+});
+
 it("is the still design without a length", async () => {
   const page = await open({ duration: undefined, motion: undefined });
   expect(page.timeline).toEqual([]);

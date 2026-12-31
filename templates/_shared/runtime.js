@@ -53,6 +53,9 @@
   }
 
   function applyConditions() {
+    // Parts of the motion only: a page that does not play carries no trace of them.
+    const plays = moving && data.motion !== "still";
+    if (!plays) for (const el of document.querySelectorAll("[data-motion-only]")) el.remove();
     for (const el of document.querySelectorAll("[data-if]")) if (!present(el.dataset.if)) el.remove();
     for (const el of document.querySelectorAll("[data-if-not]")) if (present(el.dataset.ifNot)) el.remove();
   }

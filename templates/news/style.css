@@ -72,13 +72,18 @@ html[data-size="16x9"][dir="rtl"] .photo > img:not(.rs-blur) {
   object-position: 15% center;
 }
 
-.logo {
+/* The logo, and under it the strip the card folds into over a clip. */
+.head {
   position: absolute;
-  inset-inline-start: var(--edge);
+  inset-inline: var(--edge);
   top: var(--logo-top);
+  z-index: 1; /* above the card's darkening */
+}
+
+.logo {
+  display: block;
   width: var(--logo-width);
   height: auto;
-  z-index: 1; /* above the card's darkening */
   /* Keeps the white mark readable on a bright sky without drawing a shape behind it. */
   filter: drop-shadow(0 0 26px color-mix(in srgb, var(--shade) 55%, transparent))
     drop-shadow(0 1px 5px color-mix(in srgb, var(--shade) 38%, transparent));
@@ -231,4 +236,491 @@ html[data-mode="overlay"] .chip .play {
 /* A slide that carries the brand only: the photo and the logo, with no card and no darkening. */
 html[data-identity-only] .card {
   display: none;
+}
+
+/* ---------------------------------------------------------------------------------------
+   Over a clip. The card comes in, folds into a strip under the logo, and the clip ends on
+   the logo in the middle of the darkened footage. Times and moves are those of the owner's
+   reference (docs/reference/video-template-reference.md). A clip too short for all of it
+   plays a shorter form: "short" goes from the card straight to the end, "brief" brings the
+   card in and keeps it, "still" is the card at rest.
+   --------------------------------------------------------------------------------------- */
+
+/* How much of a red bar is cut away from its far end, and from its top and bottom. */
+@property --wipe {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: -80px;
+}
+
+@property --pinch {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: -80px;
+}
+
+:root {
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  /* What travels across the page starts and ends gently, as in the reference. */
+  --glide: cubic-bezier(0.65, 0, 0.35, 1);
+  --strip-height: 60px;
+  --strip-pad: 18px;
+  --strip-second: 28px;
+  --strip-source-size: 26px;
+  /* When the card leaves, and when the end begins. */
+  --close: calc(var(--duration) - 3.9s);
+  --leave: var(--close);
+  /* The end card: the logo 1.7 times its size, the square under it. */
+  --end-logo-top: calc(50vh - 245px);
+  --end-square-top: calc(var(--end-logo-top) + var(--rect-logo-h) * 1.7 + 76px);
+  /* Where the travelling square starts: the highlight's box, the mark, or else the chip. */
+  --anchor-w: var(--rect-box-w, var(--rect-chip-w, 0px));
+  --anchor-h: var(--rect-box-h, var(--rect-chip-h, 0px));
+  --anchor-y: var(--rect-box-y, var(--rect-chip-y, 0px));
+  --anchor-start: var(--rect-box-x, var(--rect-chip-x, 0px));
+  --strip-start: var(--rect-strip-x);
+}
+
+html[dir="rtl"] {
+  --anchor-start: calc(100vw - var(--rect-box-x, var(--rect-chip-x, 0px)) - var(--anchor-w));
+  --strip-start: calc(100vw - var(--rect-strip-x) - var(--rect-strip-w));
+}
+
+html[data-motion="full"] {
+  --leave: 6.4s;
+}
+
+html[data-size="16x9"] {
+  --strip-height: 66px;
+  --strip-pad: 20px;
+  --strip-second: 31px;
+  --strip-source-size: 29px;
+}
+
+/* The strip: one line as high as the reference's; a text too long for it at its smallest
+   size takes a second line, and the strip grows with it. */
+.compact {
+  display: none;
+  margin-top: 28px;
+}
+
+html[data-motion="full"] .compact {
+  display: block;
+}
+
+.strip-room {
+  /* Two lines fit only at the second size or less: a text first shrinks to stay on one line. */
+  max-height: calc(var(--strip-height) + 1.25 * var(--strip-second));
+  font-size: 34px;
+}
+
+.strip {
+  width: fit-content;
+  max-width: min(100%, 1100px);
+  padding: calc((var(--strip-height) - 1.25em) / 2) var(--strip-pad);
+  overflow: hidden; /* the text slides in from under its lower edge */
+  color: var(--brand-on-accent);
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+
+.strip-ink {
+  display: block;
+}
+
+.strip-source {
+  margin-top: 20px;
+  font-size: var(--strip-source-size);
+  font-stretch: 78%;
+  line-height: 1.3;
+  text-shadow: var(--halo);
+}
+
+/* The square is the strip's red body, and what travels between the three states. */
+.square {
+  display: none;
+  position: absolute;
+  top: var(--anchor-y);
+  inset-inline-start: var(--anchor-start);
+  inline-size: var(--anchor-h);
+  block-size: var(--anchor-h);
+  background: var(--brand-accent);
+}
+
+.veil {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--shade) 88%, transparent);
+}
+
+html:is([data-motion="full"], [data-motion="short"]) :is(.square, .veil) {
+  display: block;
+}
+
+html[data-identity-only] .compact {
+  display: none;
+}
+
+/* Red bars open from the side the text starts at. */
+html[data-motion] :is(.chip, .highlight) {
+  clip-path: inset(var(--pinch) var(--wipe) var(--pinch) -80px);
+}
+
+html[dir="rtl"][data-motion] :is(.chip, .highlight) {
+  clip-path: inset(var(--pinch) -80px var(--pinch) var(--wipe));
+}
+
+html[data-motion] .logo {
+  transform-origin: 0 0;
+}
+
+/* --- The entrance: every form but "still". --- */
+
+html[data-motion="brief"] .logo {
+  animation: fade-in 0.2s linear 0.3s both;
+}
+
+html[data-motion="brief"] .dim {
+  animation: fade-in 0.6s linear 0.4s both;
+}
+
+html[data-motion="brief"] .chip {
+  animation: wipe-in 0.2s var(--ease) 0.5s both;
+}
+
+html[data-motion="brief"] .chip > * {
+  animation: fade-in 0.15s linear 0.6s both;
+}
+
+html[data-motion="brief"] .headline {
+  animation: rise-in 0.2s var(--ease) 0.7s both;
+}
+
+html[data-motion="brief"] .mark {
+  animation: pop-in 0.2s var(--ease) 0.9s both;
+}
+
+html[data-motion="brief"] .highlight {
+  animation:
+    box-dot 0.15s var(--ease) 0.9s both,
+    box-open 0.25s var(--ease) 1.05s forwards;
+}
+
+html[data-motion="brief"] .highlight > span {
+  animation: ink-in 0.15s var(--ease) 1.4s both;
+}
+
+html[data-motion="brief"] .description {
+  animation: settle 0.2s var(--ease) 1.9s both;
+}
+
+html[data-motion="brief"] .source {
+  animation: fade-in 0.1s linear 2.2s both;
+}
+
+/* --- The entrance, and the card's leaving: "full" and "short". --- */
+
+html:is([data-motion="full"], [data-motion="short"]) .logo {
+  animation:
+    fade-in 0.2s linear 0.3s both,
+    logo-centre 0.7s var(--glide) calc(var(--close) + 0.7s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .dim {
+  animation:
+    fade-in 0.6s linear 0.4s both,
+    fade-out 0.4s linear calc(var(--leave) + 0.2s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .chip {
+  animation:
+    wipe-in 0.2s var(--ease) 0.5s both,
+    wipe-out 0.2s var(--ease) var(--leave) forwards;
+}
+
+/* Without a highlight the chip is what is left of the card: it closes to a square, which travels on. */
+html:is([data-motion="full"], [data-motion="short"]) .card:not(:has(.highlight)) .chip {
+  animation:
+    wipe-in 0.2s var(--ease) 0.5s both,
+    chip-close 0.4s var(--ease) calc(var(--leave) + 0.2s) forwards,
+    gone 0.01s linear calc(var(--leave) + 0.65s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .chip > * {
+  animation:
+    fade-in 0.15s linear 0.6s both,
+    fade-out 0.1s linear var(--leave) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .headline {
+  animation:
+    rise-in 0.2s var(--ease) 0.7s both,
+    rise-out 0.2s var(--ease) var(--leave) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .mark {
+  animation:
+    pop-in 0.2s var(--ease) 0.9s both,
+    gone 0.01s linear calc(var(--leave) + 0.65s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .highlight {
+  animation:
+    box-dot 0.15s var(--ease) 0.9s both,
+    box-open 0.25s var(--ease) 1.05s forwards,
+    box-close 0.4s var(--ease) calc(var(--leave) + 0.2s) forwards,
+    gone 0.01s linear calc(var(--leave) + 0.65s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .highlight > span {
+  animation:
+    ink-in 0.15s var(--ease) 1.4s both,
+    ink-out 0.2s var(--ease) var(--leave) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .description {
+  animation:
+    settle 0.2s var(--ease) 1.9s both,
+    fade-out 0.2s linear var(--leave) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .source {
+  animation:
+    fade-in 0.1s linear 2.2s both,
+    fade-out 0.2s linear var(--leave) forwards;
+}
+
+/* --- The end: the footage blurs and darkens, logo and square meet in the middle. --- */
+
+html:is([data-motion="full"], [data-motion="short"]) {
+  animation: blur-in 0.7s var(--glide) calc(var(--close) + 0.7s) both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .veil {
+  animation: fade-in 0.7s var(--glide) calc(var(--close) + 0.7s) both;
+}
+
+/* "short": the square takes over from what is left of the card and goes to the middle. */
+html[data-motion="short"] .square {
+  animation:
+    appear 0.01s linear calc(var(--leave) + 0.55s) both,
+    square-centre 0.7s var(--glide) calc(var(--close) + 0.7s) forwards;
+}
+
+/* "full": it travels up to the logo first, opens into the strip, and closes again at the end. */
+html[data-motion="full"] .square {
+  animation:
+    appear 0.01s linear calc(var(--leave) + 0.55s) both,
+    square-to-strip 0.4s var(--glide) calc(var(--leave) + 0.8s) forwards,
+    square-open 0.15s var(--ease) calc(var(--leave) + 1.3s) forwards,
+    square-close 0.4s var(--ease) calc(var(--close) + 0.2s) forwards,
+    square-centre 0.7s var(--glide) calc(var(--close) + 0.7s) forwards;
+}
+
+html[data-motion="full"] .strip-ink {
+  animation:
+    lift-in 0.1s var(--ease) calc(var(--leave) + 1.5s) both,
+    lift-out 0.2s var(--ease) var(--close) forwards;
+}
+
+html[data-motion="full"] .strip-source {
+  animation:
+    fade-in 0.1s linear calc(var(--leave) + 1.5s) both,
+    fade-out 0.2s linear var(--close) forwards;
+}
+
+/* A slide that carries the brand only has no card to fold: the square appears with the end card. */
+html[data-identity-only]:is([data-motion="full"], [data-motion="short"]) .square {
+  top: var(--end-square-top);
+  inset-inline-start: calc(50vw - 15px);
+  inline-size: 30px;
+  block-size: 30px;
+  animation: fade-in 0.7s var(--glide) calc(var(--close) + 0.7s) both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes gone {
+  to {
+    opacity: 0;
+  }
+}
+
+/* A line comes up into place from behind the lower edge of its own box, and leaves over the upper one. */
+@keyframes rise-in {
+  from {
+    transform: translateY(100%);
+    clip-path: inset(0 -80px 100% -80px);
+  }
+
+  to {
+    clip-path: inset(-80px);
+  }
+}
+
+@keyframes rise-out {
+  from {
+    clip-path: inset(-80px);
+  }
+
+  to {
+    transform: translateY(-100%);
+    clip-path: inset(100% -80px 0 -80px);
+  }
+}
+
+@keyframes lift-in {
+  from {
+    transform: translateY(120%);
+  }
+}
+
+@keyframes lift-out {
+  to {
+    transform: translateY(-120%);
+  }
+}
+
+@keyframes settle {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    transform: scale(0);
+  }
+}
+
+@keyframes wipe-in {
+  from {
+    --wipe: 100%;
+  }
+}
+
+@keyframes wipe-out {
+  to {
+    --wipe: 100%;
+  }
+}
+
+@keyframes chip-close {
+  to {
+    --wipe: calc(100% - var(--rect-chip-h));
+  }
+}
+
+/* The highlight's box: a dot at the start of the line grows into a square, and the square into the box. */
+@keyframes box-dot {
+  from {
+    --pinch: 50%;
+    --wipe: 100%;
+  }
+
+  to {
+    --pinch: 0px;
+    --wipe: calc(100% - var(--rect-box-h));
+  }
+}
+
+@keyframes box-open {
+  to {
+    --wipe: calc(100% - var(--rect-box-w));
+  }
+}
+
+@keyframes box-close {
+  to {
+    --wipe: calc(100% - var(--rect-box-h));
+  }
+}
+
+/* The highlight's words come up inside their box. They are one run of text in a line box, so
+   what moves is their shadow: the words themselves stay see-through until the move is over. */
+@keyframes ink-in {
+  from {
+    color: transparent;
+    text-shadow: 0 0.6em 0 transparent;
+  }
+
+  to {
+    color: transparent;
+    text-shadow: 0 0 0 var(--brand-on-accent);
+  }
+}
+
+@keyframes ink-out {
+  from {
+    color: transparent;
+    text-shadow: 0 0 0 var(--brand-on-accent);
+  }
+
+  to {
+    color: transparent;
+    text-shadow: 0 -0.6em 0 transparent;
+  }
+}
+
+/* The strip's body lies on whole pixels, so its edges are sharp. */
+@keyframes square-to-strip {
+  to {
+    top: round(var(--rect-strip-y), 1px);
+    inset-inline-start: round(var(--strip-start), 1px);
+    inline-size: round(var(--rect-strip-h), 1px);
+    block-size: round(var(--rect-strip-h), 1px);
+  }
+}
+
+@keyframes square-open {
+  to {
+    inline-size: round(up, var(--rect-strip-w), 1px);
+  }
+}
+
+@keyframes square-close {
+  to {
+    inline-size: round(var(--rect-strip-h), 1px);
+  }
+}
+
+@keyframes square-centre {
+  to {
+    top: var(--end-square-top);
+    inset-inline-start: calc(50vw - 15px);
+    inline-size: 30px;
+    block-size: 30px;
+  }
+}
+
+@keyframes logo-centre {
+  to {
+    translate: calc(50vw - var(--rect-logo-x) - var(--rect-logo-w) * 0.85)
+      calc(var(--end-logo-top) - var(--rect-logo-y));
+    scale: 1.7;
+  }
+}
+
+@keyframes blur-in {
+  to {
+    --video-blur: 28px;
+  }
 }
