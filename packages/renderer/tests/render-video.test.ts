@@ -151,6 +151,25 @@ describe("one clip at one size", () => {
     expect(existsSync(path.join(dir, "output", "one.mp4"))).toBe(false);
   });
 
+  it("counts what a design adds after the footage: in the file's length, its size and its refusal", async () => {
+    const given = deps.catalog.get("moving");
+    if (!given) throw new Error("the fixture is missing");
+    const motion = { inSec: 1.5, outSec: 1, tailSec: 2 };
+    const template = { ...given, manifest: { ...given.manifest, motion } };
+    const dir = await makeJob(job([moving()]), { clip: { noisy: true, seconds: 3 } });
+    const done = await one(dir, deps, { template });
+    expect(done.durationSec).toBe(5);
+    expect((await probeOutput(done.out)).frames).toBe(150);
+    // 1.25 MB take five seconds at 1.4 Mbit/s and its sound, less the two that the design adds.
+    const small = await one(dir, deps, { template, maxFileBytes: 1_250_000 });
+    expect((await probeOutput(small.out)).bytes).toBeLessThanOrEqual(1_250_000);
+    const error = await one(dir, deps, { template, maxFileBytes: 900_000 }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "too_large", mediaId: "v1", maxSec: 1 });
+    expect((error as Error).message).toContain("the clip is 3 s long");
+    // The same clip under the same limit is taken by a design without a tail.
+    expect((await one(dir, deps, { maxFileBytes: 900_000 })).durationSec).toBe(3);
+  });
+
   it("writes the base size when the limit cannot take twice it", async () => {
     const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
     const dir = await makeJob(job([moving()]), { clip: { width: 3840, height: 2160, seconds: 1 } });
@@ -290,7 +309,7 @@ describe("a job with a clip", () => {
     ]);
   });
 
-  it("previews it as a still for each size and one small moving clip", async () => {
+  it("previews it as a still for each size and one moving clip as large as the final", async () => {
     const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]), { clip: { fps: "60" } });
     const steps: RenderProgress[] = [];
     const result = await renderJob(deps, dir, { quality: "preview", onProgress: (p) => steps.push(p) });
@@ -298,12 +317,17 @@ describe("a job with a clip", () => {
     expect(result.outputs.map((o) => [o.kind, o.size, o.file, o.width, o.height])).toEqual([
       ["image", "9:16", "output/preview/p1-9x16.jpg", 1080, 1920],
       ["image", "1:1", "output/preview/p1-1x1.jpg", 1080, 1080],
-      ["video", "9:16", "output/preview/p1-9x16.mp4", 540, 960],
+      ["video", "9:16", "output/preview/p1-9x16.mp4", 1080, 1920],
     ]);
     const still = await sharp(path.join(dir, "output/preview/p1-9x16.jpg")).metadata();
     expect([still.format, still.width, still.height]).toEqual(["jpeg", 1080, 1920]);
     const facts = await probeOutput(path.join(dir, "output/preview/p1-9x16.mp4"));
-    expect([facts.width, facts.height, facts.frameRate, facts.audioCodec]).toEqual([540, 960, "30/1", "aac"]);
+    expect([facts.width, facts.height, facts.frameRate, facts.audioCodec]).toEqual([
+      1080,
+      1920,
+      "60/1",
+      "aac",
+    ]);
     expect(result.outputs[2]).toMatchObject({ durationSec: 2, limited: false });
     expect(steps.at(-1)).toEqual({ done: 3, total: 3 });
   });

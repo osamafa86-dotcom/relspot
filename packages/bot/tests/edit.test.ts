@@ -145,7 +145,7 @@ describe("an edit of the proposal", () => {
     expect(t.tg.to(t.editor.id)).toHaveLength(1);
     const card = now(t, t.card);
     expect(card.text).toBe(
-      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1\nالعنوان على التصميم: «افتتاح الخط»\nالتصنيف: «عاجل»",
+      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1\nالعنوان على التصميم: «افتتاح الخط»\nالعبارة المميّزة: «من المركز إلى المطار»\nالتصنيف: «عاجل»",
     );
     expect(labels(card)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.claude.inputs("edit")[0]).toMatchObject({ instruction: "اختصر العنوان", previews: [] });
@@ -188,7 +188,7 @@ describe("an edit while the preview is being made", () => {
     // The note stays where the request's card was; the render is announced anew below it.
     expect(t.tg.to(t.editor.id).map((m) => m.text ?? m.method)).toEqual([
       M.claudeUnavailable(1),
-      "الطلب #1 · القالب: «خبر» · المقاسات: 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
+      "الطلب #1 · القالب: «خبر» · المقاسات: 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالعبارة المميّزة: «من المركز إلى المطار»\nالتصنيف: «عاجل»",
       "sendPhoto",
     ]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1, draft: usualDraft });

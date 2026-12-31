@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { type Piece, SIZES, type SizeId } from "@relspot/core";
+import { type Motion, type Piece, playedSec, SIZES, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
 import { captureOverlay, captureStillOverlay } from "./capture.ts";
 import { composeStill, composeVideo, type EncodeSettings, leastRate, rateUnder, tooLong } from "./compose.ts";
@@ -11,8 +11,8 @@ import type { RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
 import { outputFps } from "./timeline.ts";
 
-/** The sound of a moving preview, in kbit/s: it is listened to once, on a phone. */
-const PREVIEW_AUDIO_KBPS = 96;
+/** The sound of a moving preview, in kbit/s. */
+const PREVIEW_AUDIO_KBPS = 192;
 /** A still of a clip's preview is a JPEG of this quality, as a picture's preview is. */
 const PREVIEW_JPEG_QUALITY = 80;
 /** However short a clip is, its render has this long. */
@@ -57,36 +57,39 @@ const slug = (request: VideoRequest): string =>
 /** Whether a limit on the file leaves the picture of a final clip, at a multiple of its size, a rate worth sending. */
 function fits(
   settings: VideoSettings,
+  motion: Motion | undefined,
   video: PreparedVideo,
   size: SizeId,
   scale: number,
   maxFileBytes: number,
 ): boolean {
   const least = leastRate(SIZES[size].width * scale, SIZES[size].height * scale, settings.minKbps);
-  const under = rateUnder(maxFileBytes, video.durationSec, video.hasAudio, settings.audioKbps, least);
+  const played = playedSec(motion, video.durationSec);
+  const under = rateUnder(maxFileBytes, played, video.hasAudio, settings.audioKbps, least);
   return under.videoBps >= least;
 }
 
 /**
  * Why the final clip of a piece cannot be written at this size under a limit on its file,
- * if it cannot. It follows from the clip's length alone: it is known before a frame is
+ * if it cannot. It follows from the clip's length and what the template adds to it: it is known before a frame is
  * drawn, and at the preview as well as at the final.
  */
 export function tooLongFor(
   settings: VideoSettings,
+  motion: Motion | undefined,
   media: PreparedMedia[],
   size: SizeId,
   maxFileBytes: number,
 ): MediaError | undefined {
   const video = clipOf(media);
-  if (fits(settings, video, size, 1, maxFileBytes)) return undefined;
+  if (fits(settings, motion, video, size, 1, maxFileBytes)) return undefined;
   const least = leastRate(SIZES[size].width, SIZES[size].height, settings.minKbps);
-  return tooLong(video, video.durationSec, maxFileBytes, least);
+  return tooLong(video, playedSec(motion, video.durationSec), maxFileBytes, least);
 }
 
 /**
  * Renders one piece with a clip at one size: the design is drawn frame by frame and laid
- * over the footage. A final is written at the settings' quality, a preview small and fast.
+ * over the footage. A final and a preview are each written at their own settings.
  * `onProgress` hears how far it has come, from 0 to 1: drawing is the first two fifths.
  * Its frames are removed from the job's work folder when it ends, however it ends.
  */
@@ -95,11 +98,12 @@ export async function renderVideo(
   input: VideoRequest & { maxFileBytes?: number; onProgress?: (part: number) => void },
 ): Promise<{ width: number; height: number; durationSec: number; lowResolution: boolean; limited: boolean }> {
   const settings = deps.config.video;
+  const { motion } = input.template.manifest;
   const video = clipOf(input.media);
   const final = input.quality === "final";
   if (input.maxFileBytes !== undefined) {
     // A preview of a clip whose final cannot be written is of no use either.
-    const refused = tooLongFor(settings, input.media, input.size, input.maxFileBytes);
+    const refused = tooLongFor(settings, motion, input.media, input.size, input.maxFileBytes);
     if (refused) throw refused;
   }
   const stopIfCancelled = (): void => {
@@ -145,7 +149,7 @@ export async function renderVideo(
       if (
         scale > 1 &&
         input.maxFileBytes !== undefined &&
-        !fits(settings, video, input.size, scale, input.maxFileBytes)
+        !fits(settings, motion, video, input.size, scale, input.maxFileBytes)
       ) {
         scale = 1;
       }
@@ -181,7 +185,7 @@ export async function renderVideo(
       frames,
       out: input.out,
       settings: encode,
-      timeoutMs: Math.max(LEAST_PATIENCE_MS, settings.patience * 1000 * video.durationSec),
+      timeoutMs: Math.max(LEAST_PATIENCE_MS, settings.patience * 1000 * playedSec(motion, video.durationSec)),
       ...(input.maxFileBytes === undefined ? {} : { maxBytes: input.maxFileBytes }),
       ...(input.signal ? { signal: input.signal } : {}),
       onProgress: (part) => tell(0.4 + 0.6 * part),

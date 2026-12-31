@@ -9,6 +9,7 @@
   </head>
   <body>
     <div class="photo" data-slot="main"></div>
+    <div class="shade"></div>
     <!-- Over a clip: the darkening of the end card. -->
     <div class="veil" data-motion-only></div>
 
@@ -16,7 +17,7 @@
       <img class="logo" data-logo="on-dark" data-rect="logo" alt="" />
       <!-- Over a clip the card folds into this strip under the logo: headline and highlight on one line. -->
       <div class="compact" data-motion-only>
-        <div class="strip-room rs-heading" data-fit="20,34" data-fit-16x9="22,38">
+        <div class="strip-room rs-heading" data-fit="20,40" data-fit-16x9="22,44">
           <p class="strip" data-rect="strip">
             <span class="strip-ink"
               ><span data-field="headline"></span
@@ -39,16 +40,19 @@
 
       <!-- Headline and highlight share one size and shrink together. -->
       <div class="title rs-heading" data-fit="56,102" data-fit-1x1="52,92" data-fit-16x9="52,116">
-        <h1 class="headline"><span data-field="headline"></span></h1>
-        <p class="highlight" data-if="highlight"><span data-field="highlight" data-rect="box"></span></p>
+        <h1 class="headline" data-lines><span data-field="headline"></span></h1>
+        <p class="highlight" data-if="highlight" data-lines="box">
+          <span class="ink" data-field="highlight"></span>
+        </p>
       </div>
 
       <p
         class="description"
         data-if="description"
         data-field="description"
-        data-fit="26,34"
-        data-fit-16x9="26,38"
+        data-lines
+        data-fit="24,32.8"
+        data-fit-16x9="24,36.6"
       ></p>
       <p class="source" data-if="source"><span data-field="source"></span></p>
     </div>

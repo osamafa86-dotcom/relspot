@@ -240,7 +240,7 @@ describe("fonts and fitting", () => {
   it("draws with the brand's own fonts and keeps a short headline at the largest size", async () => {
     const o = await open({ fields: { headline: "Short headline" } });
     expect(await fontSize(o)).toBe(96);
-    expect(await loadedFonts(o)).toContain("Archivo");
+    expect(await loadedFonts(o)).toContain("Sofia Sans");
     expect(o.report).toEqual({ overflow: [], lowRes: [], timeline: [], videoSlots: [] });
     expect(o.blocked).toEqual([]);
     expect(o.missing).toEqual([]);

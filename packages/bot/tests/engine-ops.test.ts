@@ -156,6 +156,7 @@ describe("what a conversation is told of a request", () => {
       clips: 0,
       fields: [
         { label: "العنوان", value: "افتتاح الخط الجديد" },
+        { label: "العبارة المميّزة", value: "من المركز إلى المطار" },
         { label: "التصنيف", value: "عاجل" },
       ],
       retryable: false,

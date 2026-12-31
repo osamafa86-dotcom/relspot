@@ -1,11 +1,22 @@
 /**
  * How long a template's motion takes. `inSec` is the entrance and `outSec` the exit;
- * `fullSec` is the shortest clip that plays what lies between them too.
+ * `fullSec` is the shortest length that plays what lies between them too. `tailSec` is how
+ * far the motion runs past the clip's end: the clip's last frame stands still under it.
  */
 export interface Motion {
   inSec: number;
   outSec: number;
   fullSec?: number | undefined;
+  tailSec?: number | undefined;
+}
+
+/**
+ * How long a clip is once a template has played over it. A template with a tail ends after
+ * the footage, not over it, and has at least the time its entrance and its exit need.
+ */
+export function playedSec(motion: Motion | undefined, clipSec: number): number {
+  if (motion?.tailSec === undefined) return clipSec;
+  return Math.max(clipSec + motion.tailSec, motion.inSec + motion.outSec);
 }
 
 /**

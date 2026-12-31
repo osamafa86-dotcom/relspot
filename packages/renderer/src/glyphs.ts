@@ -54,6 +54,8 @@ function findBody(node: TreeNode): TreeNode | undefined {
 /** Every element that holds text of its own, with the field that text belongs to. */
 function textHolders(node: TreeNode, field: string | undefined, found: TextHolder[] = []): TextHolder[] {
   if (node.nodeType !== ELEMENT || node.nodeName === "SCRIPT" || node.nodeName === "STYLE") return found;
+  // The copies the runtime draws a moving text's lines with: the text itself is still there.
+  if (attribute(node, "class") === "rs-lines") return found;
   const own = attribute(node, "data-field") ?? field;
   const text = (node.children ?? [])
     .filter((child) => child.nodeType === TEXT)

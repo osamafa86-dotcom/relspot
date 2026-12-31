@@ -140,6 +140,7 @@ describe("what the state says of a request", () => {
       sizes: ["1:1"],
       fields: [
         { label: "العنوان", value: "افتتاح الخط الجديد" },
+        { label: "العبارة المميّزة", value: "من المركز إلى المطار" },
         { label: "التصنيف", value: "عاجل" },
       ],
     });

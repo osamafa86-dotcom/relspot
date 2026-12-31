@@ -137,10 +137,10 @@ function videoSettings(env: Env, cores: number): VideoSettings {
     crf: integer(env, "RELSPOT_VIDEO_CRF", 16, 0, 51),
     preset: preset(env, "RELSPOT_VIDEO_PRESET", "slow"),
     audioKbps: integer(env, "RELSPOT_AUDIO_KBPS", 256, 32, 512),
-    previewScale: decimal(env, "RELSPOT_VIDEO_PREVIEW_SCALE", 0.5, 0.1, 1),
-    previewMaxFps: integer(env, "RELSPOT_VIDEO_PREVIEW_MAX_FPS", 30, 1, 240),
-    previewCrf: integer(env, "RELSPOT_VIDEO_PREVIEW_CRF", 28, 0, 51),
-    previewPreset: preset(env, "RELSPOT_VIDEO_PREVIEW_PRESET", "veryfast"),
+    previewScale: decimal(env, "RELSPOT_VIDEO_PREVIEW_SCALE", 1, 0.1, 1),
+    previewMaxFps: integer(env, "RELSPOT_VIDEO_PREVIEW_MAX_FPS", 60, 1, 240),
+    previewCrf: integer(env, "RELSPOT_VIDEO_PREVIEW_CRF", 18, 0, 51),
+    previewPreset: preset(env, "RELSPOT_VIDEO_PREVIEW_PRESET", "fast"),
     // A page that draws frames keeps about two cores busy: the browser and the PNG encoder.
     captureWorkers: integer(
       env,

@@ -52,9 +52,11 @@
     return typeof value !== "string" || value.trim() !== "";
   }
 
+  /** The page plays its motion: it lies over a clip, and the clip is long enough for it. */
+  const plays = moving && data.motion !== "still";
+
   function applyConditions() {
     // Parts of the motion only: a page that does not play carries no trace of them.
-    const plays = moving && data.motion !== "still";
     if (!plays) for (const el of document.querySelectorAll("[data-motion-only]")) el.remove();
     for (const el of document.querySelectorAll("[data-if]")) if (!present(el.dataset.if)) el.remove();
     for (const el of document.querySelectorAll("[data-if-not]")) if (present(el.dataset.ifNot)) el.remove();
@@ -192,8 +194,11 @@
       const range = el.getAttribute(`data-fit-${data.size.slug}`) ?? el.dataset.fit;
       const [min, max] = range.split(",").map(Number);
       if (!(min > 0 && max >= min)) throw new Error(`data-fit="${range}" must be "min,max"`);
+      // The largest size first, exactly as written; below it, whole pixels.
+      el.style.fontSize = `${max}px`;
+      if (!overflows(el)) continue;
       let low = min;
-      let high = max;
+      let high = Math.ceil(max) - 1;
       let best = min;
       while (low <= high) {
         const size = Math.floor((low + high) / 2);
@@ -317,15 +322,167 @@
     }
   }
 
-  /** Writes the box of every element marked data-rect="name" on the page, as --rect-name-x, -y, -w and -h. */
+  /** Writes a box on the page, as --rect-name-x, -y, -w and -h. */
+  function writeRect(name, x, y, width, height) {
+    root.style.setProperty(`--rect-${name}-x`, `${x}px`);
+    root.style.setProperty(`--rect-${name}-y`, `${y}px`);
+    root.style.setProperty(`--rect-${name}-w`, `${width}px`);
+    root.style.setProperty(`--rect-${name}-h`, `${height}px`);
+  }
+
+  /** Writes the box of every element marked data-rect="name". */
   function measureRects() {
     for (const el of document.querySelectorAll("[data-rect]")) {
       const box = el.getBoundingClientRect();
-      const name = el.dataset.rect;
-      root.style.setProperty(`--rect-${name}-x`, `${box.left}px`);
-      root.style.setProperty(`--rect-${name}-y`, `${box.top}px`);
-      root.style.setProperty(`--rect-${name}-w`, `${box.width}px`);
-      root.style.setProperty(`--rect-${name}-h`, `${box.height}px`);
+      writeRect(el.dataset.rect, box.left, box.top, box.width, box.height);
+    }
+  }
+
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+  /** The text nodes of an element, in order. */
+  function textNodes(el) {
+    const nodes = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
+  }
+
+  /** The boxes of an element's lines as they stand, from the first to the last: a padded line's box has its padding. */
+  function lineBoxes(el) {
+    const lines = [];
+    const range = document.createRange();
+    for (const node of el.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) range.selectNodeContents(node);
+      else if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const parts = node.nodeType === Node.TEXT_NODE ? range.getClientRects() : node.getClientRects();
+      for (const part of parts) {
+        if (part.width <= 0 || part.height <= 0) continue;
+        const middle = (part.top + part.bottom) / 2;
+        const line = lines.find(
+          (known) =>
+            Math.abs((known.top + known.bottom) / 2 - middle) < Math.min(part.height, known.height) / 2,
+        );
+        if (!line) {
+          const { left, top, right, bottom, height } = part;
+          lines.push({ left, top, right, bottom, height });
+          continue;
+        }
+        line.left = Math.min(line.left, part.left);
+        line.top = Math.min(line.top, part.top);
+        line.right = Math.max(line.right, part.right);
+        line.bottom = Math.max(line.bottom, part.bottom);
+        line.height = line.bottom - line.top;
+      }
+    }
+    return lines.sort((a, b) => a.top - b.top);
+  }
+
+  /** For each text node of the element, its text cut where a line ends: [text, line] pairs. */
+  function lineRuns(el, lines) {
+    const range = document.createRange();
+    let line = 0;
+    return textNodes(el).map((node) => {
+      const runs = [];
+      for (const { segment, index } of segmenter.segment(node.data)) {
+        range.setStart(node, index);
+        range.setEnd(node, index + segment.length);
+        const box = [...range.getClientRects()].findLast((part) => part.width > 0 && part.height > 0);
+        if (box) {
+          // A space that ends a line has no width: it stays with the line before it.
+          const middle = (box.top + box.bottom) / 2;
+          let nearest = Number.POSITIVE_INFINITY;
+          lines.forEach((known, i) => {
+            const away = Math.abs((known.top + known.bottom) / 2 - middle);
+            if (away < nearest) [nearest, line] = [away, i];
+          });
+        }
+        const last = runs.at(-1);
+        if (last && last[1] === line) last[0] += segment;
+        else runs.push([segment, line]);
+      }
+      return runs;
+    });
+  }
+
+  const span = (name) => {
+    const el = document.createElement("span");
+    el.className = name;
+    return el;
+  };
+
+  /**
+   * Splits the text of every element marked data-lines into its lines as they stand, so that
+   * a template can move each one by itself. A line is drawn by a whole copy of the text, laid
+   * out as the text is, in which only that line shows: at rest the page looks as it did. The
+   * element keeps its place and hides its own text. A name given to data-lines writes the
+   * first line's box on the page, as data-rect does.
+   */
+  function splitLines() {
+    const split = [...document.querySelectorAll("[data-lines]")].map((el) => {
+      const lines = lineBoxes(el);
+      return {
+        el,
+        lines,
+        runs: lineRuns(el, lines),
+        box: el.getBoundingClientRect(),
+        style: getComputedStyle(el),
+      };
+    });
+    for (const { el, lines, runs, box, style } of split) {
+      if (lines.length === 0) continue;
+      const side = (name) => Number.parseFloat(style[name]) || 0;
+      const frame = { x: box.left + side("borderLeftWidth"), y: box.top + side("borderTopWidth") };
+      const content = {
+        x: frame.x + side("paddingLeft"),
+        y: frame.y + side("paddingTop"),
+        width:
+          box.width -
+          side("borderLeftWidth") -
+          side("borderRightWidth") -
+          side("paddingLeft") -
+          side("paddingRight"),
+      };
+      const layer = span("rs-lines");
+      lines.forEach((line, index) => {
+        const width = line.right - line.left;
+        const own = span("rs-line");
+        own.style.cssText = `left:${line.left - frame.x}px;top:${line.top - frame.y}px;width:${width}px;height:${line.height}px`;
+        own.style.setProperty("--line", String(index));
+        own.style.setProperty("--line-w", `${width}px`);
+        own.style.setProperty("--line-h", `${line.height}px`);
+        const mask = span("rs-line-mask");
+        const text = span("rs-line-text");
+        text.style.cssText = `left:${content.x - line.left}px;top:${content.y - line.top}px;width:${content.width}px`;
+        for (const node of el.childNodes) text.append(node.cloneNode(true));
+        for (const copy of text.querySelectorAll("*")) {
+          // The copy is a picture of the text, not a second field.
+          for (const { name } of [...copy.attributes]) {
+            if (name === "id" || name.startsWith("data-")) copy.removeAttribute(name);
+          }
+        }
+        textNodes(text).forEach((node, i) => {
+          node.replaceWith(
+            ...runs[i].map(([part, at]) => {
+              if (at === index) return part;
+              const rest = span("rs-line-rest");
+              rest.textContent = part;
+              return rest;
+            }),
+          );
+        });
+        mask.append(text);
+        own.append(mask);
+        layer.append(own);
+      });
+      if (style.position === "static") el.style.position = "relative";
+      el.style.setProperty("--lines", String(lines.length));
+      el.setAttribute("data-split", "");
+      el.append(layer);
+      if (el.dataset.lines) {
+        const [first] = lines;
+        writeRect(el.dataset.lines, first.left, first.top, first.right - first.left, first.height);
+      }
     }
   }
 
@@ -378,6 +535,7 @@
     findLowRes(pictures);
     findVideoSlots();
     measureRects();
+    if (plays) splitLines();
     if (moving) {
       rest.remove();
       holdTime();

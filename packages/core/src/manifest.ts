@@ -48,13 +48,19 @@ export class ManifestError extends Error {
 const key = z
   .string()
   .regex(/^[a-z][a-zA-Z0-9]{0,31}$/, "must be a short identifier like headline or mainTitle");
-const fieldBase = { key, label: z.string().min(1), required: z.boolean() };
+const fieldBase = {
+  key,
+  label: z.string().min(1),
+  required: z.boolean(),
+  hint: z.string().min(1).max(300).optional(),
+};
 const fieldSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...fieldBase,
     type: z.literal("text"),
     maxChars: z.number().int().positive(),
     multiline: z.boolean().optional(),
+    splitFrom: key.optional(),
   }),
   z.strictObject({
     ...fieldBase,
@@ -95,6 +101,7 @@ const manifestSchema = z.strictObject({
       inSec: z.number().min(0),
       outSec: z.number().min(0),
       fullSec: z.number().min(0).optional(),
+      tailSec: z.number().min(0).optional(),
     })
     .optional(),
   example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
@@ -127,6 +134,15 @@ export function parseManifest(json: unknown): TemplateManifest {
   for (const d of findDuplicates(m.media.map((s) => s.slot))) {
     issues.push(`media.${d.index}.slot: duplicate slot "${d.value}"`);
   }
+  m.fields.forEach((field, index) => {
+    if (field.type !== "text" || field.splitFrom === undefined) return;
+    const from = m.fields.find((f) => f.key === field.splitFrom);
+    if (from === undefined || from === field || from.type !== "text" || from.splitFrom !== undefined) {
+      issues.push(
+        `fields.${index}.splitFrom: "${field.splitFrom}" is not another text field that stands by itself`,
+      );
+    }
+  });
   const fieldKeys = new Set(m.fields.map((f) => f.key));
   m.media.forEach((slot, index) => {
     if (fieldKeys.has(slot.slot)) {

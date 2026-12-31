@@ -1,6 +1,6 @@
 import { copyFile, link, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Piece, SizeId } from "@relspot/core";
+import { type Piece, playedSec, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
 import type { PreparedMedia, PreparedVideo } from "./media.ts";
 import {
@@ -181,7 +181,7 @@ export async function captureOverlay(
   const data = buildPageData(template, deps.brand, input.piece, input.size, input.media, {
     mode: "overlay",
     outputScale: input.deliveredScale ?? input.scale,
-    duration: video.durationSec,
+    clipSec: video.durationSec,
   });
   // The page draws around the clip, never the clip: only pictures are served to it.
   const mediaFiles = Object.fromEntries(
@@ -214,9 +214,10 @@ export async function captureOverlay(
         const placed = first.videoSlots.find((slot) => slot.mediaId === video.id);
         if (!placed) throw new TemplatePageError(`template "${id}" has no place for the clip "${video.id}"`);
 
+        const played = playedSec(template.manifest.motion, video.durationSec);
         const plan = input.everyFrame
-          ? planFrames([[0, video.durationSec]], video.durationSec, fps)
-          : planFrames(first.timeline, video.durationSec, fps);
+          ? planFrames([[0, played]], played, fps)
+          : planFrames(first.timeline, played, fps);
         const others = Math.min(Math.max(1, input.workers), plan.drawn.length) - 1;
         stopIfCancelled();
         pages.push(...(await Promise.all(Array.from({ length: others }, () => open(browser)))));

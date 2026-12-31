@@ -19,6 +19,7 @@ export const usualDraft: Draft = {
   fields: [
     { key: "category", value: "عاجل" },
     { key: "headline", value: "افتتاح الخط الجديد" },
+    { key: "highlight", value: "من المركز إلى المطار" },
   ],
   slideFields: [],
   placements: [],

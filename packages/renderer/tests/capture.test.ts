@@ -141,7 +141,7 @@ describe("the design layer of a clip", () => {
   });
 
   it("draws into a folder that a killed render left behind as into an empty one", async () => {
-    // The news design rests more than once in thirteen seconds: each rest is one picture
+    // The news design rests more than once over a clip of thirteen seconds: each rest is one picture
     // under many names, and an old folder's names must not be written through.
     const withNews = await makeDeps({ extraRoots: [repoTemplates] });
     const template = withNews.catalog.get("news");
@@ -172,17 +172,17 @@ describe("the design layer of a clip", () => {
       await link(path.join(dir, name(0)), path.join(dir, name(frame)));
 
     const { plan } = await captureOverlay(withNews, { ...input, dir });
-    expect(plan.frames).toBe(390);
+    expect(plan.frames).toBe(492);
     expect(plan.drawn.length).toBeGreaterThan(100);
-    expect(await readdir(dir)).toHaveLength(390);
+    expect(await readdir(dir)).toHaveLength(492);
     // Every frame is the picture it shows, and none is the old one, which was twice as wide.
     const inodes = await Promise.all(
-      Array.from({ length: 390 }, async (_, frame) => (await stat(path.join(dir, name(frame)))).ino),
+      Array.from({ length: 492 }, async (_, frame) => (await stat(path.join(dir, name(frame)))).ino),
     );
     expect(inodes.filter((inode, frame) => inode !== inodes[plan.shows[frame] as number])).toEqual([]);
     expect(new Set(inodes).size).toBe(plan.drawn.length);
     const widths = await Promise.all(
-      Array.from({ length: 390 }, async (_, frame) =>
+      Array.from({ length: 492 }, async (_, frame) =>
         (await readFile(path.join(dir, name(frame)))).readUInt32BE(16),
       ),
     );

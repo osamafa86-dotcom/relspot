@@ -329,3 +329,27 @@ export async function loudnessOf(file: string): Promise<number> {
   if (!found) throw new Error(`no loudness in: ${stderr.slice(-400)}`);
   return Number(found[1]);
 }
+
+/** The mean level of a stretch of a clip's sound, in decibels under full scale: silence is about -91. */
+export async function volumeAt(file: string, fromSec: number, seconds: number): Promise<number> {
+  const { stderr } = await run("ffmpeg", [
+    "-v",
+    "info",
+    "-nostdin",
+    "-ss",
+    String(fromSec),
+    "-t",
+    String(seconds),
+    "-i",
+    file,
+    "-vn",
+    "-af",
+    "volumedetect",
+    "-f",
+    "null",
+    "-",
+  ]);
+  const found = /mean_volume: (-?[\d.]+) dB/.exec(stderr);
+  if (!found) throw new Error(`no volume in: ${stderr.slice(-400)}`);
+  return Number(found[1]);
+}

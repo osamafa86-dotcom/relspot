@@ -137,7 +137,7 @@ export function templateHarness(templateId: string): TemplateHarness {
       };
       const items: MediaItem[] = media.map((m) => ({ id: m.id, kind: m.kind, file: path.basename(m.file) }));
       expect(validatePiece(piece, template.manifest, items)).toEqual([]);
-      const how = clip ? ({ mode: "overlay", duration: clip.duration } as const) : {};
+      const how = clip ? ({ mode: "overlay", clipSec: clip.duration } as const) : {};
       return deps.pool.run((browser) =>
         openTemplatePage(browser, {
           template,

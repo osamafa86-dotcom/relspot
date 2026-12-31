@@ -28,6 +28,62 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Two curves of motion that no cubic-bezier() draws. --rs-glide is the cube that starts and
+   ends gently, for what crosses the page. --rs-settle is the fifth power that starts fast
+   and comes to rest slowly, for what opens or arrives. */
+:root {
+  --rs-glide: linear(
+    0,
+    0.003 9.05%,
+    0.0124 14.6%,
+    0.0292 19.4%,
+    0.0532 23.7%,
+    0.0832 27.5%,
+    0.1197 31.05%,
+    0.1621 34.35%,
+    0.2135 37.65%,
+    0.2697 40.7%,
+    0.335 43.75%,
+    0.4035 46.55%,
+    0.4808 49.35%,
+    0.5686 52.4%,
+    0.6403 55.2%,
+    0.7036 58%,
+    0.7636 61.05%,
+    0.8149 64.1%,
+    0.8614 67.4%,
+    0.9019 70.95%,
+    0.9356 74.75%,
+    0.9619 78.8%,
+    0.9815 83.35%,
+    0.9942 88.65%,
+    0.9997 95.7%,
+    1
+  );
+  --rs-settle: linear(
+    0,
+    0.0984 2.05%,
+    0.1994 4.35%,
+    0.2911 6.65%,
+    0.3743 8.95%,
+    0.4571 11.5%,
+    0.5309 14.05%,
+    0.6025 16.85%,
+    0.6651 19.65%,
+    0.724 22.7%,
+    0.7781 26%,
+    0.8265 29.55%,
+    0.8685 33.35%,
+    0.9039 37.4%,
+    0.9341 41.95%,
+    0.9592 47.25%,
+    0.9778 53.3%,
+    0.9911 61.1%,
+    0.9984 72.4%,
+    1
+  );
+}
+
 /* The blur a template asks of the clip under it. A template animates it like any property. */
 @property --video-blur {
   syntax: "<length>";
@@ -81,4 +137,32 @@ img {
 [data-slot] > img.rs-blur {
   filter: blur(40px) brightness(0.75);
   transform: scale(1.15);
+}
+
+/* A text marked data-lines, split into its lines for its motion: the element hides its own
+   text, and each .rs-line stands where that line of it stood. */
+[data-split] {
+  visibility: hidden;
+}
+
+.rs-lines,
+.rs-line,
+.rs-line-mask,
+.rs-line-text {
+  display: block;
+  position: absolute;
+}
+
+.rs-lines {
+  inset: 0;
+  visibility: visible;
+}
+
+.rs-line-mask {
+  inset: 0;
+}
+
+/* The text's other lines, in the copy that draws one of them. */
+.rs-line-rest {
+  visibility: hidden;
 }

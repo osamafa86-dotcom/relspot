@@ -61,7 +61,7 @@ describe("[تنفيذ]", () => {
     const record = now(t, t.card);
     expect(record.buttons).toEqual([]);
     expect(record.text).toBe(
-      "الطلب #1 · القالب: «خبر» · المقاسات: 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
+      "الطلب #1 · القالب: «خبر» · المقاسات: 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالعبارة المميّزة: «من المركز إلى المطار»\nالتصنيف: «عاجل»",
     );
   });
 
@@ -411,7 +411,7 @@ describe("a preview of a clip", () => {
     expect(moving).toMatchObject({
       caption: M.previewClip(1),
       buttons: [],
-      video: { width: 540, height: 540, duration: 13, streaming: true },
+      video: { width: 1080, height: 1080, duration: 13, streaming: true },
     });
     expect(M.previewClip(1)).toContain("#1");
     expect(M.previewClip(1, 2)).toContain("شريحة 2");
@@ -440,7 +440,7 @@ describe("a preview of a clip", () => {
       "p1-9x16.mp4",
     ]);
     expect(sent.slice(0, 2).map((m) => m.caption)).toEqual([M.pictureLabel("9:16"), M.pictureLabel("1:1")]);
-    expect(sent[2]).toMatchObject({ caption: M.previewClip(1), video: { width: 540, height: 960 } });
+    expect(sent[2]).toMatchObject({ caption: M.previewClip(1), video: { width: 1080, height: 1920 } });
     expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
   });
 

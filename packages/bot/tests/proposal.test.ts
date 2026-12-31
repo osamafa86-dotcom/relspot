@@ -19,6 +19,7 @@ const draft: Draft = {
   fields: [
     { key: "category", value: "عاجل" },
     { key: "headline", value: "افتتاح الخط الجديد" },
+    { key: "highlight", value: "من المركز إلى المطار" },
   ],
   slideFields: [],
   placements: [],
@@ -61,7 +62,7 @@ describe("a request", () => {
     await t.app.settled();
     const proposal = last(t);
     expect(proposal.text).toBe(
-      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
+      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالعبارة المميّزة: «من المركز إلى المطار»\nالتصنيف: «عاجل»",
     );
     expect(proposal.buttons.flat()).toEqual([
       { label: B.go, data: "j:1:go" },
@@ -186,7 +187,7 @@ describe("a request with a clip", () => {
     await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", seconds: 13 });
     await t.app.settled();
     expect(last(t).text).toBe(
-      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · فيديو\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
+      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · فيديو\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالعبارة المميّزة: «من المركز إلى المطار»\nالتصنيف: «عاجل»",
     );
     expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)?.state).toBe("proposed");

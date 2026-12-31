@@ -21,7 +21,7 @@ import { MediaError, type PreparedVideo } from "../src/media.ts";
 import type { VideoSlot } from "../src/page.ts";
 import type { RenderDeps } from "../src/render-image.ts";
 import { probeVideo } from "../src/video-probe.ts";
-import { type ClipOptions, frameAt, loudnessOf, makeClip, probeOutput } from "./helpers/clips.ts";
+import { type ClipOptions, frameAt, loudnessOf, makeClip, probeOutput, volumeAt } from "./helpers/clips.ts";
 import { makeDeps } from "./helpers/deps.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -62,11 +62,17 @@ async function clip(opts: ClipOptions = {}): Promise<PreparedVideo> {
 }
 
 /** The fixture's design layer for a clip: 1080x1080, the clip's place is the upper half. */
-async function layer(video: PreparedVideo, fps = video.fps, scale = 1): Promise<OverlayFrames> {
+async function layer(
+  video: PreparedVideo,
+  fps = video.fps,
+  scale = 1,
+  tailSec?: number,
+): Promise<OverlayFrames> {
   const template = deps.catalog.get("moving");
   if (!template) throw new Error("the fixture is missing");
+  const motion = { inSec: 1.5, outSec: 1, ...(tailSec === undefined ? {} : { tailSec }) };
   return captureOverlay(deps, {
-    template,
+    template: { ...template, manifest: { ...template.manifest, motion } },
     piece,
     size: "1:1",
     media: [video],
@@ -217,6 +223,34 @@ describe("the design over the footage", () => {
     // The box's upper edge: red below it, black above.
     expect(near(late.mean(BOX[0], 652, 20, 6), RED, 8)).toBe(true);
     expect(near(late.mean(BOX[0], 638, 20, 6), [0, 0, 0], 4)).toBe(true);
+  });
+
+  it("lets the blur grow, instead of fading a blurred copy in over the sharp one", async () => {
+    // The fixture's blur grows evenly over the last second, from 3 s on, to 20 pixels.
+    const { out } = await compose(wide, frames);
+    const grid = async (at: number) => (await frameAt(out, at)).variance(440, 200, 120, 120);
+    const [before, early, middle] = [await grid(2.5), await grid(3.2), await grid(3.5)];
+    // At a fifth of the way a faded copy would leave two thirds of the grid; four pixels of blur leave none.
+    expect(early).toBeLessThan(before / 20);
+    expect(middle).toBeLessThanOrEqual(early + 1);
+  });
+
+  it("blurs as far down as across while it grows", async () => {
+    const { out } = await compose(wide, frames);
+    // Down the red band, over the edge of the green corner above it: the rows between the two colours.
+    const edge = async (at: number) => {
+      const frame = await frameAt(out, at);
+      const share = Array.from({ length: 200 }, (_, y) => {
+        const [red] = frame.mean(75, 10 + y, 10, 1);
+        return ((red ?? 0) - (band.green[0] ?? 0)) / ((band.red[0] ?? 0) - (band.green[0] ?? 0));
+      });
+      return share.filter((part) => part > 0.1 && part < 0.9).length;
+    };
+    // From a tenth to nine tenths an edge blurred by sigma takes 2.56 times sigma.
+    const early = await edge(3.2);
+    expect(early).toBeGreaterThan(6);
+    expect(early).toBeLessThan(16);
+    expect(await edge(3.9)).toBeGreaterThan(35);
   });
 
   it("turns a clip a phone recorded sideways upright", async () => {
@@ -445,6 +479,43 @@ describe("a limit on the file's size", () => {
     expect(error).toBeInstanceOf(MediaError);
     expect((error as MediaError).code).toBe("too_large");
     expect((error as MediaError).mediaId).toBe("m1");
+  });
+});
+
+describe("a design that ends after the footage", () => {
+  it("holds the footage's last frame under it, and the sound fades out with the footage", async () => {
+    const short = await clip({ seconds: 2 });
+    const longer = await layer(short, short.fps, 1, 1.5);
+    expect(longer.plan.frames).toBe(105);
+    const { out, durationSec } = await compose(short, longer);
+    expect(durationSec).toBe(3.5);
+    const facts = await probeOutput(out);
+    expect(facts.frames).toBe(105);
+    expect(Math.abs(facts.durationSec - 3.5)).toBeLessThanOrEqual(1 / 30 + 0.001);
+    const held = await frameAt(out, 2.4);
+    expect(near(held.mean(60 + 96 - 20, 300, 40, 40), band.red, 4)).toBe(true);
+    expect(near(held.mean(1020 - 96 - 20, 300, 40, 40), band.blue, 4)).toBe(true);
+    const loud = await Promise.all([1, 1.8, 2.2, 3.1].map((at) => volumeAt(out, at, 0.15)));
+    expect(loud[0]).toBeGreaterThan(-25);
+    expect(loud[1]).toBeLessThan((loud[0] ?? 0) - 3);
+    expect(loud[1]).toBeGreaterThan(-40);
+    expect(loud[2]).toBeLessThan(-60);
+    expect(loud[3]).toBeLessThan(-60);
+  });
+
+  it("holds HDR footage and footage without sound just as well", async () => {
+    const short = await clip({ seconds: 1, hdr: true, width: 1280, height: 720, audio: false });
+    const { out } = await compose(short, await layer(short, short.fps, 1, 1.5));
+    const facts = await probeOutput(out);
+    expect(facts.frames).toBe(75);
+    expect(facts.audioCodec).toBeUndefined();
+    const [last, held] = [await frameAt(out, 0.9), await frameAt(out, 1.4)];
+    expect(near(held.mean(140, 300, 40, 40), last.mean(140, 300, 40, 40), 3)).toBe(true);
+  });
+
+  it("leaves the sound of a design without a tail alone to its end", async () => {
+    const { out } = await compose(wide, frames);
+    expect(await volumeAt(out, 3.8, 0.15)).toBeGreaterThan(-25);
   });
 });
 

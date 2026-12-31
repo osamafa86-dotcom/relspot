@@ -9,6 +9,7 @@ import {
   type PieceIssue,
   parseJobSpec,
   type SizeId,
+  splitPhrase,
   type TemplateManifest,
   validatePiece,
 } from "@relspot/core";
@@ -58,6 +59,41 @@ function toFields(
     fields[key] = def ? convert(def, value) : value;
   }
   return fields;
+}
+
+/**
+ * A first draft with the fields its template is built around. Where the draft has nothing
+ * for a field that is the last phrase of another (`splitFrom`), that other field's text is
+ * cut in two between them: the same words, in the same order. Only a first draft is
+ * completed: once an editor has taken a text away, it stays away.
+ */
+export function completeDraft(draft: Draft, manifest: TemplateManifest): Draft {
+  const complete = (entries: FieldEntry[]): FieldEntry[] => {
+    let fields = entries;
+    for (const def of manifest.fields) {
+      if (def.type !== "text" || def.splitFrom === undefined) continue;
+      if (fields.some((entry) => entry.key === def.key && entry.value.trim() !== "")) continue;
+      const from = fields.find((entry) => entry.key === def.splitFrom);
+      const parts = from && splitPhrase(from.value, def.maxChars);
+      if (!parts) continue;
+      fields = fields
+        .filter((entry) => entry.key !== def.key)
+        .flatMap((entry) =>
+          entry === from
+            ? [
+                { key: entry.key, value: parts.lead },
+                { key: def.key, value: parts.phrase },
+              ]
+            : [entry],
+        );
+    }
+    return fields;
+  };
+  return {
+    ...draft,
+    fields: complete(draft.fields),
+    slideFields: draft.slideFields.map((slide) => ({ ...slide, fields: complete(slide.fields) })),
+  };
 }
 
 /** A piece's problem in words Claude can act on. */
@@ -220,12 +256,16 @@ export function buildJobSpec(
 
 /**
  * The draft's text as the editor is shown it: the template's main text first (its first
- * required text field), then the other filled fields in the template's order.
+ * required text field) and what continues it, then the other filled fields in the
+ * template's order.
  */
 export function shownFields(draft: Draft, manifest: TemplateManifest): { label: string; value: string }[] {
   const values = new Map(draft.fields.map((entry) => [entry.key, entry.value.trim()]));
   const filled = manifest.fields.filter((def) => (values.get(def.key) ?? "") !== "");
   const main = filled.find((def) => def.type === "text" && def.required);
-  const ordered = main ? [main, ...filled.filter((def) => def !== main)] : filled;
+  const goesOn = (def: FieldDef): boolean => def.type === "text" && def.splitFrom === main?.key;
+  const ordered = main
+    ? [main, ...filled.filter(goesOn), ...filled.filter((def) => def !== main && !goesOn(def))]
+    : filled;
   return ordered.map((def) => ({ label: def.label, value: values.get(def.key) ?? "" }));
 }

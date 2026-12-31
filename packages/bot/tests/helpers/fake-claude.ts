@@ -33,6 +33,7 @@ const USUAL_FIELDS: Record<string, FieldEntry[]> = {
   news: [
     { key: "category", value: "عاجل" },
     { key: "headline", value: "افتتاح الخط الجديد" },
+    { key: "highlight", value: "من المركز إلى المطار" },
   ],
   quote: [
     { key: "quote", value: "سنفتتح الخط الجديد هذا الشهر." },

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ManifestError, motionForm, parseManifest } from "../src/index.ts";
+import { ManifestError, motionForm, parseManifest, playedSec } from "../src/index.ts";
 
 const news = { inSec: 2.3, outSec: 3.9, fullSec: 12 };
 
@@ -53,4 +53,26 @@ it("takes a full length in a manifest", () => {
 it("refuses a full length that entrance and exit do not fit in", () => {
   expect(() => parseManifest(manifest({ inSec: 2, outSec: 3, fullSec: 4 }))).toThrow(ManifestError);
   expect(() => parseManifest(manifest({ inSec: 2, outSec: 3, fullSec: 4 }))).toThrow(/fullSec/);
+});
+
+const closing = { inSec: 3, outSec: 5, fullSec: 12, tailSec: 3.5 };
+
+it("runs past the clip's end by the tail, so that the end covers nothing of the footage", () => {
+  expect(playedSec(closing, 20)).toBe(23.5);
+  expect(playedSec(closing, 5.8)).toBeCloseTo(9.3, 9);
+});
+
+it("gives a very short clip the time the entrance and the end need", () => {
+  expect(playedSec(closing, 1)).toBe(8);
+  expect(playedSec(closing, 4.4)).toBe(8);
+});
+
+it("is as long as the clip for a template without a tail", () => {
+  expect(playedSec(news, 5)).toBe(5);
+  expect(playedSec(undefined, 5)).toBe(5);
+});
+
+it("takes a tail in a manifest, and refuses one that is negative", () => {
+  expect(parseManifest(manifest(closing)).motion).toEqual(closing);
+  expect(() => parseManifest(manifest({ ...closing, tailSec: -1 }))).toThrow(/tailSec/);
 });

@@ -93,6 +93,8 @@ describe("understandRequest", () => {
       '"contain-blur"',
       '"16:9"',
       '"required": true',
+      '"hint": "',
+      '"continues": "headline"',
     ]) {
       expect(a.system, part).toContain(part);
     }

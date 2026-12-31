@@ -1,8 +1,23 @@
 export type FieldValue = string | number | boolean;
 
-type FieldBase = { key: string; label: string; required: boolean };
+type FieldBase = {
+  key: string;
+  label: string;
+  required: boolean;
+  /** What the design needs of the field, in a sentence, for whoever writes its text. */
+  hint?: string | undefined;
+};
 export type FieldDef =
-  | (FieldBase & { type: "text"; maxChars: number; multiline?: boolean | undefined })
+  | (FieldBase & {
+      type: "text";
+      maxChars: number;
+      multiline?: boolean | undefined;
+      /**
+       * The key of another text field this one is the last phrase of. When a request's text
+       * has nothing for this field, that field's text is cut in two between them.
+       */
+      splitFrom?: string | undefined;
+    })
   | (FieldBase & { type: "enum"; options: string[]; default?: string | undefined })
   | (FieldBase & { type: "color" })
   | (FieldBase & { type: "boolean"; default?: boolean | undefined })

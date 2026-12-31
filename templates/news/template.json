@@ -7,8 +7,23 @@
   "sizes": ["9:16", "4:5", "1:1", "16:9"],
   "fields": [
     { "key": "category", "label": "التصنيف", "type": "text", "required": false, "maxChars": 24 },
-    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 60 },
-    { "key": "highlight", "label": "العبارة المميّزة", "type": "text", "required": false, "maxChars": 40 },
+    {
+      "key": "headline",
+      "label": "العنوان",
+      "type": "text",
+      "required": true,
+      "maxChars": 60,
+      "hint": "بداية العنوان، من كلمة إلى أربع كلمات: تكملها العبارة المميّزة التي تليه."
+    },
+    {
+      "key": "highlight",
+      "label": "العبارة المميّزة",
+      "type": "text",
+      "required": false,
+      "maxChars": 40,
+      "splitFrom": "headline",
+      "hint": "أهم ما في الخبر، من كلمتين إلى خمس كلمات، يُقرأ بعد العنوان مباشرة كأنه تتمته ولا يكرره. يظهر داخل المربع الأحمر، والقالب مبني عليه: اكتبه دائمًا، إلا إن طلب المحرر حذفه."
+    },
     { "key": "description", "label": "الوصف", "type": "text", "required": false, "maxChars": 200 },
     { "key": "source", "label": "المصدر", "type": "text", "required": false, "maxChars": 60 }
   ],
@@ -22,7 +37,7 @@
       "defaultFit": "cover"
     }
   ],
-  "motion": { "inSec": 2.3, "outSec": 3.9, "fullSec": 12 },
+  "motion": { "inSec": 2.95, "outSec": 5.25, "fullSec": 14, "tailSec": 3.4 },
   "example": {
     "fields": {
       "category": "Gündem",

@@ -10,6 +10,14 @@ export interface FontFace {
   weight: number | string;
   /** The width range a variable font covers, for example "62% 125%". */
   stretch?: string;
+  /**
+   * The scale the face is drawn at ("109.8%"): it lets a typeface with small letters fill
+   * the sizes the templates are written in.
+   */
+  sizeAdjust?: string;
+  /** The height above and below the baseline a line of the face takes, of its drawn size. */
+  ascentOverride?: string;
+  descentOverride?: string;
   unicodeRange?: string;
 }
 
@@ -65,6 +73,7 @@ const percent = /(?:[1-9]\d{0,2})%/;
 const stretchRange = z
   .string()
   .regex(new RegExp(`^${percent.source}( ${percent.source})?$`), "must be a width like 100% or 62% 125%");
+const share = z.string().regex(/^\d{1,3}(\.\d{1,2})?%$/, "must be a percentage like 109.8%");
 const unicodeRange = z
   .string()
   .regex(
@@ -77,6 +86,9 @@ const faceSchema = z.strictObject({
   file: relativeFile.refine((f) => f.toLowerCase().endsWith(".woff2"), "must be a .woff2 file"),
   weight: z.union([weight, z.string().regex(/^[1-9]\d{0,3} [1-9]\d{0,3}$/, "must be a range like 100 900")]),
   stretch: stretchRange.optional(),
+  sizeAdjust: share.optional(),
+  ascentOverride: share.optional(),
+  descentOverride: share.optional(),
   unicodeRange: unicodeRange.optional(),
 });
 const familySchema = z.strictObject({ family, faces: z.array(faceSchema).min(1) });
@@ -168,6 +180,9 @@ export function brandCss(brand: Brand): string {
         "font-display: block;",
       ];
       if (face.stretch) lines.push(`font-stretch: ${face.stretch};`);
+      if (face.sizeAdjust) lines.push(`size-adjust: ${face.sizeAdjust};`);
+      if (face.ascentOverride) lines.push(`ascent-override: ${face.ascentOverride};`);
+      if (face.descentOverride) lines.push(`descent-override: ${face.descentOverride};`);
       if (face.unicodeRange) lines.push(`unicode-range: ${face.unicodeRange};`);
       rules.push(`@font-face {\n  ${lines.join("\n  ")}\n}`);
     }

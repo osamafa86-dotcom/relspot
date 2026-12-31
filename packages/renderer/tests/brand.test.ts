@@ -26,9 +26,13 @@ describe("loadBrand", () => {
     expect(brand.name).toBe("saf_ post");
     expect(brand.language).toBe("tr");
     expect(brand.colors.accent).toBe("#F64B30");
-    expect(brand.fonts.heading).toMatchObject({ family: "Archivo", weight: 800, stretch: "62%" });
-    expect(brand.fonts.body).toMatchObject({ family: "Archivo", weight: 500, stretch: "100%" });
-    expect(brand.fonts.fallbacks.map((f) => f.family)).toEqual(["IBM Plex Sans Arabic", "Noto Color Emoji"]);
+    expect(brand.fonts.heading).toMatchObject({ family: "Sofia Sans", weight: 900, stretch: "62%" });
+    expect(brand.fonts.body).toMatchObject({ family: "Sofia Sans", weight: 550, stretch: "100%" });
+    expect(brand.fonts.fallbacks.map((f) => f.family)).toEqual([
+      "IBM Plex Sans Arabic",
+      "Archivo",
+      "Noto Color Emoji",
+    ]);
     expect(brand.logo).toEqual({ file: "logo.svg", fileOnDark: "logo-on-dark.svg" });
   });
 
@@ -105,16 +109,42 @@ describe("brandCss", () => {
 
   it("puts the fallback families after the main one in both font stacks", async () => {
     const css = brandCss(await loadBrand(repoBrand));
-    expect(css).toContain('--font-heading: "Archivo", "IBM Plex Sans Arabic", "Noto Color Emoji";');
-    expect(css).toContain('--font-body: "Archivo", "IBM Plex Sans Arabic", "Noto Color Emoji";');
+    expect(css).toContain(
+      '--font-heading: "Sofia Sans", "IBM Plex Sans Arabic", "Archivo", "Noto Color Emoji";',
+    );
+    expect(css).toContain(
+      '--font-body: "Sofia Sans", "IBM Plex Sans Arabic", "Archivo", "Noto Color Emoji";',
+    );
   });
 
   it("exposes each role's weight and width", async () => {
     const css = brandCss(await loadBrand(repoBrand));
-    expect(css).toContain("--font-heading-weight: 800;");
+    expect(css).toContain("--font-heading-weight: 900;");
     expect(css).toContain("--font-heading-stretch: 62%;");
-    expect(css).toContain("--font-body-weight: 500;");
+    expect(css).toContain("--font-body-weight: 550;");
     expect(css).toContain("--font-body-stretch: 100%;");
+  });
+
+  it("draws a face at the scale and with the line metrics the brand gives it", async () => {
+    const css = brandCss(await loadBrand(repoBrand));
+    const rules = css.split("\n\n").filter((rule) => rule.startsWith("@font-face"));
+    const own = rules.filter((rule) => rule.includes('font-family: "Sofia Sans";'));
+    expect(own).toHaveLength(9);
+    for (const rule of own) {
+      expect(rule).toContain("size-adjust: 109.8%;");
+      expect(rule).toContain("ascent-override: 80%;");
+      expect(rule).toContain("descent-override: 19.1%;");
+    }
+    for (const rule of rules.filter((rule) => !own.includes(rule)))
+      expect(rule).not.toMatch(/size-adjust|override/);
+  });
+
+  it("refuses a scale that is not a plain percentage", async () => {
+    await rejects(
+      brandWith((raw) => {
+        raw.fonts.heading.faces[0].sizeAdjust = "109%; } body { color: red";
+      }),
+    );
   });
 
   it("declares each font file once, served from /brand/", async () => {
@@ -122,7 +152,7 @@ describe("brandCss", () => {
     const css = brandCss(brand);
     const families = [brand.fonts.heading, brand.fonts.body, ...brand.fonts.fallbacks];
     const distinct = new Set(families.flatMap((f) => f.faces.map((face) => `${f.family}|${face.file}`)));
-    expect(distinct.size).toBe(7);
+    expect(distinct.size).toBe(16);
     expect(css.match(/@font-face/g)).toHaveLength(distinct.size);
     expect(css).toMatch(/url\("\/brand\/fonts\/[^"]+\.woff2"\) format\("woff2"\)/);
     expect(css).toContain('url("/brand/fonts/noto-color-emoji.woff2")');

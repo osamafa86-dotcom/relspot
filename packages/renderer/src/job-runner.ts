@@ -36,7 +36,7 @@ import { Turns } from "./turns.ts";
 import { probeVideo } from "./video-probe.ts";
 
 /**
- * "preview" is small and quick, for the editor to look at. "final" is what gets published.
+ * "preview" is quicker, for the editor to judge by. "final" is what gets published.
  * "check" is a preview that nobody is shown: it says whether a design draws, and how it looks.
  */
 export type Quality = "preview" | "final" | "check";
@@ -216,7 +216,7 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
  * writes result.json there. One piece failing does not stop the others.
  *
  * A piece of pictures gives one picture for each size. A piece with a clip gives, as a
- * final, one clip for each size; as a preview, a still for each size and then one small
+ * final, one clip for each size; as a preview, a still for each size and then one
  * moving clip of its first size; as a check, the stills only. The clips of a job are
  * rendered one after another.
  *
@@ -377,7 +377,7 @@ export async function renderJob(
           // A clip too long for the limit is told so now, at the preview too: no size of
           // the piece is drawn for a request that ends in a refusal.
           for (const size of piece.sizes) {
-            const refused = tooLongFor(deps.config.video, media, size, limit);
+            const refused = tooLongFor(deps.config.video, template.manifest.motion, media, size, limit);
             if (refused) failures.push({ pieceId: piece.id, size, ...describeFailure(refused) });
           }
           if (failures.length > 0) {

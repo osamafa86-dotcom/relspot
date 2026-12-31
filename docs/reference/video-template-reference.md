@@ -11,90 +11,122 @@ follows the whole timeline. All coordinates are on a 1080×1920 canvas.
 - One accent colour: red `#F64B30` (sampled from compressed frames).
 - Text is white. Content language is Turkish, left to right.
 - Chip, headline and strip are set in capitals.
-- Headline, chip and strip: a heavy condensed grotesque. Description and
-  source: a regular-width sans at normal weight.
+- One typeface throughout, Sofia Sans, in three widths (see "Typeface").
 - A small red square is the recurring motif: it grows into every red bar,
   shrinks back, and travels between states.
+
+## Typeface
+
+Sofia Sans (open licence, variable). Each text of the reference was cut out
+and laid over the same words set in every candidate; Sofia Sans covers 97 to
+99% of the ink, the runner-up Archivo 75 to 82%. The evidence for each text is
+in `brand/fonts/SOURCES.md`.
+
+| Text | Width | Weight | Size | Letter-spacing |
+|---|---|---|---|---|
+| Headline and red box | extra condensed (62%) | 900 | 112 px | none |
+| Strip | condensed (75%) | 800 | 44 px | 0.01 em |
+| Chip | condensed (75%) | 800 | 30 px | 0.05 em |
+| Description | normal (100%) | 550 | 36 px | none |
+| Source, both places | condensed (75%) | 600 | 30 px | 0.01 em |
+
+The stylesheets give sizes in the brand's own measure, in which every typeface
+of the brand has one cap height (`sizeAdjust` 109.8% in `brand/brand.json`):
+112 px here is 102 px there.
 
 ## State 1: intro card
 
 | Element | Position and size |
 |---|---|
 | Logo | left 72, top 289. Wordmark 171 wide, block 83 high |
+| Shade at the top | black, 50% at the edge to nothing at 320 px. It stays for the whole video |
 | Dim | gradient over the video: clear at the top, about 15% black at 35% height, 55% at 55%, about 92% from 72% down |
-| Category chip | left 72, top 760, height 48, width fits the text, radius about 4. Red, with a small white play triangle (12 wide, 14 from the edge), then text 11 further on: capitals 18 high (about 26 px), moderately condensed and letter-spaced |
-| Headline line 1 | left 72, capitals from 851 to the baseline at 925, white. 102 px in the stand-in typeface |
+| Category chip | left 72, top 760, height 48, width fits the text, radius about 4. Red, with a small white play triangle (12 wide, 14 from the edge), then the text 11 further on |
+| Headline line 1 | left 72, capitals from 851 to the baseline at 925, white |
 | Headline line 2 | red box: left 72, top 958, height 124, inline padding about 20. White text, same size as line 1, baseline at 1053 |
-| Description | left 72, first line's ink from 1113, 34 px, lines 45 apart, two lines of even length in the sample |
-| Source | left 72, ink from 1222 to 1248, about 28 px in a condensed width, slightly transparent white |
+| Description | left 72, first line's ink from 1113, lines 46 apart, two lines of even length in the sample |
+| Source | left 72, ink from 1222 to 1248, white at 78% |
 
 ## State 2: compact strip (most of the video)
 
 | Element | Position and size |
 |---|---|
 | Logo | unchanged: left 72, top 289 |
-| Strip | red: left 72, top 403, height 60, width fits the text, inline padding about 18. Both headline lines joined on one line, white, about 34 px |
-| Source | left 72, top about 483, about 26 px, white with a soft shadow |
+| Strip | red: left 72, top 402, height 62, radius 4, width fits the text, inline padding 16. Both headline lines joined on one line, white |
+| Source | left 72, top about 483, white at 78% with a soft shadow |
 | Video | full brightness, no dim |
 
 ## State 3: end card (last 3 s, over the running video)
 
 | Element | Position and size |
 |---|---|
-| Background | the video, blurred and darkened to about 88% black |
+| Background | the video, blurred by 20 px and darkened to 88% black |
 | Logo | centred. Wordmark about 291 wide (1.7× the compact size), top about 715 |
-| Red square | 30×30, centred, top 940 |
+| Red square | 30×30, radius 4, centred, top 940 |
 
 ## Timeline
 
-Times are seconds from the start. `T` is the total duration.
+Every part was followed through all 871 frames; the numbers below come from
+those tracks. Times are seconds from the start, `T` is the total duration.
+"Settle" is a fifth-power ease-out and "glide" a cubic ease-in-out
+(`--rs-settle` and `--rs-glide` in `templates/_shared/base.css`).
 
-| Time | What happens |
-|---|---|
-| 0.0 | plain video, nothing on it |
-| 0.3 – 0.5 | logo fades in |
-| 0.4 – 1.0 | dim gradient fades in |
-| 0.5 – 0.7 | chip: red bar wipes in from the left, then its text appears |
-| 0.7 – 0.8 | headline line 1 slides up into place behind a mask |
-| 0.9 – 1.3 | a red square appears at the start of line 2 and stretches right into the box |
-| 1.4 – 1.5 | line 2 text slides up inside the box |
-| 1.9 – 2.1 | description fades in, line by line |
-| 2.2 – 2.3 | source fades in |
-| 2.3 – 6.4 | hold |
-| 6.4 – 6.6 | chip, headline text, description and source leave (text slides up behind its mask, the rest fades); the empty red box stays |
-| 6.6 – 7.0 | dim fades out; the red box shrinks left into a square |
-| 7.2 – 7.6 | the square travels up the left margin to just under the logo |
-| 7.7 – 7.8 | the square stretches right into the strip |
-| 7.9 – 8.0 | strip text slides up into place; source fades in beneath |
-| 8.0 – T−3.9 | hold |
-| T−3.9 – T−3.7 | strip text slides out, source fades out |
-| T−3.7 – T−3.3 | the strip shrinks left into a square |
-| T−3.2 – T−2.5 | logo and square move together to the centre, the logo growing, while the video blurs and darkens |
-| T−2.5 – T | end card holds |
-
-Moves and wipes decelerate sharply (a strong ease-out). What travels across
-the page (the square on its way to the logo, logo and square on their way to
-the centre) starts and ends gently.
-
-### Clips too short for all of it
-
-The reference runs 29 s. The entrance takes 2.3 s and the end 3.9 s, so a
-shorter clip plays a shorter form of the same motion. The template's manifest
-names the lengths (`motion` in `templates/news/template.json`).
-
-| Clip length `T` | Form | What plays |
+| Starts | Takes | What happens |
 |---|---|---|
-| 12 s and more | `full` | everything above |
-| 6.2 s to 12 s | `short` | the intro card holds until T−3.9, then folds straight into the end card: the text leaves, the box closes to a square, and the square goes to the centre with the logo. No strip |
-| 2.3 s to 6.2 s | `brief` | the intro card comes in and stays to the last frame |
-| under 2.3 s | `still` | the still design from the first frame to the last |
+| 0 | 0.55 | the shade at the top fades in |
+| 0.12 | 0.79 | the dim fades in |
+| 0.21 | 0.77 | the logo comes in from 12 px above, out of an 11 px blur |
+| 0.45 | 0.50 | the chip opens from the left (settle); its text fades in from 0.59 for 0.40 |
+| 0.63 | 0.97 | headline line 1 slides up 149 px behind a mask, `cubic-bezier(.16,1,.3,1)` |
+| 0.85 | 0.23 | a red square grows at the start of line 2, a little past its size (1.032) and back |
+| 1.15 | 0.70 | the square opens into the box (settle) |
+| 1.36 | 0.87 | line 2's words slide up inside the box |
+| 1.80, 1.92 | 0.78 | the description's lines rise 15 px one after the other, out of a 5.6 px blur (settle) |
+| 2.15 | 0.78 | the source, the same way |
+| 2.92 | | hold |
+| 6.22, 6.27 | 0.32 | the description's lines leave; the source from 6.30 |
+| 6.30 | 0.52 | headline line 1 slides out upwards; line 2's words from 6.32 for 0.47; the chip closes from 6.32 for 0.39 |
+| 6.62 | 0.67 | the dim fades out |
+| 6.65 | 0.45 | the empty box closes to a square |
+| 7.00 | 0.70 | the square travels to just under the logo, swinging 34 px to the side on its way (glide) |
+| 7.65 | 0.65 | the square opens into the strip (settle) |
+| 7.82 | 0.78 | the strip's words slide up; the source fades in beneath from 8.35 for 0.80 |
+| 9.15 | | hold |
+| T−4.10 | 0.35 | the strip's source fades out |
+| T−4.02 | 0.63 | the strip's words slide out |
+| T−3.73 | 1.44 | the video blurs and darkens |
+| T−3.70 | 0.45 | the strip closes to a square |
+| T−3.35 | 1.20 | the logo goes to the centre and grows to 1.7× |
+| T−3.30 | 1.05 | the square goes to the centre and shrinks to 30 px |
+| T−1.55 | 0.60 | the square beats once: 30 to 35 px and back |
+| T−0.95 | | the end card holds |
+
+The sound is silent from T−2.4: the reference's own footage ends there, and
+its last frame stands still under the end card.
+
+`packages/renderer/tests/template-news-reference.test.ts` holds the template to
+these tracks: on average within 1.5 px of the reference over all frames of a
+part's motion, and never more than 6 px away on one frame.
+
+### Clips of other lengths
+
+The end card belongs after the footage, as in the reference: the video made
+from a clip is 3.4 s longer than the clip (`tailSec` in
+`templates/news/template.json`), and at least 8.2 s, the time the entrance and
+the end take together. The clip's last frame is held and its sound fades out
+over the last 0.35 s of the clip.
+
+| Length of the video made | Form | What plays |
+|---|---|---|
+| 14 s and more | `full` | everything above |
+| 8.2 s to 14 s | `short` | the intro card holds until the end, then folds straight into the end card: the text leaves, the box closes to a square, and the square goes to the centre with the logo. No strip |
 
 Without a highlight the travelling square starts from the chip, which closes
 to a square; without a chip too it starts from the small red mark of the still
 design. A slide that carries the brand only plays the logo and the end card.
 
 The strip's text is the headline and the highlight on one line. A text too
-long for the line shrinks first (down to 28 px), then takes a second line, and
+long for the line shrinks first (down to 20 px in the brand's measure), then takes a second line, and
 the strip grows with it.
 
 ## File properties
@@ -104,16 +136,13 @@ about 147 kbit/s.
 
 ## Stand-ins used until the owner supplies the originals
 
-- **Typeface.** Candidates were set at the reference's cap height and their
-  line widths compared with the headline (603 px and 363 px). Archivo, a
-  variable open-licence typeface, at width 62% and weight 800 came within
-  4 px in total; the description text matches Archivo at weight 500 and normal
-  width. The brand therefore uses Archivo for both roles (`brand/fonts/`).
 - **Logo.** `brand/logo.svg` and `brand/logo-on-dark.svg` are a vector trace
   of the mark as it appears on the end card (about 291 px wide in the video),
   so the outline is slightly uneven at large sizes.
+- **Arabic.** The reference has no Arabic text and Sofia Sans has no Arabic
+  letters. Arabic is set in IBM Plex Sans Arabic, at weights near the Latin's.
 
 ## What is still needed from the owner
 
 - The logo as a vector or large image file, to replace the trace.
-- The names (or files) of the brand's typefaces, if they are not Archivo.
+- The Arabic typeface the brand uses, if it has one.

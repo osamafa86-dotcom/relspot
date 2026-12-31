@@ -60,7 +60,7 @@ import {
   STYLE_OF_REFERENCE,
   storedManifest,
 } from "./designing.ts";
-import { buildJobSpec, misfit, shownFields } from "./draft.ts";
+import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
@@ -1621,16 +1621,17 @@ export class JobEngine {
     let problems: string[] | undefined;
     let asksAgain = false;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const draft = await this.#ask(job.id, () =>
+      const answer = await this.#ask(job.id, () =>
         claude.understand(problems === undefined ? input : { ...input, problems }),
       );
+      const manifest = answer.templateId === null ? undefined : catalog.get(answer.templateId);
+      const draft = manifest === undefined ? answer : completeDraft(answer, manifest);
       asksAgain = draft.outcome === "question";
       // One question is allowed. A second one is refused like any other bad draft.
       if (draft.outcome === "question" && draft.question !== null && exchange === undefined) {
         return { kind: "question", question: draft.question };
       }
       const built = buildJobSpec(draft, items, catalog, { sizes: config.defaultSizes });
-      const manifest = draft.templateId === null ? undefined : catalog.get(draft.templateId);
       if (built.ok && manifest !== undefined) return { kind: "proposal", draft, spec: built.spec, manifest };
       problems = built.ok ? [`there is no template "${draft.templateId}"`] : built.problems;
     }

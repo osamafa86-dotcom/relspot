@@ -31,6 +31,20 @@ describe("parseManifest", () => {
     });
   });
 
+  it("takes a hint for a field, and a field that is the last phrase of another", () => {
+    const phrase = { ...f("phrase"), required: false, hint: "الأهم في الخبر", splitFrom: "headline" };
+    expect(parseManifest({ ...valid, fields: [f("headline"), phrase] }).fields[1]).toMatchObject({
+      hint: "الأهم في الخبر",
+      splitFrom: "headline",
+    });
+    const color = { key: "tint", label: "لون", type: "color", required: false };
+    for (const splitFrom of ["phrase", "nothing", "tint"]) {
+      expect(bad({ fields: [f("headline"), color, { ...phrase, splitFrom }] })).toThrow(/splitFrom/);
+    }
+    // Two fields cannot each wait for the other.
+    expect(bad({ fields: [{ ...f("headline"), splitFrom: "phrase" }, phrase] })).toThrow(/splitFrom/);
+  });
+
   it("rejects an id that is not a lowercase slug", () => {
     expect(bad({ id: "News!" })).toThrow(ManifestError);
   });

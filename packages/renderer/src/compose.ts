@@ -21,6 +21,8 @@ export interface EncodeSettings {
   minKbps: number;
 }
 
+/** The last stretch of the sound over which it fades out, when the design ends after the footage. */
+const FADE_SEC = 0.35;
 /** The blurred copy behind footage that is shown whole: `.rs-blur` of the templates' base.css. */
 const BACKDROP = { blur: 40, grow: 1.15, brightness: 0.75 };
 /** Sound is never made louder than this many dB: silence with a hum stays quiet. */
@@ -29,6 +31,8 @@ const MOST_GAIN_DB = 20;
 const LEAST_OF_ALL_BPS = 50_000;
 /** The picture the settings' least rate is said for. */
 const LEAST_RATE_PIXELS = 1080 * 1920;
+/** A blur of less than this many pixels is none. */
+const LEAST_BLUR = 0.5;
 /** With less than this for the picture, the sound gives way too. */
 const TIGHT_VIDEO_BPS = 2_000_000;
 /** Part of a size limit that is left for the container and for the encoder's misses. */
@@ -98,9 +102,9 @@ function containSize(video: PreparedVideo, slot: VideoSlot): { width: number; he
 }
 
 /** A Gaussian blur of `sigma` pixels. A strong one is worked on a smaller copy: nothing fine is left to lose. */
-function soften(sigma: number, width: number, height: number, enable = ""): string {
+function soften(sigma: number, width: number, height: number): string {
   const shrink = sigma >= 16 ? 4 : sigma >= 8 ? 2 : 1;
-  const blur = `gblur=sigma=${(sigma / shrink).toFixed(3)}${enable}`;
+  const blur = `gblur=sigma=${(sigma / shrink).toFixed(3)}`;
   if (shrink === 1) return blur;
   return [
     `scale=${Math.ceil(width / shrink)}:${Math.ceil(height / shrink)}:flags=bilinear`,
@@ -109,11 +113,13 @@ function soften(sigma: number, width: number, height: number, enable = ""): stri
   ].join(",");
 }
 
+/** A file's path as a filter's option in a graph takes it. */
+const quoted = (file: string): string => `'${file.replace(/[\\':]/g, "\\$&").replaceAll("'", "'\\''")}'`;
+
 /**
  * The filter graph: the footage into its slot, the blur the page asks of it, the page and the
- * design over it. Input 0 is the footage, input 1 the design, input 2 the track of the blur's
- * strength when `blur.track` is given. The picture is worked with full colour detail in
- * BT.709 and comes out as `[v]`, the sound as `[a]`. Pure.
+ * design over it. Input 0 is the footage, input 1 the design. The picture is worked with full
+ * colour detail in BT.709 and comes out as `[v]`, the sound as `[a]`. Pure.
  */
 export function filterGraph(input: {
   video: PreparedVideo;
@@ -126,11 +132,14 @@ export function filterGraph(input: {
   scale: number;
   /** The output's rate. Left out for a single frame. */
   fps?: { num: number; den: number };
+  /** For how long the footage's last frame is held after its end, in seconds. */
+  holdSec?: number;
   /**
-   * The blur the page asks of the footage, in output pixels. With `track`, input 2 says for
-   * each frame how much of it shows, and it is worked only between those two instants.
+   * The blur the page asks of the footage, in output pixels. With `track`, a file of commands
+   * (blurCommands) gives it its strength frame by frame, and it is worked only between those
+   * two instants.
    */
-  blur?: { sigma: number; track?: { fromSec: number; toSec: number } };
+  blur?: { sigma: number; track?: { file: string; fromSec: number; toSec: number } };
   /** What is done to the sound. Left out, the output has none. */
   audio?: string;
   /** "video": frames for the encoder. "still": one picture in RGB. */
@@ -192,19 +201,20 @@ export function filterGraph(input: {
   }
 
   let picture = "[vid]";
+  if (input.holdSec !== undefined) {
+    // The encode ends at its own length: a second more covers footage shorter than it says.
+    parts.push(`${picture}tpad=stop_mode=clone:stop_duration=${(input.holdSec + 1).toFixed(3)}[held]`);
+    picture = "[held]";
+  }
   if (input.blur?.track) {
-    const { fromSec, toSec } = input.blur.track;
-    const when = `:enable='between(t,${fromSec.toFixed(4)},${toSec.toFixed(4)})'`;
+    const { file, fromSec, toSec } = input.blur.track;
+    const when = `enable='between(t,${fromSec.toFixed(4)},${toSec.toFixed(4)})'`;
     parts.push(
-      "[vid]split[sharp][soft]",
-      `[soft]${soften(input.blur.sigma, slot.width, slot.height, when)}[softer]`,
-      `[2:v]scale=${slot.width}:${slot.height}:flags=neighbor,format=gray[mask]`,
-      "[softer][mask]alphamerge[veil]",
-      "[sharp][veil]overlay=format=yuv444[blurred]",
+      `${picture}sendcmd=f=${quoted(file)},gblur@${VEIL}=sigma=${input.blur.sigma.toFixed(3)}:steps=2:${when}[blurred]`,
     );
     picture = "[blurred]";
   } else if (input.blur) {
-    parts.push(`[vid]${soften(input.blur.sigma, slot.width, slot.height)}[blurred]`);
+    parts.push(`${picture}${soften(input.blur.sigma, slot.width, slot.height)}[blurred]`);
     picture = "[blurred]";
   }
 
@@ -231,6 +241,15 @@ export function filterGraph(input: {
   );
   if (input.audio) parts.push(`[0:a:0]${input.audio}[a]`);
   return `sws_flags=${SCALER};${parts.join(";")}`;
+}
+
+/** Ends the sound with the footage, and is silent from there to the design's end. */
+function fadeOut(clipSec: number, playedSec: number): string[] {
+  const fade = Math.min(FADE_SEC, clipSec / 4);
+  return [
+    `afade=t=out:st=${(clipSec - fade).toFixed(4)}:d=${fade.toFixed(4)}`,
+    `apad=whole_dur=${playedSec.toFixed(4)}`,
+  ];
 }
 
 /**
@@ -286,6 +305,25 @@ async function loudnessFilter(
   ].join(":");
 }
 
+/** The name the blur that grows goes by in the graph: its commands are sent to it. */
+const VEIL = "veil";
+
+/** The commands that give the blur its strength at each frame, in output pixels, as `sendcmd` reads them. */
+export function blurCommands(blur: readonly number[], fps: { num: number; den: number }): string {
+  const lines: string[] = [];
+  let said: number | undefined;
+  blur.forEach((sigma, frame) => {
+    if (sigma < LEAST_BLUR || sigma === said) return;
+    said = sigma;
+    // Half a frame early: the command is there when its frame comes.
+    const at = Math.max(0, ((frame - 0.5) * fps.den) / fps.num);
+    // The filter keeps the two directions apart once it runs: each is told.
+    const strength = sigma.toFixed(3);
+    lines.push(`${at.toFixed(5)} gblur@${VEIL} sigma ${strength}, gblur@${VEIL} sigmaV ${strength};`);
+  });
+  return `${lines.join("\n")}\n`;
+}
+
 /** The least bits a second a picture of this size is worth sending at. */
 export function leastRate(width: number, height: number, minKbps: number): number {
   return Math.max(LEAST_OF_ALL_BPS, Math.round((minKbps * 1000 * width * height) / LEAST_RATE_PIXELS));
@@ -327,18 +365,22 @@ export function longestUnder(maxBytes: number, hasAudio: boolean, least: number)
   return Math.max(0, Math.floor(long >= 4 ? long : bits / (1.25 * least + sound)));
 }
 
-/** The refusal of a clip that a limit on the file cannot hold at a rate worth sending. */
+/**
+ * The refusal of a clip that a limit on the file cannot hold at a rate worth sending.
+ * `playedSec` is its length with what the design adds after it.
+ */
 export function tooLong(
-  video: { id: string; hasAudio: boolean },
-  durationSec: number,
+  video: { id: string; hasAudio: boolean; durationSec: number },
+  playedSec: number,
   maxBytes: number,
   least: number,
 ): MediaError {
-  const maxSec = longestUnder(maxBytes, video.hasAudio, least);
+  const added = Math.max(0, playedSec - video.durationSec);
+  const maxSec = Math.max(0, Math.floor(longestUnder(maxBytes, video.hasAudio, least) - added));
   return new MediaError(
     "too_large",
     video.id,
-    `the clip is ${Math.round(durationSec)} s long: a file of at most ${Math.floor(maxBytes / 1e6)} MB takes ${maxSec} s of it with the picture at the least it is worth sending at, ${Math.round(least / 1000)} kbit/s (RELSPOT_VIDEO_MIN_KBPS)`,
+    `the clip is ${Math.round(video.durationSec)} s long: a file of at most ${Math.floor(maxBytes / 1e6)} MB takes ${maxSec} s of it with the picture at the least it is worth sending at, ${Math.round(least / 1000)} kbit/s (RELSPOT_VIDEO_MIN_KBPS)`,
     { maxSec },
   );
 }
@@ -372,20 +414,17 @@ export async function composeVideo(input: {
   let firstBlurred = -1;
   let lastBlurred = -1;
   frames.blur.forEach((value, frame) => {
-    if (value < 0.5) return;
+    if (value < LEAST_BLUR) return;
     strongest = Math.max(strongest, value);
     if (firstBlurred < 0) firstBlurred = frame;
     lastBlurred = frame;
   });
-  const track = path.join(frames.dir, "blur.gray");
-  if (strongest > 0) {
-    // One small grey picture for each frame: how much of the blurred copy shows.
-    const grey = Buffer.alloc(frames.plan.frames * 4);
-    frames.blur.forEach((value, frame) => {
-      grey.fill(value < 0.5 ? 0 : Math.round((255 * value) / strongest), frame * 4, frame * 4 + 4);
-    });
-    await writeFile(track, grey);
-  }
+  const track = path.join(frames.dir, "blur.cmd");
+  if (strongest > 0) await writeFile(track, blurCommands(frames.blur, fps));
+
+  // What the design plays after the footage. A clip's own last frame is no tail.
+  const rest = durationSec - video.durationSec;
+  const holdSec = rest > (1.5 * fps.den) / fps.num ? rest : undefined;
 
   let audioKbps = settings.audioKbps;
   let maxrate: number | undefined;
@@ -405,6 +444,7 @@ export async function composeVideo(input: {
       "aresample=48000",
       ...(level ? [level, "aresample=48000"] : []),
       "aformat=sample_fmts=fltp:channel_layouts=stereo",
+      ...(holdSec === undefined ? [] : fadeOut(video.durationSec, durationSec)),
     ].join(",");
   }
 
@@ -416,11 +456,13 @@ export async function composeVideo(input: {
     scale: frames.scale,
     fps,
     as: "video",
+    ...(holdSec === undefined ? {} : { holdSec }),
     ...(strongest > 0
       ? {
           blur: {
             sigma: strongest,
             track: {
+              file: track,
               fromSec: (firstBlurred * fps.den) / fps.num,
               toSec: ((lastBlurred + 1) * fps.den) / fps.num,
             },
@@ -451,9 +493,6 @@ export async function composeVideo(input: {
         "0",
         "-i",
         path.join(frames.dir, FRAME_PATTERN),
-        ...(strongest > 0
-          ? ["-f", "rawvideo", "-pix_fmt", "gray", "-video_size", "2x2", "-framerate", rate(fps), "-i", track]
-          : []),
         "-filter_complex",
         graph,
         "-map",

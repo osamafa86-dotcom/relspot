@@ -1,6 +1,6 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type FieldValue, motionForm, type Piece, SIZES, type SizeId } from "@relspot/core";
+import { type FieldValue, motionForm, type Piece, playedSec, SIZES, type SizeId } from "@relspot/core";
 import type { Browser } from "playwright";
 import sharp from "sharp";
 import type { Brand } from "./brand.ts";
@@ -117,7 +117,12 @@ export function buildPageData(
   piece: Piece,
   size: SizeId,
   media: PreparedMedia[],
-  opts: { mode?: RenderMode; outputScale?: number; duration?: number } = {},
+  opts: {
+    mode?: RenderMode;
+    outputScale?: number;
+    /** The length of the clip the page lies over. The page plays on after it when the template has a tail. */
+    clipSec?: number;
+  } = {},
 ): PageData {
   const fields: Record<string, FieldValue> = {};
   for (const field of template.manifest.fields) {
@@ -147,6 +152,8 @@ export function buildPageData(
     });
   }
 
+  const { motion } = template.manifest;
+  const duration = opts.clipSec === undefined ? undefined : playedSec(motion, opts.clipSec);
   return {
     mode: opts.mode ?? "image",
     lang: piece.lang ?? brand.language,
@@ -160,9 +167,7 @@ export function buildPageData(
       logoUrl: `/brand/${brand.logo.file}`,
       logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
     },
-    ...(opts.duration === undefined
-      ? {}
-      : { duration: opts.duration, motion: motionForm(template.manifest.motion, opts.duration) }),
+    ...(duration === undefined ? {} : { duration, motion: motionForm(motion, duration) }),
   };
 }
 

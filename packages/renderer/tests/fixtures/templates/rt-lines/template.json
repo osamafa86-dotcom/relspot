@@ -1,0 +1,23 @@
+{
+  "id": "rt-lines",
+  "name": "قالب اختبار الأسطر",
+  "description": "قالب صغير يختبر تقسيم النص إلى أسطره كي يتحرك كل سطر وحده",
+  "version": 1,
+  "kinds": ["image", "video"],
+  "sizes": ["1:1"],
+  "fields": [
+    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 400 },
+    { "key": "tag", "label": "العبارة", "type": "text", "required": false, "maxChars": 200 }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 0,
+      "max": 1,
+      "fits": ["cover"],
+      "defaultFit": "cover"
+    }
+  ],
+  "example": { "fields": { "headline": "عنوان تجريبي" } }
+}

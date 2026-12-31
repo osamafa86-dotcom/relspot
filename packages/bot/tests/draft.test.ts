@@ -1,7 +1,7 @@
 import { type MediaItem, parseManifest, type SizeId } from "@relspot/core";
 import { describe, expect, it } from "vitest";
 import type { Draft } from "../src/claude/schemas.ts";
-import { buildJobSpec, shownFields } from "../src/draft.ts";
+import { buildJobSpec, completeDraft, shownFields } from "../src/draft.ts";
 import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
 
 const catalog = catalogOf(builtinManifests());
@@ -423,11 +423,62 @@ describe("buildJobSpec with clips", () => {
   });
 });
 
+describe("completeDraft", () => {
+  const news = catalog.get("news");
+  if (!news) throw new Error("the news template is missing");
+  const fields = (entries: Draft["fields"]) => completeDraft({ ...draft, fields: entries }, news).fields;
+
+  it("cuts the headline in two for the red box when the draft has nothing for it", () => {
+    expect(
+      fields([
+        { key: "category", value: "متابعة" },
+        { key: "headline", value: "تواجد للمستوطنين عند بوابة بلدة قصرة" },
+        { key: "highlight", value: " " },
+        { key: "source", value: "" },
+      ]),
+    ).toEqual([
+      { key: "category", value: "متابعة" },
+      { key: "headline", value: "تواجد للمستوطنين" },
+      { key: "highlight", value: "عند بوابة بلدة قصرة" },
+      { key: "source", value: "" },
+    ]);
+  });
+
+  it("leaves a phrase the draft gives, and a headline of one word", () => {
+    const given = [
+      { key: "headline", value: "افتتاح الخط الجديد" },
+      { key: "highlight", value: "اليوم" },
+    ];
+    expect(fields(given)).toEqual(given);
+    expect(fields([{ key: "headline", value: "عاجل" }])).toEqual([{ key: "headline", value: "عاجل" }]);
+  });
+
+  it("completes a later slide that has a text of its own", () => {
+    const slide = { mediaId: "m2", fields: [{ key: "headline", value: "اجتماع طارئ في القاهرة" }] };
+    expect(completeDraft({ ...draft, slideFields: [slide] }, news).slideFields).toEqual([
+      {
+        mediaId: "m2",
+        fields: [
+          { key: "headline", value: "اجتماع طارئ" },
+          { key: "highlight", value: "في القاهرة" },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves a template that has no such field as it is", () => {
+    const text = catalog.get("text");
+    if (!text) throw new Error("the text template is missing");
+    const plain = { ...draft, templateId: "text", fields: headlineOnly };
+    expect(completeDraft(plain, text)).toEqual(plain);
+  });
+});
+
 describe("shownFields", () => {
   const news = catalog.get("news");
   if (!news) throw new Error("no news template");
 
-  it("lists the filled fields with their labels: the main text first, then the template's order", () => {
+  it("lists the filled fields with their labels: the main text and what continues it first, then the template's order", () => {
     const shown = shownFields(
       {
         ...draft,
@@ -435,6 +486,7 @@ describe("shownFields", () => {
           { key: "source", value: "وكالات" },
           { key: "description", value: "" },
           { key: "category", value: "عاجل" },
+          { key: "highlight", value: "من المركز إلى المطار" },
           { key: "headline", value: "افتتاح الخط الجديد" },
         ],
       },
@@ -442,6 +494,7 @@ describe("shownFields", () => {
     );
     expect(shown).toEqual([
       { label: "العنوان", value: "افتتاح الخط الجديد" },
+      { label: "العبارة المميّزة", value: "من المركز إلى المطار" },
       { label: "التصنيف", value: "عاجل" },
       { label: "المصدر", value: "وكالات" },
     ]);

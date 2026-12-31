@@ -146,12 +146,12 @@ describe('template "news"', () => {
     expect(near(red.height, 124, 3), `red box height ${red.height}`).toBe(true);
     expect(near(red.width, 402, 8), `red box width ${red.width}`).toBe(true);
 
-    expect(await fontSize(o, '[data-field="description"]')).toBe(34);
+    expect(await fontSize(o, '[data-field="description"]')).toBe(32.8);
     const description = await box(o, '[data-field="description"]');
     expect(near(description.height, 90, 2), `description height ${description.height}`).toBe(true);
     expect(near(description.y, 1101, 4), `description top ${description.y}`).toBe(true);
 
-    expect(await fontSize(o, '[data-field="source"]')).toBe(28);
+    expect(await fontSize(o, '[data-field="source"]')).toBe(27.3);
     const source = await box(o, '[data-field="source"]');
     expect(near(source.y + source.height, 1250, 4), `source bottom ${source.y + source.height}`).toBe(true);
   });
