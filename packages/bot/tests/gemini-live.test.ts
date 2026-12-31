@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import type { MediaItem } from "@relspot/core";
-import { describe, expect, it } from "vitest";
+import { loadRendererConfig } from "@relspot/renderer";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { UnderstandInput } from "../src/claude/prompts.ts";
 import { loadBotConfig } from "../src/config.ts";
 import { buildJobSpec } from "../src/draft.ts";
 import { createGemini } from "../src/gemini/client.ts";
+import { createLocalRenderer } from "../src/renderer-port.ts";
 import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
+import { designsANewStyle } from "./helpers/live-designer.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
 // Talks to the real API. Runs only where a key is set: on pushes in CI, never for a
@@ -24,6 +27,11 @@ describe.skipIf(!live)("Gemini, for real", () => {
       RELSPOT_ADMIN_IDS: "1",
       RELSPOT_AI_PROVIDER: "gemini",
       GEMINI_API_KEY: live ? key : "unused",
+      // A designer's request that takes longer than this is given up: the case below has four of them at most.
+      RELSPOT_DESIGN_TIMEOUT_MS: "300000",
+      ...(process.env.RELSPOT_GEMINI_DESIGN_MODEL
+        ? { RELSPOT_GEMINI_DESIGN_MODEL: process.env.RELSPOT_GEMINI_DESIGN_MODEL }
+        : {}),
       ...(process.env.RELSPOT_GEMINI_MODEL ? { RELSPOT_GEMINI_MODEL: process.env.RELSPOT_GEMINI_MODEL } : {}),
     },
     { renderConcurrency: 1 },
@@ -76,5 +84,19 @@ describe.skipIf(!live)("Gemini, for real", () => {
       expect(text.trim(), platform.id).not.toBe("");
       expect(platform.count(text), platform.id).toBeLessThanOrEqual(platform.maxChars);
     }
+  });
+
+  // The designer on the model in use: what it took is printed, request by request.
+  it("designs a new style for a sample request: checked and drawn in every size within the rounds", {
+    timeout: 1_500_000,
+  }, async () => {
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    onTestFinished(() => renderer.close());
+    const report = await designsANewStyle({
+      provider: gemini,
+      renderer,
+      model: config.gemini.designModel,
+    });
+    console.info(report);
   });
 });

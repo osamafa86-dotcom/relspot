@@ -1,8 +1,8 @@
 // Runs the whole stack the way a server does: the kit's own script, the real images, real
 // Docker networks. Only Telegram and Claude are stand-ins, in this process. It writes the
 // settings file with the kit's own script, installs, talks to the bot as an admin would,
-// looks at what each container can reach, lets a deploy fail, changes a setting, backs up
-// and stops. Nothing of a run leaves this machine, and no key is used.
+// has a style designed and saves it for the team, looks at what each container can reach,
+// lets a deploy fail, changes a setting, backs up and stops. Nothing of a run leaves this machine, and no key is used.
 // Run with: npm run stack-smoke
 //
 //   RELSPOT_DOCKER_BUILD_FLAGS   flags for docker build, as deploy/relspot.sh takes them
@@ -61,6 +61,37 @@ const NEWS_DRAFT = draft(
   ],
 );
 const FRAME_DRAFT = draft("frame", ["1:1"], []);
+const ONE_NEWS_DRAFT = draft("news", ["1:1"], NEWS_DRAFT.fields);
+
+/** What marks the style the stand-in designs: a frame in a colour no template of the team has. */
+const FRAME_OF_THE_STYLE = `
+/* stack-smoke: the mark of the designed style */
+body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 28px solid #ff00ff;
+  z-index: 9999;
+}
+`;
+/**
+ * The stand-in designer's answers: the news template as it is, with that frame around it,
+ * and then, shown how the renderer drew it, that it stays as it is.
+ */
+const designer = (request: { nth: number }) =>
+  request.nth === 0 ? designed() : { outcome: "keep", files: [], fields: [], note: "", reason: null };
+const designed = () => ({
+  outcome: "design",
+  files: ["template.json", "index.html", "style.css"].map((name) => {
+    const content = readFileSync(path.join(root, "templates/news", name), "utf8");
+    return { name, content: name === "style.css" ? `${content}${FRAME_OF_THE_STYLE}` : content };
+  }),
+  fields: NEWS_DRAFT.fields,
+  note: "إطار ملوّن حول الصورة.",
+  reason: null,
+});
+const STYLE_NAME = "إطار فوشيا";
 
 // ----- running things
 
@@ -241,6 +272,9 @@ const ok = (what: string): void => say(`  ✓ ${what}`);
 
 const withButton = (prefix: string) => (message: Sent) =>
   message.chatId === admin.id && message.buttons.flat().some((button) => button.data.startsWith(prefix));
+const buttonLabel = (message: Sent, prefix: string): string =>
+  message.buttons.flat().find((button) => button.data.startsWith(prefix))?.label ??
+  fail(`no button ${prefix}`);
 const buttonOf = (message: Sent, prefix: string): string =>
   message.buttons.flat().find((button) => button.data.startsWith(prefix))?.data ??
   fail(`no button ${prefix}`);
@@ -318,6 +352,34 @@ async function colours(picture: Buffer): Promise<Record<"red" | "green" | "blue"
     yellow: count.yellow / pixels,
   };
 }
+
+/** The share of a picture that has the colour of the designed style's frame. */
+async function frameShare(picture: Buffer): Promise<number> {
+  const { data: raw, info } = await sharp(picture)
+    .resize(96, 96, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  let count = 0;
+  for (let i = 0; i < raw.length; i += info.channels) {
+    if ((raw[i] ?? 0) > 180 && (raw[i + 1] ?? 0) < 110 && (raw[i + 2] ?? 0) > 180) count += 1;
+  }
+  return count / (raw.length / info.channels);
+}
+/** A frame of 28 in 1080 is a twelfth of the picture; half of that is no accident. */
+const FRAMED = 0.04;
+const percent = (share: number): string => `${(share * 100).toFixed(1)}%`;
+
+/** The number of the bot's newest message: what it sends from here on has a higher one. */
+const newest = (s: Standins): number =>
+  Math.max(0, ...s.sent.filter((message) => message.chatId === admin.id).map((message) => message.id));
+/** The first message the bot sent the admin after that one. */
+const nextAfter = (s: Standins, after: number, what: string, timeoutMs = 120_000): Promise<Sent> =>
+  s.until(
+    what,
+    (sent) => sent.find((message) => message.chatId === admin.id && message.id > after),
+    timeoutMs,
+  );
 
 // ----- the run
 
@@ -451,6 +513,109 @@ async function main(): Promise<void> {
   if (read !== "h264 High yuv420p 1080x1080, aac 48000 Hz 2 ch") fail(`the final video is: ${read}`);
   ok(`sent as a document: ${video.name}, ${read}`);
 
+  title("A new style is designed, drawn by the renderer, delivered and saved for the team");
+  const newsShare = Math.max(...(await Promise.all(news.previews.map(frameShare))));
+  if (newsShare > 0.005)
+    fail(`a preview of the news template already has the frame's colour: ${percent(newsShare)}`);
+  s.answer("understand", ONE_NEWS_DRAFT);
+  s.answer("design", designer);
+  s.photo(admin, PHOTO, NEWS);
+  const styled = await s.waitFor("the proposal of request 4", withButton("j:4:style"), 120_000);
+  let since = newest(s);
+  s.press(admin, styled.id, "j:4:style");
+  await nextAfter(s, since, "the question about the style");
+  since = newest(s);
+  s.text(admin, "إطار ملوّن حول الصورة");
+  const designedPreview = await s.waitFor(
+    "the preview of the designed style",
+    withButton("j:4:ok:"),
+    600_000,
+  );
+  // One request writes the design; the second is shown its check, and keeps it.
+  const asked = s.asked.filter((request) => request.step === "design");
+  if (asked.length !== 2) fail(`the designer was asked ${asked.length} times, not twice`);
+  if (!JSON.stringify(asked[1]?.body).includes("found nothing")) {
+    fail("the designer's second request does not say that the check of its design found nothing");
+  }
+  const stylePreviews = s.sent
+    .filter((message) => message.id > since)
+    .flatMap((message) => message.files)
+    .filter((file) => file.kind === "photo")
+    .map((file) => file.bytes);
+  if (stylePreviews.length === 0) fail("the designed style reached its preview without a picture");
+  for (const preview of stylePreviews) {
+    const share = await frameShare(preview);
+    if (share < FRAMED)
+      fail(`the preview was not drawn in the designed style: ${percent(share)} of it is the frame`);
+  }
+  ok(`designed, checked clean by the renderer and kept: the frame is in ${stylePreviews.length} preview`);
+
+  s.press(admin, designedPreview.id, buttonOf(designedPreview, "j:4:ok:"));
+  const styledFinal = await s.until(
+    "the final file of the designed style",
+    (sent) =>
+      sent
+        .flatMap((m) => m.files)
+        .find((file) => file.kind === "document" && file.name === "relspot-4-p1-1x1.jpg"),
+    300_000,
+  );
+  const finalShare = await frameShare(styledFinal.bytes);
+  if (finalShare < FRAMED) fail(`the final file is not in the designed style: ${percent(finalShare)}`);
+  const delivery = await s.waitFor(
+    "the delivery with the button that saves the style",
+    withButton("j:4:save"),
+    120_000,
+  );
+  ok(
+    `delivered in its own style (${percent(finalShare)} frame), with [${buttonLabel(delivery, "j:4:save")}]`,
+  );
+
+  since = newest(s);
+  s.press(admin, delivery.id, "j:4:save");
+  await nextAfter(s, since, "the question about the template's name");
+  s.text(admin, STYLE_NAME);
+  await s.waitFor(
+    "word that the template was saved",
+    (m) => m.chatId === admin.id && (m.text ?? "").includes(`«${STYLE_NAME}»`) && m.id > delivery.id,
+    120_000,
+  );
+  // The bot laid the template out in the data folder; the renderer reads it from there.
+  const laidOut = await docker(
+    "exec",
+    await containerOf("renderer"),
+    "cat",
+    "/data/templates/team-4/template.json",
+  );
+  const manifest = JSON.parse(laidOut) as { id?: string; name?: string };
+  if (manifest.id !== "team-4" || manifest.name !== STYLE_NAME) {
+    fail(`the saved template's folder describes ${manifest.id} «${manifest.name}»`);
+  }
+  since = newest(s);
+  s.text(admin, "/templates");
+  const shown = await s.until(
+    "the saved template among /templates",
+    (sent) => sent.find((m) => m.id > since && (m.caption ?? "").includes(`«${STYLE_NAME}»`)),
+    300_000,
+  );
+  if (!(shown.caption ?? "").includes("قالب الفريق"))
+    fail(`/templates does not mark it as the team's: ${shown.caption}`);
+  const picture = shown.files[0]?.bytes ?? fail("the saved template is listed without its picture");
+  const pictureShare = await frameShare(picture);
+  if (pictureShare < FRAMED)
+    fail(`the saved template's picture is not of its style: ${percent(pictureShare)}`);
+  ok(
+    `saved as «${STYLE_NAME}» (team-4): laid out in the data folder, and its picture was drawn by the renderer`,
+  );
+
+  s.answer("understand", draft("team-4", ["1:1"], NEWS_DRAFT.fields));
+  s.photo(admin, PHOTO, NEWS);
+  const reused = await toPreview(s, 5);
+  for (const preview of reused.previews) {
+    const share = await frameShare(preview);
+    if (share < FRAMED) fail(`a request in the saved template was not drawn with it: ${percent(share)}`);
+  }
+  ok("a second request was proposed in the saved template and previewed with it");
+
   title("What each container can reach");
   const bot = await containerOf("bot");
   const fromBot = await reach(bot, `${standin}/health`);
@@ -495,6 +660,13 @@ async function main(): Promise<void> {
   await configure(["RELSPOT_PLATFORMS=x"]);
   const checked = await relspot("doctor");
   if (checked.code !== 0) fail(`doctor ended with ${checked.code}`);
+  // The doctor reads what phase 5 added: the designer's model, and the template that was saved.
+  for (const line of [
+    /^ok +designer +\S+, up to \d+ rounds? of correction/m,
+    /^ok +team templates +1 saved, laid out in \S+$/m,
+  ]) {
+    if (!line.test(checked.out)) fail(`the doctor has no line like ${line}:\n${checked.out}`);
+  }
   const started = (m: Sent): boolean => m.chatId === admin.id && (m.text ?? "").includes(`+${build}`);
   const told = s.sent.filter(started).length;
   const again = await relspot("start");
@@ -638,9 +810,10 @@ async function main(): Promise<void> {
     const version = databaseVersion(file);
     const db = new Database(file, { readonly: true });
     const jobs = db.prepare("SELECT count(*) AS n FROM jobs").get().n;
+    const templates = db.prepare("SELECT name FROM templates").all().map((row) => row.name);
     db.close();
     for (const side of ["-wal", "-shm"]) rmSync(file + side, { force: true });
-    console.log(JSON.stringify({ names, version, jobs }));`;
+    console.log(JSON.stringify({ names, version, jobs, templates }));`;
   const found = JSON.parse(
     await docker(
       "run",
@@ -655,9 +828,13 @@ async function main(): Promise<void> {
       "-e",
       look,
     ),
-  ) as { names: string[]; version: string; jobs: number };
-  if (found.names.length !== 1 || found.jobs !== 3) fail(`the backup holds: ${JSON.stringify(found)}`);
-  ok(`${found.names[0]} is a whole database (schema version ${found.version}) with both requests`);
+  ) as { names: string[]; version: string; jobs: number; templates: string[] };
+  if (found.names.length !== 1 || found.jobs !== 5 || found.templates.join() !== STYLE_NAME) {
+    fail(`the backup holds: ${JSON.stringify(found)}`);
+  }
+  ok(
+    `${found.names[0]} is a whole database (schema version ${found.version}) with the five requests and the template the team saved`,
+  );
 
   const status = await relspot("status");
   if (status.code !== 0) fail(`status ended with ${status.code}`);
@@ -764,7 +941,8 @@ if (failure !== undefined) {
   process.exit(1);
 }
 say(
-  "\nstack-smoke passed: the stack installs, serves, refuses a bad deploy, takes a changed setting, updates,\n" +
+  "\nstack-smoke passed: the stack installs, serves, has a style designed and saves it as a template,\n" +
+    "refuses a bad deploy, takes a changed setting, updates,\n" +
     "goes back from a version that does not start and across a change of the database, backs up and stops.",
 );
 process.exit(0);

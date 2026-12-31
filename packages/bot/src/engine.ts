@@ -2109,6 +2109,13 @@ export class JobEngine {
         continue;
       }
       const tried = await this.#tryDesign(job, about, outcome, signal);
+      // How many rounds a design takes, and over what, is how a model is judged for this step.
+      log.info("a design was checked", {
+        jobId: job.id,
+        round,
+        problems: tried.problems,
+        usable: tried.attempt !== undefined,
+      });
       if (tried.attempt !== undefined) kept = tried.attempt;
       clean = tried.problems.length === 0;
       review = {

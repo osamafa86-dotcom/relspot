@@ -2,6 +2,7 @@ import path from "node:path";
 import { onTestFinished } from "vitest";
 import { type App, createApp } from "../../src/app.ts";
 import type { Archive } from "../../src/archive.ts";
+import type { ClaudePort } from "../../src/claude/client.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import { createLogger } from "../../src/log.ts";
 import type { RendererPort } from "../../src/renderer-port.ts";
@@ -48,6 +49,8 @@ export async function makeApp(
     renderer?: FakeRenderer;
     /** A renderer that is not the fake one: the app uses it instead. */
     port?: RendererPort;
+    /** A provider that is not the fake one: the app asks it instead. */
+    ai?: ClaudePort;
     store?: Store;
     dataDir?: string;
     /** The Telegram and the clock of an earlier app, for a bot that starts again. */
@@ -89,7 +92,7 @@ export async function makeApp(
     store,
     log,
     clock,
-    claude,
+    claude: opts.ai ?? claude,
     renderer: opts.port ?? renderer,
     disk,
     botInfo: tg.botInfo,

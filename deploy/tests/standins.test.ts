@@ -3,6 +3,8 @@ import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { Api, InputFile } from "grammy";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { createClaude } from "../../packages/bot/src/claude/client.ts";
+import { loadBotConfig } from "../../packages/bot/src/config.ts";
 import { type Person, standins } from "../smoke/standins.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -207,6 +209,67 @@ describe("the stand-in for Claude", () => {
     ]);
 
     expect((await client.models.retrieve("claude-opus-5-6")).id).toBe("claude-opus-5-6");
+  });
+
+  it("answers the designer's streamed request event by event: the bot's own client reads the design", async () => {
+    const { s, root } = await setup();
+    const design = {
+      outcome: "design",
+      files: [
+        { name: "template.json", content: '{ "id": "custom" }' },
+        { name: "index.html", content: "<main>خبر عاجل — 😀 «اقتباس»</main>\n".repeat(40) },
+      ],
+      fields: [{ key: "headline", value: "افتتاح خط المترو" }],
+      note: "بطاقة داكنة بخط عريض.",
+      reason: null,
+    };
+    s.answer("design", design);
+    const settings = loadBotConfig(
+      { RELSPOT_BOT_TOKEN: TOKEN, RELSPOT_ADMIN_IDS: "1001" },
+      { renderConcurrency: 1 },
+    ).claude;
+    const claude = createClaude({
+      client: new Anthropic({ apiKey: "test-key", baseURL: root, maxRetries: 0 }),
+      settings,
+      design: { timeoutMs: 20_000, maxTokens: 4000 },
+    });
+    const { output, usage } = await claude.design({
+      brief: "بطاقة داكنة",
+      editorText: "خبر",
+      media: [],
+      current: {
+        outcome: "proposal",
+        question: null,
+        language: "ar",
+        templateId: "news",
+        sizes: ["1:1"],
+        fields: [],
+        slideFields: [],
+        placements: [],
+      },
+      sizes: ["1:1"],
+      contract: "",
+      baseCss: "",
+      brand: "",
+      base: { role: "example", files: [] },
+    });
+    expect(output).toEqual({
+      outcome: "design",
+      files: design.files,
+      fields: design.fields,
+      note: design.note,
+    });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      step: "design",
+      servedModel: settings.models.design,
+      inputTokens: 100,
+      outputTokens: 50,
+      stopReason: "end_turn",
+    });
+    expect(s.asked.map((request) => [request.step, request.nth, request.body.stream])).toEqual([
+      ["design", 0, true],
+    ]);
   });
 
   it("fails by name for a step it was given no answer for", async () => {

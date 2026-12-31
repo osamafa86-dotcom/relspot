@@ -35,7 +35,7 @@ export interface Sent {
   deleted: boolean;
 }
 
-export type ClaudeStep = "understand" | "edit" | "texts";
+export type ClaudeStep = "understand" | "edit" | "texts" | "design";
 
 /** One request to the Messages API: the step it is, and how many of that step came before it. */
 export interface ClaudeRequest {
@@ -93,6 +93,54 @@ const read = (req: IncomingMessage): Promise<Buffer> =>
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
+};
+
+/** A whole message of the Messages API, as the stand-in answers one that is not streamed. */
+interface WholeMessage {
+  content: { type: "text"; text: string }[];
+  stop_reason: string;
+  usage: { input_tokens: number; output_tokens: number };
+  [key: string]: unknown;
+}
+
+/**
+ * The same message as the API streams it: it begins empty, its text arrives in pieces, and
+ * its stop reason and what it cost come at the end.
+ */
+const events = (res: ServerResponse, message: WholeMessage): void => {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  const send = (data: { type: string; [key: string]: unknown }): void => {
+    res.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  send({
+    type: "message_start",
+    message: {
+      ...message,
+      content: [],
+      stop_reason: null,
+      usage: { input_tokens: message.usage.input_tokens, output_tokens: 1 },
+    },
+  });
+  message.content.forEach((block, index) => {
+    send({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+    // Cut between characters, never inside one.
+    const letters = Array.from(block.text);
+    for (let at = 0; at < letters.length; at += 97) {
+      send({
+        type: "content_block_delta",
+        index,
+        delta: { type: "text_delta", text: letters.slice(at, at + 97).join("") },
+      });
+    }
+    send({ type: "content_block_stop", index });
+  });
+  send({
+    type: "message_delta",
+    delta: { stop_reason: message.stop_reason, stop_sequence: null },
+    usage: { output_tokens: message.usage.output_tokens },
+  });
+  send({ type: "message_stop" });
+  res.end();
 };
 
 /** A field of a form arrives as text: what holds an object or a list is read as one. */
@@ -391,6 +439,8 @@ export async function standins(opts: { token: string; host?: string; port?: numb
       ?.format;
     const properties = Object.keys(format?.schema?.properties ?? {});
     if (properties.includes("texts")) return "texts";
+    // Only the designer writes files.
+    if (properties.includes("files")) return "design";
     return properties.includes("designerBrief") ? "edit" : "understand";
   };
 
@@ -437,6 +487,10 @@ export async function standins(opts: { token: string; host?: string; port?: numb
         const parsed =
           body.length === 0 ? {} : (JSON.parse(body.toString("utf8")) as Record<string, unknown>);
         const answer = claude(url.pathname, parsed);
+        // The designer's request is streamed: its answer comes as the API's events.
+        if (parsed.stream === true && answer.status === 200) {
+          return events(res, answer.body as Parameters<typeof events>[1]);
+        }
         return json(res, answer.status, answer.body);
       }
       const download = /^\/file\/bot([^/]+)\/(.+)$/.exec(url.pathname);

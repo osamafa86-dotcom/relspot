@@ -15,7 +15,8 @@ jobs:
   check:
     name: Check and test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # On a push the live checks ask the real designer, up to four requests of five minutes.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 

@@ -223,6 +223,21 @@ describe("a change the fields do not cover", () => {
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
   });
 
+  it("keeps on record what the check of each round found", async () => {
+    const t = await changed((app) => app.claude.reply("design", design("green"), design("blue")), {
+      env: {},
+      before: (app) => app.renderer.failNext([overflow]),
+    });
+    const checks = t.logs
+      .map((line) => JSON.parse(line) as { msg: string; jobId?: number; round?: number; problems?: string[] })
+      .filter((entry) => entry.msg === "a design was checked");
+    expect(checks.map((entry) => [entry.jobId, entry.round, entry.problems?.length])).toEqual([
+      [1, 0, 1],
+      [1, 1, 0],
+    ]);
+    expect(checks[0]?.problems?.[0]).toContain('"headline"');
+  });
+
   it("after the last round an overflowing design still goes to the ordinary preview", async () => {
     const t = await changed((app) => app.claude.reply("design", design("green"), design("blue")), {
       env: { ...ONE_SIZE, RELSPOT_DESIGN_ROUNDS: "1" },
