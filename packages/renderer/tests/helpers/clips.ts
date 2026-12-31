@@ -40,6 +40,9 @@ export async function makeClip(file: string, opts: ClipOptions = {}): Promise<vo
     `drawbox=x=0:y=0:w=${band}:h=${Math.round(height / 5)}:color=green:t=fill`,
     ...(opts.noisy ? ["noise=alls=60:allf=t+u"] : []),
     `format=${opts.hdr ? "yuv420p10le" : "yuv420p"}`,
+    // The marks of HLG are put on the frames themselves: a newer FFmpeg writes what the
+    // frames say, not what the output's options say.
+    ...(opts.hdr ? ["setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"] : []),
   ].join(",");
 
   const args = ["-v", "error", "-nostdin", "-y"];
@@ -54,7 +57,16 @@ export async function makeClip(file: string, opts: ClipOptions = {}): Promise<vo
     args.push("-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M");
     if (audio !== false) args.push("-c:a", "libopus", "-b:a", "64k");
   } else if (opts.hdr) {
-    args.push("-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1");
+    args.push(
+      "-c:v",
+      "libx265",
+      "-preset",
+      "ultrafast",
+      "-x265-params",
+      "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+      "-tag:v",
+      "hvc1",
+    );
     args.push("-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc");
     if (audio !== false) args.push("-c:a", "aac", "-b:a", "128k");
   } else {
