@@ -35,6 +35,7 @@ const RESULT: JobResult = {
       width: 1080,
       height: 1080,
       lowResolution: false,
+      kind: "image",
     },
   ],
   failures: [],

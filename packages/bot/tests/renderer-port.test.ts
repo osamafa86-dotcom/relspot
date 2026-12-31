@@ -160,6 +160,7 @@ describe("the fake renderer", () => {
           width: 1080,
           height: 1080,
           lowResolution: false,
+          kind: "image",
         },
         {
           pieceId: "p1",
@@ -168,6 +169,7 @@ describe("the fake renderer", () => {
           width: 1080,
           height: 1920,
           lowResolution: false,
+          kind: "image",
         },
       ],
     });

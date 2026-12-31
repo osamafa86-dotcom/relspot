@@ -101,14 +101,14 @@ export async function connectRenderer(opts: {
       return inspections;
     },
     render: async (jobDir, quality, options = {}) => {
-      const { signal, onProgress } = options;
+      const { signal, onProgress, maxFileBytes } = options;
       if (signal?.aborted) throw new JobCancelledError();
       let response: Response;
       try {
         response = await send(`${base}/v1/render`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jobDir, quality }),
+          body: JSON.stringify({ jobDir, quality, ...(maxFileBytes === undefined ? {} : { maxFileBytes }) }),
           ...(signal === undefined ? {} : { signal }),
         });
       } catch (error) {

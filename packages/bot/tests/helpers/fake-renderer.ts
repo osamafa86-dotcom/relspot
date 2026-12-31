@@ -198,6 +198,7 @@ export class FakeRenderer implements RendererPort {
             width: SIZES[size].width * scale,
             height: SIZES[size].height * scale,
             lowResolution: this.#lowRes,
+            kind: "image",
           });
         }
         opts.onProgress?.({ done: ++done, total });

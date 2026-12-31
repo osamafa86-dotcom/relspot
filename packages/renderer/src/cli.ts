@@ -54,8 +54,14 @@ async function jobCommand(args: string[]): Promise<number> {
       ...(format !== undefined ? { format } : {}),
     });
     for (const output of result.outputs) {
-      const note = output.lowResolution ? "  (a picture is too small for its place)" : "";
-      console.log(`${output.file}  ${output.width}x${output.height}${note}`);
+      const notes = [
+        ...(output.durationSec === undefined ? [] : [`${output.durationSec.toFixed(1)} s`]),
+        ...(output.lowResolution
+          ? [`(${output.kind === "video" ? "the clip" : "a picture"} is too small for its place)`]
+          : []),
+        ...(output.limited ? ["(held under the size limit)"] : []),
+      ];
+      console.log([`${output.file}  ${output.width}x${output.height}`, ...notes].join("  "));
     }
     for (const failure of result.failures) {
       const where = failure.size ? `${failure.pieceId} ${failure.size}` : failure.pieceId;

@@ -1,0 +1,430 @@
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { JobSpec, MediaItem, Piece } from "@relspot/core";
+import sharp from "sharp";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { JobCancelledError } from "../src/cancel.ts";
+import { loadRendererConfig } from "../src/config.ts";
+import { type JobResult, type RenderProgress, renderJob } from "../src/job-runner.ts";
+import { createLocalRenderer } from "../src/port.ts";
+import { connectRenderer } from "../src/remote.ts";
+import type { RenderDeps } from "../src/render-image.ts";
+import { renderVideo, renderVideoStill } from "../src/render-video.ts";
+import { startRendererServer } from "../src/server.ts";
+import { probeVideo } from "../src/video-probe.ts";
+import { cli } from "./helpers/cli.ts";
+import { frameAt, makeClip, pixelAt, probeOutput } from "./helpers/clips.ts";
+import { makeDeps } from "./helpers/deps.ts";
+import { makeJob } from "./helpers/jobs.ts";
+import { fixtures, repoBrand } from "./helpers/paths.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+const run = promisify(execFile);
+const clipItem = (id: string): MediaItem => ({ id, kind: "video", file: `${id}.mp4` });
+const moving = (patch: Partial<Piece> = {}): Piece => ({
+  id: "p1",
+  templateId: "moving",
+  fields: { headline: "Headline" },
+  media: { main: [{ mediaId: "v1" }] },
+  sizes: ["1:1"],
+  ...patch,
+});
+const job = (pieces: Piece[], media: MediaItem[] = [clipItem("v1")]): JobSpec => ({
+  version: 1,
+  media,
+  pieces,
+});
+const limits = { maxPixels: 7680 * 4320, timeoutMs: 60_000 };
+
+let deps: RenderDeps;
+beforeAll(async () => {
+  deps = await makeDeps({ concurrency: 2 });
+});
+
+/** Renders one size of the moving fixture over the job's clip, as the job runner would. */
+async function one(
+  dir: string,
+  given: RenderDeps = deps,
+  patch: Partial<Parameters<typeof renderVideo>[1]> = {},
+): Promise<Awaited<ReturnType<typeof renderVideo>> & { out: string }> {
+  const template = given.catalog.get("moving");
+  if (!template) throw new Error("the fixture is missing");
+  const video = await probeVideo(dir, clipItem("v1"), limits);
+  const out = path.join(dir, "output", "one.mp4");
+  await mkdir(path.dirname(out), { recursive: true });
+  const done = await renderVideo(given, {
+    jobDir: dir,
+    template,
+    piece: moving(),
+    size: "1:1",
+    media: [video],
+    quality: "final",
+    out,
+    ...patch,
+  });
+  return { ...done, out };
+}
+
+describe("one clip at one size", () => {
+  it("writes the final clip and clears its frames away", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 3 } });
+    const done = await one(dir);
+    expect(done).toMatchObject({ width: 1080, height: 1080, lowResolution: false, limited: false });
+    expect(done.durationSec).toBeCloseTo(3, 1);
+    const facts = await probeOutput(done.out);
+    expect([facts.width, facts.height, facts.frames, facts.audioCodec]).toEqual([1080, 1080, 90, "aac"]);
+    expect(await readdir(path.join(dir, "work")).catch(() => [])).toEqual([]);
+  });
+
+  it("writes twice the size when it is set to and the footage has the pixels", async () => {
+    const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
+    const dir = await makeJob(job([moving()]), { clip: { width: 3840, height: 2160, seconds: 1 } });
+    const done = await one(dir, big);
+    expect([done.width, done.height, done.lowResolution]).toEqual([2160, 2160, false]);
+    const facts = await probeOutput(done.out);
+    expect([facts.width, facts.height]).toEqual([2160, 2160]);
+  });
+
+  it("stays at the base size for footage that has not the pixels for twice it", async () => {
+    const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 1 } });
+    const done = await one(dir, big);
+    // 1280x720 covers its place, 1080x540, with pixels to spare: nothing to warn of.
+    expect([done.width, done.height, done.lowResolution]).toEqual([1080, 1080, false]);
+  });
+
+  it("says when the footage has fewer pixels than its place", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { width: 640, height: 360, seconds: 1 } });
+    const done = await one(dir);
+    expect([done.width, done.height, done.lowResolution]).toEqual([1080, 1080, true]);
+  });
+
+  it("holds the file under a size limit", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { noisy: true, seconds: 3 } });
+    const done = await one(dir, deps, { maxFileBytes: 1_200_000 });
+    expect(done.limited).toBe(true);
+    expect((await probeOutput(done.out)).bytes).toBeLessThanOrEqual(1_200_000);
+  });
+
+  it("writes a still with the design at rest over a frame of the clip", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 3 } });
+    const template = deps.catalog.get("moving");
+    if (!template) throw new Error("the fixture is missing");
+    const video = await probeVideo(dir, clipItem("v1"), limits);
+    const out = path.join(dir, "output", "still.jpg");
+    await mkdir(path.dirname(out), { recursive: true });
+    const done = await renderVideoStill(deps, {
+      jobDir: dir,
+      template,
+      piece: moving(),
+      size: "1:1",
+      media: [video],
+      quality: "preview",
+      out,
+    });
+    expect(done).toEqual({ width: 1080, height: 1080, lowResolution: false });
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([1080, 1080]);
+    const at = (x: number, y: number): [number, number, number] => {
+      const i = (y * info.width + x) * info.channels;
+      return [data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0];
+    };
+    // The box is where it rests, in the brand's red; the clip's left band is red, its right band blue.
+    const [r, g, b] = at(300, 698);
+    expect([Math.abs(r - 246) < 8, Math.abs(g - 75) < 8, Math.abs(b - 48) < 8]).toEqual([true, true, true]);
+    expect(at(60, 300)[0]).toBeGreaterThan(200);
+    expect(at(1020, 300)[2]).toBeGreaterThan(200);
+    expect(await readdir(path.join(dir, "work")).catch(() => [])).toEqual([]);
+  });
+});
+
+describe("clips of several requests", () => {
+  it("are rendered one at a time, a preview ahead of the finals that wait", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 1 } });
+    const template = deps.catalog.get("moving");
+    if (!template) throw new Error("the fixture is missing");
+    const video = await probeVideo(dir, clipItem("v1"), limits);
+    await mkdir(path.join(dir, "output"), { recursive: true });
+    const log: string[] = [];
+    const render = (name: string, quality: "preview" | "final"): Promise<unknown> => {
+      let started = false;
+      return renderVideo(deps, {
+        jobDir: dir,
+        template,
+        piece: moving({ id: name }),
+        size: "1:1",
+        media: [video],
+        quality,
+        out: path.join(dir, "output", `${name}.mp4`),
+        onProgress: () => {
+          if (!started) log.push(`start ${name}`);
+          started = true;
+        },
+      }).then(() => log.push(`end ${name}`));
+    };
+    await Promise.all([render("a", "final"), render("b", "final"), render("c", "preview")]);
+    expect(log).toEqual(["start a", "end a", "start c", "end c", "start b", "end b"]);
+  });
+});
+
+describe("a job with a clip", () => {
+  it("renders a clip shorter than the design's motion, with the design at rest", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["1:1"] })]), { clip: { seconds: 0.5 } });
+    const final = await renderJob(deps, dir, { quality: "final" });
+    expect(final.failures).toEqual([]);
+    expect(final.outputs[0]).toMatchObject({ kind: "video", durationSec: 0.5 });
+    const file = path.join(dir, "output/final/p1-1x1.mp4");
+    expect((await probeOutput(file)).frames).toBe(15);
+    // The box rests where it ends, from the first frame on.
+    const first = await pixelAt(file, 0, 300, 698);
+    expect([first[0] > 220, first[1] < 110, first[2] < 90]).toEqual([true, true, true]);
+    const preview = await renderJob(deps, dir, { quality: "preview" });
+    expect(preview.failures).toEqual([]);
+    expect(preview.outputs.map((o) => o.kind)).toEqual(["image", "video"]);
+  });
+
+  it("writes no sound for a clip that has none", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 1, audio: false } });
+    const result = await renderJob(deps, dir, { quality: "final" });
+    expect(result.failures).toEqual([]);
+    expect((await probeOutput(path.join(dir, "output/final/p1-1x1.mp4"))).audioCodec).toBeUndefined();
+  });
+
+  it("renders the final clip at every size, and says how far each has come", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]));
+    const steps: RenderProgress[] = [];
+    const result = await renderJob(deps, dir, { quality: "final", onProgress: (p) => steps.push(p) });
+    expect(result).toMatchObject({ ok: true, quality: "final", failures: [] });
+    expect(result.outputs).toEqual([
+      {
+        pieceId: "p1",
+        size: "9:16",
+        file: "output/final/p1-9x16.mp4",
+        width: 1080,
+        height: 1920,
+        lowResolution: true,
+        kind: "video",
+        durationSec: 2,
+        limited: false,
+      },
+      {
+        pieceId: "p1",
+        size: "1:1",
+        file: "output/final/p1-1x1.mp4",
+        width: 1080,
+        height: 1080,
+        lowResolution: false,
+        kind: "video",
+        durationSec: 2,
+        limited: false,
+      },
+    ]);
+    for (const output of result.outputs) {
+      const facts = await probeOutput(path.join(dir, output.file));
+      expect([facts.width, facts.height, facts.frames]).toEqual([output.width, output.height, 60]);
+    }
+    expect(steps.at(-1)).toEqual({ done: 2, total: 2 });
+    expect(steps.some((p) => p.part !== undefined && p.part > 0 && p.part < 1)).toBe(true);
+    // How far a step has come only ever grows.
+    const first = steps.filter((p) => p.done === 0 && p.part !== undefined).map((p) => p.part as number);
+    expect(first).toEqual([...first].sort((a, b) => a - b));
+    expect(JSON.parse(readFileSync(path.join(dir, "output/final/result.json"), "utf8"))).toEqual(result);
+    expect(readdirSync(path.join(dir, "output/final")).sort()).toEqual([
+      "p1-1x1.mp4",
+      "p1-9x16.mp4",
+      "result.json",
+    ]);
+  });
+
+  it("previews it as a still for each size and one small moving clip", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]), { clip: { fps: "60" } });
+    const steps: RenderProgress[] = [];
+    const result = await renderJob(deps, dir, { quality: "preview", onProgress: (p) => steps.push(p) });
+    expect(result.failures).toEqual([]);
+    expect(result.outputs.map((o) => [o.kind, o.size, o.file, o.width, o.height])).toEqual([
+      ["image", "9:16", "output/preview/p1-9x16.jpg", 1080, 1920],
+      ["image", "1:1", "output/preview/p1-1x1.jpg", 1080, 1080],
+      ["video", "9:16", "output/preview/p1-9x16.mp4", 540, 960],
+    ]);
+    const still = await sharp(path.join(dir, "output/preview/p1-9x16.jpg")).metadata();
+    expect([still.format, still.width, still.height]).toEqual(["jpeg", 1080, 1920]);
+    const facts = await probeOutput(path.join(dir, "output/preview/p1-9x16.mp4"));
+    expect([facts.width, facts.height, facts.frameRate, facts.audioCodec]).toEqual([540, 960, "30/1", "aac"]);
+    expect(result.outputs[2]).toMatchObject({ durationSec: 2, limited: false });
+    expect(steps.at(-1)).toEqual({ done: 3, total: 3 });
+  });
+
+  it("renders a piece of pictures and a piece with a clip, each by its kind", async () => {
+    const spec = job(
+      [
+        moving(),
+        {
+          id: "p2",
+          templateId: "rt-basic",
+          fields: { headline: "A picture" },
+          media: { main: [{ mediaId: "m1" }] },
+          sizes: ["1:1"],
+        },
+      ],
+      [clipItem("v1"), { id: "m1", kind: "image", file: "m1.jpg" }],
+    );
+    const result = await renderJob(deps, await makeJob(spec, { clip: { seconds: 1 } }), { quality: "final" });
+    expect(result.failures).toEqual([]);
+    expect(result.outputs.map((o) => [o.pieceId, o.kind, path.extname(o.file)])).toEqual([
+      ["p1", "video", ".mp4"],
+      ["p2", "image", ".jpg"],
+    ]);
+    expect(result.outputs[1]).not.toHaveProperty("durationSec");
+  });
+
+  it("refuses a clip on a template that takes pictures only, and renders the rest", async () => {
+    const spec = job([
+      {
+        id: "p0",
+        templateId: "rt-own-text",
+        fields: { headline: "A clip where a picture goes" },
+        media: { main: [{ mediaId: "v1" }] },
+        sizes: ["9:16"],
+      },
+      moving(),
+    ]);
+    const result = await renderJob(deps, await makeJob(spec, { clip: { seconds: 1 } }), { quality: "final" });
+    expect(result.ok).toBe(false);
+    expect(result.failures).toEqual([
+      expect.objectContaining({ pieceId: "p0", code: "unsupported_media_kind", details: ["v1"] }),
+    ]);
+    expect(result.outputs.map((o) => o.pieceId)).toEqual(["p1"]);
+  });
+
+  it("refuses a piece with two clips", async () => {
+    const two = moving({ media: { main: [{ mediaId: "v1" }, { mediaId: "v2" }] } });
+    const result = await renderJob(
+      deps,
+      await makeJob(job([two], [clipItem("v1"), clipItem("v2")]), { clip: { seconds: 1 } }),
+      { quality: "final" },
+    );
+    expect(result.failures.map((f) => f.code)).toEqual(["invalid_piece"]);
+  });
+
+  it("names a clip that cannot be read", async () => {
+    const dir = await makeJob(job([moving()]), { without: ["v1"] });
+    await writeFile(path.join(dir, "input", "v1.mp4"), "not a clip");
+    const result = await renderJob(deps, dir, { quality: "final" });
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        pieceId: "p1",
+        code: "media_error",
+        details: { mediaId: "v1", code: "corrupt" },
+      }),
+    ]);
+  });
+
+  it("holds every clip under the size limit it is given", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { noisy: true, seconds: 3 } });
+    const result = await renderJob(deps, dir, { quality: "final", maxFileBytes: 1_200_000 });
+    expect(result.outputs[0]).toMatchObject({ kind: "video", limited: true });
+    expect((await probeOutput(path.join(dir, "output/final/p1-1x1.mp4"))).bytes).toBeLessThanOrEqual(
+      1_200_000,
+    );
+  });
+
+  it("stops in the middle of a clip when the render is cancelled, and leaves nothing half written", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]), { clip: { seconds: 4 } });
+    const stop = new AbortController();
+    const rendering = renderJob(deps, dir, {
+      quality: "final",
+      signal: stop.signal,
+      onProgress: (p) => {
+        if (p.part !== undefined && p.part > 0.5) stop.abort();
+      },
+    });
+    await expect(rendering).rejects.toBeInstanceOf(JobCancelledError);
+    expect(readdirSync(path.join(dir, "output/final"))).toEqual([]);
+    expect(await readdir(path.join(dir, "work")).catch(() => [])).toEqual([]);
+    expect(existsSync(path.join(dir, "output/final/result.json"))).toBe(false);
+  });
+});
+
+describe("clips through the renderer service", () => {
+  it("reports how far a clip has come, honours the size limit, and stops FFmpeg when the caller leaves", async () => {
+    const dataDir = await tempDir("relspot-data-");
+    const jobDir = path.join(dataDir, "jobs", "1");
+    await mkdir(path.join(jobDir, "input"), { recursive: true });
+    await makeClip(path.join(jobDir, "input", "v1.mp4"), {
+      noisy: true,
+      width: 1280,
+      height: 720,
+      seconds: 3,
+    });
+    await writeFile(path.join(jobDir, "job.json"), JSON.stringify(job([moving()])));
+    const local = await createLocalRenderer(
+      loadRendererConfig({
+        RELSPOT_TEMPLATE_ROOTS: fixtures,
+        RELSPOT_BRAND_DIR: repoBrand,
+        RELSPOT_RENDER_CONCURRENCY: "2",
+        RELSPOT_VIDEO_PRESET: "ultrafast",
+        ...(process.env.RELSPOT_CHROMIUM_PATH
+          ? { RELSPOT_CHROMIUM_PATH: process.env.RELSPOT_CHROMIUM_PATH }
+          : {}),
+      }),
+    );
+    onTestFinished(() => local.close());
+    const server = await startRendererServer({
+      service: local,
+      dataDir,
+      version: "1.0.0",
+      host: "127.0.0.1",
+      port: 0,
+    });
+    onTestFinished(() => server.close());
+    const remote = await connectRenderer({ url: server.url, version: "1.0.0" });
+
+    const seen: RenderProgress[] = [];
+    const result: JobResult = await remote.render(jobDir, "final", {
+      maxFileBytes: 1_200_000,
+      onProgress: (p) => seen.push(p),
+    });
+    expect(result.outputs[0]).toMatchObject({
+      kind: "video",
+      limited: true,
+      file: "output/final/p1-1x1.mp4",
+    });
+    expect(seen.some((p) => p.part !== undefined && p.part > 0 && p.part < 1)).toBe(true);
+    expect(seen.at(-1)).toEqual({ done: 1, total: 1 });
+
+    // The caller leaves while the clip is being encoded.
+    const stop = new AbortController();
+    const again = remote.render(jobDir, "final", {
+      signal: stop.signal,
+      onProgress: (p) => {
+        if (p.part !== undefined && p.part > 0.45) stop.abort();
+      },
+    });
+    await expect(again).rejects.toBeInstanceOf(JobCancelledError);
+    const gone = async (): Promise<boolean> =>
+      (await run("pgrep", ["-f", `ffmpeg.*${jobDir}`]).then(
+        (found) => found.stdout.trim(),
+        () => "",
+      )) === "";
+    const until = Date.now() + 3000;
+    while (!(await gone()) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 100));
+    expect(await gone()).toBe(true);
+  });
+});
+
+describe("the command line", () => {
+  it("renders a job with a clip and prints the file", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 1 } });
+    const ran = await cli(["job", dir], {
+      RELSPOT_TEMPLATE_ROOTS: fixtures,
+      RELSPOT_VIDEO_PRESET: "ultrafast",
+    });
+    expect(ran.stderr).toBe("");
+    expect(ran.exitCode).toBe(0);
+    expect(ran.stdout).toContain("output/final/p1-1x1.mp4  1080x1080  1.0 s");
+    expect((await frameAt(path.join(dir, "output/final/p1-1x1.mp4"), 0.5)).width).toBe(1080);
+  });
+});

@@ -144,6 +144,20 @@ it("draws at the scale it was opened with", async () => {
   expect([size.width, size.height]).toEqual([540, 540]);
 });
 
+it("draws twice the size with twice the detail, not an enlarged picture", async () => {
+  const large = (await (await open({}, 2)).frame(2)).png;
+  const size = await sharp(large).metadata();
+  expect([size.width, size.height]).toEqual([2160, 2160]);
+  const small = (await (await open()).frame(2)).png;
+  const doubled = await sharp(small).resize(2160, 2160, { kernel: "nearest" }).raw().toBuffer();
+  const drawn = await sharp(large).raw().toBuffer();
+  let differing = 0;
+  for (let i = 3; i < drawn.length; i += 4)
+    if (Math.abs((drawn[i] ?? 0) - (doubled[i] ?? 0)) > 32) differing++;
+  // The edges of letters drawn at twice the size fall between the pixels of the small picture.
+  expect(differing).toBeGreaterThan(500);
+});
+
 it("is the still design without a length", async () => {
   const page = await open({ duration: undefined, motion: undefined });
   expect(page.timeline).toEqual([]);

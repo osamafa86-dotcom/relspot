@@ -41,6 +41,8 @@ export type Inspection =
 export interface RenderOptions {
   onProgress?: (progress: RenderProgress) => void;
   signal?: AbortSignal;
+  /** Every clip is held under this many bytes: what the channel it is sent through takes. */
+  maxFileBytes?: number;
 }
 
 /**

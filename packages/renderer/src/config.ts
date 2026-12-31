@@ -55,6 +55,8 @@ export interface VideoSettings {
   maxPixels: number;
   /** Seconds of work one second of clip may take before a render is given up. */
   patience: number;
+  /** How many clips are rendered at the same time. */
+  parallel: number;
 }
 
 export const X264_PRESETS = [
@@ -146,6 +148,8 @@ function videoSettings(env: Env, cores: number): VideoSettings {
     // An 8K frame.
     maxPixels: integer(env, "RELSPOT_VIDEO_MAX_PIXELS", 7680 * 4320, 1),
     patience: integer(env, "RELSPOT_VIDEO_PATIENCE", 600, 1),
+    // One clip already uses every core, and a 4K encode a good part of the memory.
+    parallel: integer(env, "RELSPOT_VIDEO_PARALLEL", 1, 1, 16),
   };
   const loudness = text(env, "RELSPOT_AUDIO_LOUDNESS")?.toLowerCase();
   // The level the large platforms play at.

@@ -70,6 +70,7 @@ describe("renderJob", () => {
       width: 2160,
       height: 3840,
       lowResolution: false,
+      kind: "image",
     });
   });
 
@@ -128,13 +129,18 @@ describe("renderJob failures", () => {
     });
   });
 
-  it("says that video is not rendered yet", async () => {
+  it("refuses a clip where the template takes pictures only", async () => {
     const spec: JobSpec = {
       version: 1,
       media: [{ id: "v1", kind: "video", file: "v1.mp4" }],
-      pieces: [{ ...goodPiece, media: { main: [{ mediaId: "v1" }] } }],
+      pieces: [{ ...goodPiece, templateId: "rt-own-text", media: { main: [{ mediaId: "v1" }] } }],
     };
-    expect(await firstFailure(spec)).toMatchObject({ pieceId: "p1", code: "unsupported_media_kind" });
+    expect(await firstFailure(spec, { without: ["v1"] })).toMatchObject({
+      pieceId: "p1",
+      code: "unsupported_media_kind",
+      message: 'template "rt-own-text" takes pictures only, not a clip (v1)',
+      details: ["v1"],
+    });
   });
 
   it("names a picture that is missing or unreadable", async () => {

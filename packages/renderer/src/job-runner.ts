@@ -23,7 +23,10 @@ import {
   renderImage,
   UnknownTemplateError,
 } from "./render-image.ts";
+import { renderVideo, renderVideoStill } from "./render-video.ts";
 import { loadCatalog, type TemplateProblem } from "./templates.ts";
+import { Turns } from "./turns.ts";
+import { probeVideo } from "./video-probe.ts";
 
 /** "preview" is small and quick, for the editor to look at. "final" is what gets published. */
 export type Quality = "preview" | "final";
@@ -35,7 +38,13 @@ export interface JobOutput {
   file: string;
   width: number;
   height: number;
+  /** A picture or a clip has fewer pixels than its place in the published file. */
   lowResolution: boolean;
+  kind: "image" | "video";
+  /** A clip's length, in seconds. */
+  durationSec?: number;
+  /** The clip was held under the size limit the render was given, at a cost in quality. */
+  limited?: boolean;
 }
 
 export type JobFailureCode =
@@ -67,10 +76,15 @@ export interface JobResult {
   failures: JobFailure[];
 }
 
-/** How far a render has come: one step for each picture, whether it was drawn or failed. */
+/**
+ * How far a render has come: one step for each file, whether it was written or failed.
+ * A clip takes long, so it also says how far the step in hand is.
+ */
 export interface RenderProgress {
   done: number;
   total: number;
+  /** How far the clip in hand has come, from 0 to 1. */
+  part?: number;
 }
 
 export { JobCancelledError };
@@ -95,7 +109,14 @@ export async function createRenderDeps(
     concurrency: config.concurrency,
     ...(config.chromiumPath ? { chromiumPath: config.chromiumPath } : {}),
   });
-  return { pool, catalog: catalog.templates, brand, config, problems: catalog.problems };
+  return {
+    pool,
+    catalog: catalog.templates,
+    brand,
+    config,
+    clipTurns: new Turns(config.video.parallel),
+    problems: catalog.problems,
+  };
 }
 
 async function readJob(jobDir: string): Promise<JobSpec> {
@@ -143,9 +164,14 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
  * Renders the job in `jobDir` (job.json plus input/) into output/<quality>/ and
  * writes result.json there. One piece failing does not stop the others.
  *
+ * A piece of pictures gives one picture for each size. A piece with a clip gives, as a
+ * final, one clip for each size; as a preview, a still for each size and then one small
+ * moving clip of its first size. The clips of a job are rendered one after another.
+ *
  * A preview takes its place in the browser pool ahead of finals. `onProgress` hears of each
- * finished picture. Once `signal` is aborted no further picture is started; those being drawn
- * finish, and the call rejects with JobCancelledError without writing a result.
+ * finished file, and of how far a clip has come. Once `signal` is aborted no further file is
+ * started; pictures being drawn finish, a clip being rendered stops, and the call rejects
+ * with JobCancelledError without writing a result. `maxFileBytes` holds every clip under it.
  */
 export async function renderJob(
   deps: RenderDeps,
@@ -156,6 +182,7 @@ export async function renderJob(
     format?: "jpeg" | "png";
     onProgress?: (progress: RenderProgress) => void;
     signal?: AbortSignal;
+    maxFileBytes?: number;
   },
 ): Promise<JobResult> {
   const stopIfCancelled = (): void => {
@@ -163,18 +190,37 @@ export async function renderJob(
   };
   stopIfCancelled();
   const spec = await readJob(jobDir);
-  const progress: RenderProgress = { done: 0, total: spec.pieces.reduce((n, p) => n + p.sizes.length, 0) };
+  const final = opts.quality === "final";
+  const mediaById = new Map(spec.media.map((item) => [item.id, item]));
+  const clipsOf = (piece: Piece): string[] =>
+    mediaIdsOf(piece).filter((id) => mediaById.get(id)?.kind === "video");
+  /** A piece with a clip is previewed as its stills and one moving clip. */
+  const stepsOf = (piece: Piece): number =>
+    piece.sizes.length + (!final && clipsOf(piece).length > 0 ? 1 : 0);
+  const progress = { done: 0, total: spec.pieces.reduce((n, p) => n + stepsOf(p), 0) };
+  const tell = (said: RenderProgress): void => {
+    try {
+      opts.onProgress?.(said);
+    } catch {
+      // A listener's own failure is not the render's.
+    }
+  };
   const step = (count = 1): void => {
     for (let i = 0; i < count; i++) {
       progress.done++;
-      try {
-        opts.onProgress?.({ ...progress });
-      } catch {
-        // A listener's own failure is not the render's.
-      }
+      tell({ ...progress });
     }
   };
-  const final = opts.quality === "final";
+  /** Says how far the clip in hand has come, a hundredth at a time and never backwards. */
+  const partway = (): ((part: number) => void) => {
+    let said = 0;
+    return (part) => {
+      if (part < said + 0.01 || part >= 1) return;
+      said = part;
+      tell({ ...progress, part: Math.round(part * 100) / 100 });
+    };
+  };
+
   const scale = opts.scale ?? (final ? deps.config.imageScale : 1);
   const format = opts.format ?? (final ? deps.config.imageFormat : "jpeg");
   const jpegQuality = final ? deps.config.jpegQuality : 80;
@@ -193,14 +239,20 @@ export async function renderJob(
     maxPixels: deps.config.maxInputPixels,
     timeoutMs: deps.config.mediaTimeoutMs,
   };
-  const mediaById = new Map(spec.media.map((item) => [item.id, item]));
   const preparing = new Map<string, Promise<PreparedMedia | MediaError>>();
   const prepared = (id: string): Promise<PreparedMedia | MediaError> => {
     let pending = preparing.get(id);
     if (!pending) {
       const item = mediaById.get(id);
       if (!item) throw new Error(`media "${id}" is not part of the job`);
-      pending = prepareImage(item, jobDir, limits).catch((error: unknown) => {
+      const reading: Promise<PreparedMedia> =
+        item.kind === "video"
+          ? probeVideo(jobDir, item, {
+              maxPixels: deps.config.video.maxPixels,
+              timeoutMs: limits.timeoutMs,
+            })
+          : prepareImage(item, jobDir, limits);
+      pending = reading.catch((error: unknown) => {
         if (error instanceof MediaError) return error;
         throw error;
       });
@@ -211,13 +263,25 @@ export async function renderJob(
 
   const renderPiece = async (piece: Piece): Promise<{ outputs: JobOutput[]; failures: JobFailure[] }> => {
     const failed = (failure: Omit<JobFailure, "pieceId">) => {
-      // None of the piece's pictures will be drawn: they are all done.
-      step(piece.sizes.length);
+      // None of the piece's files will be written: they are all done.
+      step(stepsOf(piece));
       return { outputs: [], failures: [{ pieceId: piece.id, ...failure }] };
     };
     try {
       const template = deps.catalog.get(piece.templateId);
       if (!template) return failed(describeFailure(new UnknownTemplateError(piece.templateId)));
+      const clips = clipsOf(piece);
+      const misplaced = template.manifest.media
+        .filter((slot) => !slot.accepts.includes("video"))
+        .flatMap((slot) => (piece.media[slot.slot] ?? []).map((placement) => placement.mediaId))
+        .filter((id) => clips.includes(id));
+      if (misplaced.length > 0) {
+        return failed({
+          code: "unsupported_media_kind",
+          message: `template "${template.manifest.id}" takes pictures only, not a clip (${misplaced.join(", ")})`,
+          details: misplaced,
+        });
+      }
       const issues = validatePiece(piece, template.manifest, spec.media);
       if (issues.length > 0) {
         return failed({
@@ -226,15 +290,14 @@ export async function renderJob(
           details: issues,
         });
       }
-      const ids = mediaIdsOf(piece);
-      const videos = ids.filter((id) => mediaById.get(id)?.kind === "video");
-      if (videos.length > 0) {
+      if (clips.length > 1) {
         return failed({
           code: "unsupported_media_kind",
-          message: `video is not rendered yet (${videos.join(", ")})`,
-          details: videos,
+          message: `a piece takes one clip, got ${clips.length} (${clips.join(", ")})`,
+          details: clips,
         });
       }
+      const ids = mediaIdsOf(piece);
 
       stopIfCancelled();
       const media: PreparedMedia[] = [];
@@ -245,6 +308,64 @@ export async function renderJob(
 
       const outputs: JobOutput[] = [];
       const failures: JobFailure[] = [];
+      if (clips.length === 1) {
+        await (async () => {
+          const request = { jobDir, template, piece, media, quality: opts.quality };
+          const cancel = opts.signal ? { signal: opts.signal } : {};
+          /** Writes one file of the piece; a failure is the file's own, a cancelled render everyone's. */
+          const attempt = async (size: SizeId, write: () => Promise<JobOutput>): Promise<boolean> => {
+            try {
+              stopIfCancelled();
+              outputs.push(await write());
+              step();
+              return true;
+            } catch (error) {
+              if (error instanceof JobCancelledError) throw error;
+              step();
+              failures.push({ pieceId: piece.id, size, ...describeFailure(error) });
+              return false;
+            }
+          };
+          const clip = (size: SizeId): Promise<boolean> =>
+            attempt(size, async () => {
+              const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.mp4`;
+              const done = await renderVideo(deps, {
+                ...request,
+                ...cancel,
+                size,
+                out: path.join(jobDir, file),
+                onProgress: partway(),
+                ...(opts.maxFileBytes === undefined ? {} : { maxFileBytes: opts.maxFileBytes }),
+              });
+              return { pieceId: piece.id, size, file, ...done, kind: "video" };
+            });
+          if (final) {
+            for (const size of piece.sizes) await clip(size);
+            return;
+          }
+          const stills = new Map<SizeId, boolean>();
+          for (const size of piece.sizes) {
+            stills.set(
+              size,
+              await attempt(size, async () => {
+                const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.jpg`;
+                const done = await renderVideoStill(deps, {
+                  ...request,
+                  ...cancel,
+                  size,
+                  out: path.join(jobDir, file),
+                });
+                return { pieceId: piece.id, size, file, ...done, kind: "image" };
+              }),
+            );
+          }
+          // The moving preview is of the first size. What stopped its still would stop it too.
+          const first = piece.sizes[0];
+          if (first !== undefined && stills.get(first)) await clip(first);
+          else step();
+        })();
+        return { outputs, failures };
+      }
       const perSize = await Promise.all(
         piece.sizes.map(async (size) => {
           const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.${format === "png" ? "png" : "jpg"}`;
@@ -269,6 +390,7 @@ export async function renderJob(
               width: done.width,
               height: done.height,
               lowResolution: done.lowResolution,
+              kind: "image",
             };
             step();
             return { output };

@@ -1,0 +1,202 @@
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { type Piece, SIZES, type SizeId } from "@relspot/core";
+import { JobCancelledError } from "./cancel.ts";
+import { captureOverlay, captureStillOverlay } from "./capture.ts";
+import { composeStill, composeVideo, type EncodeSettings } from "./compose.ts";
+import type { PreparedMedia, PreparedVideo } from "./media.ts";
+import type { VideoSlot } from "./page.ts";
+import type { RenderDeps } from "./render-image.ts";
+import type { LoadedTemplate } from "./templates.ts";
+import { outputFps } from "./timeline.ts";
+
+/** The sound of a moving preview, in kbit/s: it is listened to once, on a phone. */
+const PREVIEW_AUDIO_KBPS = 96;
+/** A still of a clip's preview is a JPEG of this quality, as a picture's preview is. */
+const PREVIEW_JPEG_QUALITY = 80;
+/** However short a clip is, its render has this long. */
+const LEAST_PATIENCE_MS = 5 * 60 * 1000;
+
+export interface VideoRequest {
+  jobDir: string;
+  template: LoadedTemplate;
+  piece: Piece;
+  size: SizeId;
+  /** The prepared media the piece refers to: one clip, and any pictures beside it. */
+  media: PreparedMedia[];
+  quality: "preview" | "final";
+  /** Absolute path of the file to write. */
+  out: string;
+  signal?: AbortSignal;
+}
+
+function clipOf(media: PreparedMedia[]): PreparedVideo {
+  const clips = media.filter((item): item is PreparedVideo => item.kind === "video");
+  const [clip] = clips;
+  if (!clip || clips.length !== 1) throw new Error(`a piece takes one clip, got ${clips.length}`);
+  return clip;
+}
+
+/** By how much the footage is enlarged to fill its place: over 1, it has fewer pixels than its place. */
+function enlarged(video: PreparedVideo, place: VideoSlot, scale: number): number {
+  const across = (place.width * scale) / video.width;
+  const down = (place.height * scale) / video.height;
+  return place.fit === "cover" ? Math.max(across, down) : Math.min(across, down);
+}
+
+/** The multiple of the base size a final clip is written at: the set one when the footage has the pixels for it. */
+function finalScale(deps: RenderDeps, video: PreparedVideo, place: VideoSlot): number {
+  const set = deps.config.video.scale;
+  return set > 1 && enlarged(video, place, set) <= 1 ? set : 1;
+}
+
+const slug = (request: VideoRequest): string =>
+  `${request.piece.id}-${SIZES[request.size].slug}-${request.quality}`;
+
+/**
+ * Renders one piece with a clip at one size: the design is drawn frame by frame and laid
+ * over the footage. A final is written at the settings' quality, a preview small and fast.
+ * `onProgress` hears how far it has come, from 0 to 1: drawing is the first two fifths.
+ * Its frames are removed from the job's work folder when it ends, however it ends.
+ */
+export async function renderVideo(
+  deps: RenderDeps,
+  input: VideoRequest & { maxFileBytes?: number; onProgress?: (part: number) => void },
+): Promise<{ width: number; height: number; durationSec: number; lowResolution: boolean; limited: boolean }> {
+  const settings = deps.config.video;
+  const video = clipOf(input.media);
+  const final = input.quality === "final";
+  const stopIfCancelled = (): void => {
+    if (input.signal?.aborted) throw new JobCancelledError();
+  };
+  const tell = (part: number): void => {
+    try {
+      input.onProgress?.(part);
+    } catch {
+      // A listener's own failure is not the render's.
+    }
+  };
+  const common = {
+    template: input.template,
+    piece: input.piece,
+    size: input.size,
+    media: input.media,
+    video,
+    urgent: !final,
+    beforeStart: stopIfCancelled,
+  };
+
+  const dir = path.join(input.jobDir, "work", `frames-${slug(input)}`);
+  const render = async (): Promise<Awaited<ReturnType<typeof renderVideo>>> => {
+    let scale = final ? 1 : settings.previewScale;
+    if (final && settings.scale > 1) {
+      // Whether the footage has the pixels for the larger size depends on its place in the page.
+      const measured = await captureStillOverlay(deps, { ...common, scale: 1 });
+      scale = finalScale(deps, video, measured.pageSlot);
+    }
+    const frames = await captureOverlay(deps, {
+      ...common,
+      scale,
+      fps: outputFps(video.fps, final ? settings.maxFps : settings.previewMaxFps),
+      dir,
+      workers: settings.captureWorkers,
+      ...(input.signal ? { signal: input.signal } : {}),
+      onFrame: (done, total) => tell((0.4 * done) / total),
+    });
+    const delivered = final ? scale : finalScale(deps, video, frames.pageSlot);
+    const encode: EncodeSettings = final
+      ? {
+          crf: settings.crf,
+          preset: settings.preset,
+          audioKbps: settings.audioKbps,
+          threads: settings.threads,
+          ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
+        }
+      : {
+          crf: settings.previewCrf,
+          preset: settings.previewPreset,
+          audioKbps: PREVIEW_AUDIO_KBPS,
+          threads: settings.threads,
+        };
+    const done = await composeVideo({
+      video,
+      frames,
+      out: input.out,
+      settings: encode,
+      timeoutMs: Math.max(LEAST_PATIENCE_MS, settings.patience * 1000 * video.durationSec),
+      ...(input.maxFileBytes === undefined ? {} : { maxBytes: input.maxFileBytes }),
+      ...(input.signal ? { signal: input.signal } : {}),
+      onProgress: (part) => tell(0.4 + 0.6 * part),
+    });
+    return {
+      width: frames.width - (frames.width % 2),
+      height: frames.height - (frames.height % 2),
+      durationSec: done.durationSec,
+      lowResolution: enlarged(video, frames.pageSlot, delivered) > 1.001 || frames.report.lowRes.length > 0,
+      limited: done.limited,
+    };
+  };
+  try {
+    // A preview goes ahead of the finals that wait: an editor is looking at the chat.
+    return await deps.clipTurns.run(render, {
+      urgent: !final,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Writes a still of one piece with a clip at one size, as a JPEG: the design as it rests,
+ * over the frame of the clip at which the design has come in.
+ */
+export async function renderVideoStill(
+  deps: RenderDeps,
+  input: VideoRequest,
+): Promise<{ width: number; height: number; lowResolution: boolean }> {
+  const video = clipOf(input.media);
+  const final = input.quality === "final";
+  const png = path.join(input.jobDir, "work", `still-${slug(input)}.png`);
+  try {
+    const still = await captureStillOverlay(deps, {
+      template: input.template,
+      piece: input.piece,
+      size: input.size,
+      media: input.media,
+      video,
+      scale: 1,
+      file: png,
+      urgent: !final,
+      beforeStart: () => {
+        if (input.signal?.aborted) throw new JobCancelledError();
+      },
+    });
+    await composeStill({
+      video,
+      overlayPng: png,
+      slot: still.slot,
+      width: still.width,
+      height: still.height,
+      scale: still.scale,
+      blur: still.blur,
+      atSec: Math.min(
+        input.template.manifest.motion?.inSec ?? Number.POSITIVE_INFINITY,
+        video.durationSec / 2,
+      ),
+      out: input.out,
+      quality: final ? deps.config.jpegQuality : PREVIEW_JPEG_QUALITY,
+      timeoutMs: deps.config.mediaTimeoutMs,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    return {
+      width: still.width,
+      height: still.height,
+      lowResolution:
+        enlarged(video, still.pageSlot, finalScale(deps, video, still.pageSlot)) > 1.001 ||
+        still.report.lowRes.length > 0,
+    };
+  } finally {
+    await rm(png, { force: true });
+  }
+}

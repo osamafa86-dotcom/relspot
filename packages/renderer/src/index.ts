@@ -74,6 +74,7 @@ export {
   renderImage,
   UnknownTemplateError,
 } from "./render-image.ts";
+export { renderVideo, renderVideoStill, type VideoRequest } from "./render-video.ts";
 export { type RendererServer, startRendererServer } from "./server.ts";
 export {
   DEFAULT_TEMPLATE_LIMITS,
@@ -86,4 +87,5 @@ export {
   type TemplateProblemCode,
 } from "./templates.ts";
 export { type FramePlan, frameTime, outputFps, planFrames } from "./timeline.ts";
+export { Turns } from "./turns.ts";
 export { probeVideo, snapshotVideo, VIDEO_FORMATS } from "./video-probe.ts";

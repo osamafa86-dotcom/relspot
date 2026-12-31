@@ -18,12 +18,15 @@ import {
   TemplatePageError,
 } from "./page.ts";
 import type { LoadedTemplate } from "./templates.ts";
+import type { Turns } from "./turns.ts";
 
 export interface RenderDeps {
   pool: BrowserPool;
   catalog: Map<string, LoadedTemplate>;
   brand: Brand;
   config: RendererConfig;
+  /** Clips take turns: each uses the whole machine. */
+  clipTurns: Turns;
 }
 
 export interface RenderImageRequest {

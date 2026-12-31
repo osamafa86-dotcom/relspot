@@ -117,7 +117,13 @@ describe("the settings of clips", () => {
       threads: 16,
       maxPixels: 7680 * 4320,
       patience: 600,
+      parallel: 1,
     });
+  });
+
+  it("renders as many clips at a time as it is set to", () => {
+    expect(cfg({ RELSPOT_VIDEO_PARALLEL: "3" }).video.parallel).toBe(3);
+    expect(() => cfg({ RELSPOT_VIDEO_PARALLEL: "0" })).toThrow(/RELSPOT_VIDEO_PARALLEL/);
   });
 
   it("follows the container's cores", () => {

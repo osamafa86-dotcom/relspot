@@ -240,9 +240,10 @@ export async function openTemplatePage(
       const shot = await session.send("Page.captureScreenshot", {
         format: "png",
         optimizeForSpeed: true,
-        ...(opts.scale < 1
-          ? { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } }
-          : {}),
+        // This capture takes page pixels whatever the device's scale is: the size is asked for here.
+        ...(opts.scale === 1
+          ? {}
+          : { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } }),
       });
       return { png: Buffer.from(shot.data, "base64"), videoBlur: state.videoBlur };
     };

@@ -94,6 +94,10 @@ export async function startRendererServer(opts: {
     const quality = body.quality;
     if (quality !== "preview" && quality !== "final")
       throw new BadRequest('quality must be "preview" or "final"');
+    const maxFileBytes = body.maxFileBytes;
+    if (maxFileBytes !== undefined && !(Number.isSafeInteger(maxFileBytes) && (maxFileBytes as number) > 0)) {
+      throw new BadRequest("maxFileBytes must be a whole number of bytes");
+    }
 
     const abort = new AbortController();
     res.on("close", () => {
@@ -109,6 +113,7 @@ export async function startRendererServer(opts: {
       const result = await service.render(jobDir, quality as Quality, {
         signal: abort.signal,
         onProgress: (progress) => line({ progress }),
+        ...(maxFileBytes === undefined ? {} : { maxFileBytes: maxFileBytes as number }),
       });
       line({ result });
     } catch (error) {

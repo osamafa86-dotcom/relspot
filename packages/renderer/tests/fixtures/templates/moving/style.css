@@ -31,17 +31,20 @@
   display: block;
 }
 
-/* From 1.0 s to 1.5 s the box slides in and the text rises from behind its mask. */
-html[data-motion] .box {
+/*
+ * From 1.0 s to 1.5 s the box slides in and the text rises from behind its mask.
+ * A clip shorter than that plays the form "still": nothing moves.
+ */
+html[data-motion]:not([data-motion="still"]) .box {
   animation: slide 0.5s linear 1s both;
 }
 
-html[data-motion] .rise {
+html[data-motion]:not([data-motion="still"]) .rise {
   animation: rise 0.5s linear 1s both;
 }
 
 /* In the clip's last second the footage blurs. */
-html[data-motion] {
+html[data-motion]:not([data-motion="still"]) {
   animation: blur 1s linear calc(var(--duration) - 1s) both;
 }
 

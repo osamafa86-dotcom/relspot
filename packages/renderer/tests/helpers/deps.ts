@@ -5,6 +5,7 @@ import { BrowserPool } from "../../src/browser.ts";
 import { loadRendererConfig } from "../../src/config.ts";
 import type { RenderDeps } from "../../src/render-image.ts";
 import { loadCatalog } from "../../src/templates.ts";
+import { Turns } from "../../src/turns.ts";
 import { fixtures, repoBrand } from "./paths.ts";
 
 const pools: BrowserPool[] = [];
@@ -15,7 +16,7 @@ afterAll(async () => {
 
 /** What a render needs, built from the fixture templates and the repository's brand. */
 export async function makeDeps(
-  opts: { concurrency?: number; extraRoots?: string[] } = {},
+  opts: { concurrency?: number; extraRoots?: string[]; env?: Record<string, string> } = {},
 ): Promise<RenderDeps> {
   const roots = [fixtures, ...(opts.extraRoots ?? [])];
   const config = loadRendererConfig({
@@ -25,6 +26,9 @@ export async function makeDeps(
     RELSPOT_TEMPLATE_ROOTS: roots.join(path.delimiter),
     RELSPOT_BRAND_DIR: repoBrand,
     RELSPOT_RENDER_CONCURRENCY: String(opts.concurrency ?? 2),
+    // Tests look at what a clip is, not at how well it is compressed.
+    RELSPOT_VIDEO_PRESET: "ultrafast",
+    ...opts.env,
   });
   const { templates } = await loadCatalog(config.templateRoots, config.templateLimits);
   const pool = new BrowserPool({
@@ -32,5 +36,11 @@ export async function makeDeps(
     ...(config.chromiumPath ? { chromiumPath: config.chromiumPath } : {}),
   });
   pools.push(pool);
-  return { pool, catalog: templates, brand: await loadBrand(config.brandDir), config };
+  return {
+    pool,
+    catalog: templates,
+    brand: await loadBrand(config.brandDir),
+    config,
+    clipTurns: new Turns(config.video.parallel),
+  };
 }
