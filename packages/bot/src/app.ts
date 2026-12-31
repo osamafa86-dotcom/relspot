@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { autoRetry } from "@grammyjs/auto-retry";
 import { Bot, HttpError, type Transformer } from "grammy";
@@ -24,6 +25,7 @@ import { layOutTeamTemplates } from "./team-templates.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
 import { registerTemplateActions } from "./template-actions.ts";
 import { VERSION } from "./version.ts";
+import { createListener, type Transcriber } from "./voice.ts";
 
 export interface AppDeps {
   config: BotConfig;
@@ -40,6 +42,8 @@ export interface AppDeps {
   disk?: DiskProbe;
   /** The permanent archive. Without it deliveries are kept on this machine only, for their retention. */
   archive?: Archive;
+  /** Writes voice messages out. Without it the bot says that voice is not set up. */
+  transcriber?: Transcriber;
 }
 
 export interface App {
@@ -265,6 +269,7 @@ export function createApp(deps: AppDeps): App {
   // A text by its place alone: a reply to a job's message, or what the chat is asked for.
   const byPlace = textRouter(deps, engine);
   let conversation: Conversation | undefined;
+  let listen: ReturnType<typeof createListener> | undefined;
   // After the commands and the buttons: it takes every message nothing above answered.
   const intake = registerIntake(
     bot,
@@ -275,6 +280,12 @@ export function createApp(deps: AppDeps): App {
         if (conversation === undefined) return byPlace(ctx, text, rawLength);
         // Every text is a turn of the conversation, which runs outside this update.
         conversation.take(ctx, text, "text", rawLength);
+        return true;
+      },
+      voice: async (ctx, note) => {
+        if (listen === undefined) return false;
+        // Fetching and writing it out takes seconds: outside this update.
+        track(listen(ctx, note));
         return true;
       },
       reference: referenceRouter(deps, engine),
@@ -290,7 +301,16 @@ export function createApp(deps: AppDeps): App {
         giveText: intake.giveText,
         continues: intake.continues,
         fallback: byPlace,
-        voice: false,
+        voice: deps.transcriber !== undefined,
+      },
+    );
+    listen = createListener(
+      { ...deps, track },
+      {
+        api: bot.api,
+        files,
+        conversation,
+        ...(deps.transcriber === undefined ? {} : { transcriber: deps.transcriber }),
       },
     );
   }
@@ -375,6 +395,11 @@ export function createApp(deps: AppDeps): App {
       // Who the bot is. Asked directly: grammY's own way of asking tries for ever, in
       // silence, while Telegram cannot be reached. A start that fails is seen and repeated.
       if (!bot.isInited()) bot.botInfo = await bot.api.getMe();
+      // A voice message that was being written out when the last run ended: nothing of a
+      // sound is kept.
+      await rm(path.join(config.dataDir, "voice"), { recursive: true, force: true }).catch((error: unknown) =>
+        log.warn("what was left of voice messages could not be removed", { error }),
+      );
       // The templates the team saved are kept in the database: their folders are made from
       // it, and the renderer reads them, before any request is taken up.
       try {

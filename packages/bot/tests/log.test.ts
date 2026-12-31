@@ -36,6 +36,16 @@ describe("createLogger", () => {
     expect(lines[0]).toContain("team-archive");
   });
 
+  it("takes the voice service's key among the secrets of the environment", () => {
+    const secrets = envSecrets({
+      RELSPOT_BOT_TOKEN: "123:ABC",
+      ELEVENLABS_API_KEY: " sk_voice-key-of-a-test\n",
+    });
+    const { lines, log } = capture(secrets);
+    log.warn("a voice message could not be heard", { error: new Error("refused: sk_voice-key-of-a-test") });
+    expect(lines[0]).not.toContain("sk_voice-key-of-a-test");
+  });
+
   it("masks every secret wherever it appears", () => {
     const { lines, log } = capture(["123:ABC", ""]);
     log.error("download failed for bot123:ABC", {

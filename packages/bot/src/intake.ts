@@ -18,6 +18,11 @@ export interface IntakeHooks {
    */
   text(ctx: Context, text: string, rawLength: number): Promise<boolean>;
   /**
+   * Lets someone else claim a voice message: a conversation that listens. False: not
+   * claimed, and it is answered as any file the bot does not take.
+   */
+  voice?(ctx: Context, voice: { fileId: string; seconds: number; mime: string | null }): Promise<boolean>;
+  /**
    * A picture sent while the chat is asked for a new style, with the words that came with
    * it: the reference of that style. It begins no request.
    */
@@ -418,6 +423,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   }
 
   async function onMedia(ctx: Context, msg: Message): Promise<void> {
+    // Something said aloud is words, not material for a request.
+    if (msg.voice !== undefined && hooks.voice !== undefined) {
+      const { file_id: fileId, duration: seconds, mime_type: mime } = msg.voice;
+      if (await hooks.voice(ctx, { fileId, seconds, mime: mime ?? null })) return;
+    }
     const incoming = classify(msg);
     const groupId = msg.media_group_id;
 

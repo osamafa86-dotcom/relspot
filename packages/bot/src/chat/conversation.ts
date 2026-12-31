@@ -11,8 +11,17 @@ import { chatState } from "./state.ts";
 
 /** The bot's conversations: every message is a turn, one at a time in each chat. */
 export interface Conversation {
-  /** Takes a message for a turn of its own. Returns at once. */
-  take(ctx: Context, said: string, heard: "text" | "voice", rawLength: number): void;
+  /**
+   * Takes a message for a turn of its own. Returns at once. `shown` is given when the
+   * message arrived earlier than this call: the previews the person had before them then.
+   */
+  take(
+    ctx: Context,
+    said: string,
+    heard: "text" | "voice",
+    rawLength: number,
+    shown?: Map<number, number>,
+  ): void;
   /** Forgets what waits: a stop. The turns in hand end without waiting for anything more. */
   stop(): void;
 }
@@ -279,7 +288,7 @@ export function createConversation(
   }
 
   return {
-    take(ctx, said, heard, rawLength) {
+    take(ctx, said, heard, rawLength, shown) {
       const chatId = ctx.chat?.id;
       const by = ctx.from?.id;
       if (stopped || chatId === undefined || by === undefined) return;
@@ -291,7 +300,7 @@ export function createConversation(
         heard,
         rawLength,
         repliedTo: ctx.message?.reply_to_message?.message_id,
-        shown: shownPreviews(deps, by),
+        shown: shown ?? shownPreviews(deps, by),
         at: clock.now(),
       };
       const line = lines.get(chatId);

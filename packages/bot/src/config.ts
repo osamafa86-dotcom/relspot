@@ -62,6 +62,20 @@ export interface BotConfig {
     /** How long a turn waits for a request that is on its way before the next thing asked of it. */
     waitMs: number;
   };
+  /**
+   * Voice messages: a service writes out what was said, and the words are handled as if
+   * typed. The service's key is not kept here: without one the bot says voice is not set up.
+   */
+  voice: {
+    /** The service's model that writes speech out. */
+    model: string;
+    /** A longer voice message is turned away before it is fetched. */
+    maxSeconds: number;
+    /** The time one transcription may take. */
+    timeoutMs: number;
+    /** Root of the service's API. */
+    baseUrl: string;
+  };
   /** The designer: the step that writes a template for one request. */
   design: {
     /** How many times a design is sent back to be corrected after its check. */
@@ -278,6 +292,14 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     throw new BotConfigError("RELSPOT_GEMINI_BASE_URL must be an http or https address");
   }
 
+  const voiceBaseUrl = (text(env, "RELSPOT_ELEVENLABS_BASE_URL") ?? "https://api.elevenlabs.io").replace(
+    /\/+$/,
+    "",
+  );
+  if (!/^https?:\/\//.test(voiceBaseUrl)) {
+    throw new BotConfigError("RELSPOT_ELEVENLABS_BASE_URL must be an http or https address");
+  }
+
   // An alias Google keeps pointed at its current fast model: it answers on any key.
   const geminiModel = text(env, "RELSPOT_GEMINI_MODEL") ?? "gemini-flash-latest";
   const config: BotConfig = {
@@ -319,6 +341,12 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       memory: integer(env, "RELSPOT_CHAT_MEMORY", 12, 0, 100),
       timeoutMs: integer(env, "RELSPOT_CHAT_TIMEOUT_MS", 60_000, 1000),
       waitMs: integer(env, "RELSPOT_CHAT_WAIT_SECONDS", 120, 0, 3600) * 1000,
+    },
+    voice: {
+      model: text(env, "RELSPOT_VOICE_MODEL") ?? "scribe_v3",
+      maxSeconds: integer(env, "RELSPOT_VOICE_MAX_SECONDS", 300, 1, 3600),
+      timeoutMs: integer(env, "RELSPOT_VOICE_TIMEOUT_MS", 120_000, 1000),
+      baseUrl: voiceBaseUrl,
     },
     design: {
       rounds: integer(env, "RELSPOT_DESIGN_ROUNDS", 3, 0, 10),

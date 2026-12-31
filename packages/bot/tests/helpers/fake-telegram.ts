@@ -232,6 +232,30 @@ export class FakeTelegram {
   }
 
   /**
+   * Sends a voice message: what an editor records in the chat. With a `file` the bot can
+   * download it.
+   */
+  voice(
+    from: FakeUser,
+    opts: { file?: string; seconds?: number; replyTo?: number; messageId?: number } = {},
+  ): Promise<number> {
+    const id = opts.file === undefined ? `file-${++this.#fileId}` : this.#register(opts.file, "voice", "oga");
+    return this.message(
+      from,
+      {
+        voice: {
+          file_id: id,
+          file_unique_id: `u${id}`,
+          duration: opts.seconds ?? 4,
+          mime_type: "audio/ogg",
+          file_size: opts.file === undefined ? 20_000 : statSync(opts.file).size,
+        },
+      },
+      opts,
+    );
+  }
+
+  /**
    * Sends a clip as a video: Telegram re-encodes it and says how long it is. With a `file`
    * the bot can download it; `bytes` is the size Telegram announces.
    */

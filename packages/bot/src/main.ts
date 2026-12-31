@@ -19,6 +19,7 @@ import { createLogger, envSecrets } from "./log.ts";
 import { Store } from "./store/store.ts";
 import { localRendererEnv } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
+import { createTranscriber } from "./voice.ts";
 
 /**
  * Starts the bot from the environment's settings and resolves once it listens. The
@@ -52,6 +53,7 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     await renderer.close();
     throw error;
   }
+  const voiceKey = (env.ELEVENLABS_API_KEY ?? "").trim();
   const app = createApp({
     config,
     store,
@@ -74,6 +76,10 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
           }),
     renderer,
     ...(config.archive === undefined ? {} : { archive: createS3Archive(config.archive) }),
+    // Without the service's key the bot tells whoever sends a voice message that voice is not set up.
+    ...(voiceKey === ""
+      ? {}
+      : { transcriber: createTranscriber({ apiKey: voiceKey, settings: config.voice }) }),
   });
   try {
     await app.start();

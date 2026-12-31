@@ -27,6 +27,7 @@ import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
 import { SCHEMA_VERSION } from "./store/schema.ts";
 import { localRendererEnv, savedTemplateCount, teamTemplatesDir } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
+import { createTranscriber, type Transcriber, testTone, VoiceError } from "./voice.ts";
 
 /** One thing the doctor looked at, and what it found. */
 export interface Check {
@@ -423,6 +424,21 @@ async function checkArchive(archive: Archive, bucket: string): Promise<Finding> 
   }
 }
 
+/** Has the voice service write out one second of a tone: it takes the key, or says why not. */
+async function tryVoice(transcriber: Transcriber): Promise<Finding> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "relspot-doctor-"));
+  try {
+    const file = path.join(dir, "tone.wav");
+    await writeFile(file, testTone());
+    await transcriber.transcribe(file, "audio/wav");
+    return { status: "ok", detail: "the service took the key and a test sound" };
+  } catch (error) {
+    return { status: "fail", detail: error instanceof VoiceError ? error.message : reason(error) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** One short request for a post's text, as the bot itself would make it. */
 async function askOnce(config: BotConfig, port: ClaudePort): Promise<Finding> {
   try {
@@ -507,6 +523,39 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
       detail: `${ai.designer.model}, up to ${plural(rounds, "round")} of correction, ${Math.round(timeoutMs / 1000)} s a request`,
     };
   });
+  await look("conversation", () => {
+    const { enabled, rounds, memory } = settings.chat;
+    if (!enabled) {
+      return { status: "ok", detail: "off (RELSPOT_CHAT): messages are handled by their place alone" };
+    }
+    const model = settings.ai === "gemini" ? settings.gemini.model : settings.claude.models.chat;
+    return {
+      status: "ok",
+      detail: `on: ${model}, up to ${plural(rounds, "round")} a message, ${plural(memory, "earlier turn")} remembered`,
+    };
+  });
+  const voiceKey = (env.ELEVENLABS_API_KEY ?? "").trim();
+  await look("voice", () => {
+    if (voiceKey === "") {
+      return {
+        status: "ok",
+        detail:
+          "off: ELEVENLABS_API_KEY is not set, and a voice message is answered that voice is not set up",
+      };
+    }
+    // A voice message is words for the conversation: without one it is refused like any file.
+    if (!settings.chat.enabled) {
+      return {
+        status: "warn",
+        detail: "a key is set, but RELSPOT_CHAT is off: voice messages are not taken",
+      };
+    }
+    const { model, maxSeconds } = settings.voice;
+    return {
+      status: "ok",
+      detail: `on: ${model}, messages up to ${maxSeconds} s (the key is tried with --live)`,
+    };
+  });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));
   await look("team templates", () => checkTeamTemplates(settings));
   const bucket = settings.archive;
@@ -529,6 +578,17 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
         ? { status: "fail", detail: `not tried: the ${settings.ai} check failed` }
         : askOnce(settings, ai.port()),
     );
+    if (voiceKey !== "") {
+      await look("voice live", () =>
+        tryVoice(
+          createTranscriber({
+            apiKey: voiceKey,
+            settings: settings.voice,
+            ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+          }),
+        ),
+      );
+    }
     await look("admins", () =>
       telegramStatus === "fail"
         ? { status: "fail", detail: "not tried: the telegram check failed" }

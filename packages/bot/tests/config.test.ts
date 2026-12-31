@@ -213,4 +213,29 @@ describe("loadBotConfig", () => {
     expect(bad({ RELSPOT_ADMIN_IDS: "x" })).not.toContain("123:ABC");
     expect(bad({ RELSPOT_BOT_TOKEN: "123:ABC", RELSPOT_QUEUE_SLOTS: "x" })).not.toContain("123:ABC");
   });
+
+  it("reads how voice messages are written out: the model, the longest message, the time limit, the address", () => {
+    expect(load().voice).toEqual({
+      model: "scribe_v3",
+      maxSeconds: 300,
+      timeoutMs: 120_000,
+      baseUrl: "https://api.elevenlabs.io",
+    });
+    expect(
+      load({
+        RELSPOT_VOICE_MODEL: "scribe_v2",
+        RELSPOT_VOICE_MAX_SECONDS: "90",
+        RELSPOT_VOICE_TIMEOUT_MS: "45000",
+        RELSPOT_ELEVENLABS_BASE_URL: "https://api.eu.residency.elevenlabs.io/",
+      }).voice,
+    ).toEqual({
+      model: "scribe_v2",
+      maxSeconds: 90,
+      timeoutMs: 45_000,
+      baseUrl: "https://api.eu.residency.elevenlabs.io",
+    });
+    expect(bad({ RELSPOT_ELEVENLABS_BASE_URL: "elevenlabs" })).toContain("RELSPOT_ELEVENLABS_BASE_URL");
+    expect(bad({ RELSPOT_VOICE_MAX_SECONDS: "0" })).toContain("RELSPOT_VOICE_MAX_SECONDS");
+    expect(bad({ RELSPOT_VOICE_TIMEOUT_MS: "10" })).toContain("RELSPOT_VOICE_TIMEOUT_MS");
+  });
 });

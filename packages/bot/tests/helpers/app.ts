@@ -7,6 +7,7 @@ import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import { createLogger } from "../../src/log.ts";
 import type { RendererPort } from "../../src/renderer-port.ts";
 import { Store } from "../../src/store/store.ts";
+import { createTranscriber } from "../../src/voice.ts";
 import { FakeClaude } from "./fake-claude.ts";
 import { FakeClock } from "./fake-clock.ts";
 import { FakeDisk } from "./fake-disk.ts";
@@ -58,6 +59,8 @@ export async function makeApp(
     clock?: FakeClock;
     /** The permanent archive, for a bot that has one. */
     archive?: Archive;
+    /** The key of the speech-to-text service, for a bot that understands voice messages. */
+    voiceKey?: string;
   } = {},
 ): Promise<TestApp> {
   const admin: FakeUser = { id: 1001, first_name: "ريم", username: "reem" };
@@ -87,7 +90,10 @@ export async function makeApp(
   renderer.teamDir ??= path.join(dataDir, "templates");
   const disk = new FakeDisk();
   const logs: string[] = [];
-  const log = createLogger({ secrets: [config.token], write: (line) => logs.push(line) });
+  const log = createLogger({
+    secrets: [config.token, ...(opts.voiceKey === undefined ? [] : [opts.voiceKey])],
+    write: (line) => logs.push(line),
+  });
 
   const app = createApp({
     config,
@@ -100,6 +106,9 @@ export async function makeApp(
     botInfo: tg.botInfo,
     fetch: tg.fetch,
     ...(opts.archive === undefined ? {} : { archive: opts.archive }),
+    ...(opts.voiceKey === undefined
+      ? {}
+      : { transcriber: createTranscriber({ apiKey: opts.voiceKey, settings: config.voice }) }),
   });
   tg.attach(app.bot);
   // Work still running when a test ends would write into a folder that is being removed.

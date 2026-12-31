@@ -240,7 +240,7 @@ describe("the stack's files", () => {
 
   it("the example settings name every setting the code reads, and hold no value for a secret", () => {
     const offered = [...example.keys()];
-    for (const name of [...codeSettings, "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]) {
+    for (const name of [...codeSettings, "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY"]) {
       if (!fixed.has(name)) expect(offered, name).toContain(name);
     }
     for (const name of ["RELSPOT_BOT_TOKEN", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "TELEGRAM_API_HASH"]) {

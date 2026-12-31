@@ -54,6 +54,8 @@ export interface FlowOptions {
   clip?: boolean;
   /** The permanent archive, for a bot that has one. */
   archive?: Archive;
+  /** The key of the speech-to-text service, for a bot that understands voice messages. */
+  voiceKey?: string;
 }
 
 /** A request sent and worked on until the bot has nothing more to do: its card shows the proposal. */
@@ -61,6 +63,7 @@ export async function requested(opts: FlowOptions = {}): Promise<TestApp & { car
   const t = await makeApp({
     ...(opts.env === undefined ? {} : { env: opts.env }),
     ...(opts.archive === undefined ? {} : { archive: opts.archive }),
+    ...(opts.voiceKey === undefined ? {} : { voiceKey: opts.voiceKey }),
   });
   opts.setup?.(t);
   const pictures = opts.pictures ?? 1;

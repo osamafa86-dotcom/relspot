@@ -9,17 +9,20 @@ import { M } from "../src/messages.ts";
 import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store } from "../src/store/store.ts";
 import { VERSION } from "../src/version.ts";
+import { testTone } from "../src/voice.ts";
 import { claudeServer, geminiServer } from "./helpers/ai-servers.ts";
 import { FakeArchive } from "./helpers/fake-archive.ts";
 import { repoRoot } from "./helpers/paths.ts";
 import { rendererService } from "./helpers/renderer-service.ts";
 import { telegramServer } from "./helpers/telegram-server.ts";
 import { tempDir } from "./helpers/temp.ts";
+import { voiceServer } from "./helpers/voice-server.ts";
 
 const TOKEN = "7000003:TEST-token-of-the-doctor";
 const CLAUDE_KEY = "sk-ant-TEST-key-of-the-doctor";
 const GEMINI_KEY = "AIza-TEST-key-of-the-doctor";
 const S3_KEY = "s3-TEST-secret-of-the-doctor";
+const VOICE_KEY = "sk_TEST-voice-key-of-the-doctor";
 const S3 = {
   RELSPOT_S3_BUCKET: "team-archive",
   RELSPOT_S3_ACCESS_KEY_ID: "AKIATESTDOCTOR",
@@ -130,6 +133,8 @@ describe("the doctor", () => {
       "ok telegram",
       "ok claude",
       "ok designer",
+      "ok conversation",
+      "ok voice",
       "ok renderer",
       "ok team templates",
       "ok tools",
@@ -291,6 +296,8 @@ describe("the doctor", () => {
       "telegram",
       "gemini",
       "designer",
+      "conversation",
+      "voice",
       "renderer",
       "team templates",
       "tools",
@@ -410,8 +417,8 @@ describe("the doctor", () => {
     writeFileSync(dir, "");
     const blocked = await command([], m.env, m.opts);
     expect(blocked.code).toBe(1);
-    expect(blocked.lines[6]).toMatch(/^fail team templates +.*cannot be written/);
-    expect(blocked.lines[6]).toContain(dir);
+    expect(blocked.lines[8]).toMatch(/^fail team templates +.*cannot be written/);
+    expect(blocked.lines[8]).toContain(dir);
   });
 
   it("fails renderer by name and exits 1: another version, and no answer", async () => {
@@ -419,9 +426,9 @@ describe("the doctor", () => {
     const other = await rendererService("9.9.9", 1, { templates: true });
     const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
     expect(mixed.code).toBe(1);
-    expect(mixed.lines[5]).toMatch(/^fail renderer /);
-    expect(mixed.lines[5]).toContain("9.9.9");
-    expect(mixed.lines[5]).toContain(VERSION);
+    expect(mixed.lines[7]).toMatch(/^fail renderer /);
+    expect(mixed.lines[7]).toContain("9.9.9");
+    expect(mixed.lines[7]).toContain(VERSION);
 
     await other.close();
     const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
@@ -454,7 +461,7 @@ describe("the doctor", () => {
 
     const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
     expect(noFfmpeg.code).toBe(1);
-    expect(noFfmpeg.lines[7]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+    expect(noFfmpeg.lines[9]).toMatch(/^fail tools +.*ffmpeg is not installed/);
 
     const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
     expect(noHeif).toMatchObject({ status: "fail" });
@@ -518,7 +525,7 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_TIME_ZONE: undefined });
     const { code, lines } = await command([], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[8]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines[10]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
   });
 
@@ -532,6 +539,8 @@ describe("the doctor", () => {
       "ok telegram",
       "ok claude",
       "ok designer",
+      "ok conversation",
+      "ok voice",
       "ok renderer",
       "ok team templates",
       "ok archive",
@@ -583,6 +592,91 @@ describe("the doctor", () => {
     expect(named(checks, "archive").detail).not.toContain(S3_KEY);
   });
 
+  it("says how the bot talks: the conversation's model, or that it is off", async () => {
+    const m = await machine();
+    const on = named(await diagnose(m.env, m.opts), "conversation");
+    expect(on.status).toBe("ok");
+    expect(on.detail).toBe("on: claude-opus-5-6, up to 4 rounds a message, 12 earlier turns remembered");
+
+    const off = named(await diagnose({ ...m.env, RELSPOT_CHAT: "off" }, m.opts), "conversation");
+    expect(off).toMatchObject({
+      status: "ok",
+      detail: "off (RELSPOT_CHAT): messages are handled by their place alone",
+    });
+
+    const gemini = await geminiServer();
+    const env = {
+      ...m.env,
+      RELSPOT_AI_PROVIDER: "gemini",
+      GEMINI_API_KEY: GEMINI_KEY,
+      RELSPOT_GEMINI_BASE_URL: gemini.url,
+      RELSPOT_CHAT_ROUNDS: "1",
+    };
+    expect(named(await diagnose(env, m.opts), "conversation").detail).toBe(
+      "on: gemini-flash-latest, up to 1 round a message, 12 earlier turns remembered",
+    );
+  });
+
+  it("says whether voice messages are understood, and asks the service nothing without --live", async () => {
+    const m = await machine();
+    const voice = await voiceServer();
+    const none = named(await diagnose(m.env, m.opts), "voice");
+    expect(none).toMatchObject({ status: "ok" });
+    expect(none.detail).toBe(
+      "off: ELEVENLABS_API_KEY is not set, and a voice message is answered that voice is not set up",
+    );
+
+    const env = { ...m.env, ELEVENLABS_API_KEY: VOICE_KEY, RELSPOT_ELEVENLABS_BASE_URL: voice.url };
+    const checks = await diagnose(env, m.opts);
+    expect(named(checks, "voice")).toMatchObject({
+      status: "ok",
+      detail: "on: scribe_v3, messages up to 300 s (the key is tried with --live)",
+    });
+    expect(checks.some((check) => check.name === "voice live")).toBe(false);
+    expect(voice.calls).toHaveLength(0);
+
+    const silent = named(await diagnose({ ...env, RELSPOT_CHAT: "off" }, m.opts), "voice");
+    expect(silent).toMatchObject({ status: "warn" });
+    expect(silent.detail).toContain("RELSPOT_CHAT");
+  });
+
+  it("live: has the voice service write out one second of a tone, and names a refused key without showing it", async () => {
+    const m = await machine();
+    const voice = await voiceServer();
+    voice.hears("");
+    const env = { ...m.env, ELEVENLABS_API_KEY: ` ${VOICE_KEY}\n`, RELSPOT_ELEVENLABS_BASE_URL: voice.url };
+    const good = await command(["--live"], env, m.opts);
+    expect(good.code).toBe(0);
+    expect(good.lines.find((line) => line.includes("voice live"))).toMatch(
+      /^ok {3}voice live +the service took the key and a test sound$/,
+    );
+    expect(voice.calls).toHaveLength(1);
+    expect(voice.calls[0]?.headers["xi-api-key"]).toBe(VOICE_KEY);
+    expect(voice.calls[0]?.fields.model_id).toBe("scribe_v3");
+    expect(voice.calls[0]?.file?.bytes.equals(testTone())).toBe(true);
+
+    voice.answers(401, { detail: { status: "invalid_api_key", message: `Invalid API key ${VOICE_KEY}` } });
+    const refused = await command(["--live"], env, m.opts);
+    expect(refused.code).toBe(1);
+    const line = refused.lines.find((candidate) => candidate.includes("voice live"));
+    expect(line).toMatch(/^fail voice live +the key was refused \(401\)/);
+    expect(refused.lines.join("\n")).not.toContain(VOICE_KEY);
+
+    voice.answers(422, { detail: { status: "invalid_model_id", message: "The model does not exist." } });
+    const odd = await diagnose(env, { ...m.opts, live: true });
+    expect(named(odd, "voice live")).toMatchObject({ status: "fail" });
+    expect(named(odd, "voice live").detail).toContain("The model does not exist.");
+
+    voice.unplug();
+    const down = await diagnose(env, { ...m.opts, live: true });
+    expect(named(down, "voice live")).toMatchObject({ status: "fail" });
+    expect(named(down, "voice live").detail).toContain("could not be reached");
+
+    // Without a key there is nothing to try.
+    const none = await diagnose(m.env, { ...m.opts, live: true });
+    expect(none.some((check) => check.name === "voice live")).toBe(false);
+  });
+
   it("never shows the token or the key, also when a call fails with them in its address", async () => {
     const m = await machine({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: GEMINI_KEY });
     const leaky: typeof fetch = async (input) => {
@@ -603,8 +697,8 @@ describe("the doctor", () => {
     const m = await machine();
     const { code, lines } = await command(["--live"], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[9]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
-    expect(lines[10]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+    expect(lines[11]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[12]).toMatch(/^ok {3}admins +2 of 2 were told$/);
 
     expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");

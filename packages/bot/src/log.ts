@@ -17,6 +17,7 @@ export function envSecrets(env: Record<string, string | undefined>): string[] {
     env.ANTHROPIC_AUTH_TOKEN,
     env.GEMINI_API_KEY,
     env.GOOGLE_API_KEY,
+    env.ELEVENLABS_API_KEY,
     env.RELSPOT_S3_ACCESS_KEY_ID,
     env.RELSPOT_S3_SECRET_ACCESS_KEY,
   ].flatMap((secret) => (secret === undefined ? [] : [secret, secret.trim()]));
