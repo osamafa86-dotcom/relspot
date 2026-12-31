@@ -232,6 +232,20 @@ describe("settings.sh", () => {
     expect(w.mode()).toBe("600");
   });
 
+  it("takes a setting whose name only resembles a secret's: a count of tokens is no token", async () => {
+    const w = world();
+    w.start("RELSPOT_TIME_ZONE=Asia/Riyadh\n");
+    const ran = await w.run(["RELSPOT_DESIGN_MAX_TOKENS=48000", "RELSPOT_KEYFRAMES=12"]);
+
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain("set: RELSPOT_DESIGN_MAX_TOKENS RELSPOT_KEYFRAMES");
+    expect(w.lines()).toEqual([
+      "RELSPOT_TIME_ZONE=Asia/Riyadh",
+      "RELSPOT_DESIGN_MAX_TOKENS=48000",
+      "RELSPOT_KEYFRAMES=12",
+    ]);
+  });
+
   it("refuses a secret on the command line, without repeating it, and changes nothing", async () => {
     const w = world();
     w.start("RELSPOT_TIME_ZONE=Asia/Riyadh\n");
@@ -239,7 +253,12 @@ describe("settings.sh", () => {
       "RELSPOT_BOT_TOKEN",
       "ANTHROPIC_API_KEY",
       "RELSPOT_S3_SECRET_ACCESS_KEY",
+      "RELSPOT_S3_ACCESS_KEY_ID",
       "TELEGRAM_API_ID",
+      "TELEGRAM_API_HASH",
+      // A name this script has never heard of is still taken for what it says it is.
+      "SOME_SERVICE_PASSWORD",
+      "ANTHROPIC_AUTH_TOKEN",
     ]) {
       const ran = await w.run(["RELSPOT_QUEUE_SLOTS=2", `${name}=MARKER-pasted-on-the-command-line`]);
       expect(ran.code).toBe(1);

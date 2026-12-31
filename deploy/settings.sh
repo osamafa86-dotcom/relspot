@@ -79,6 +79,10 @@ case "$file" in
   *) refuse "RELSPOT_ENV_FILE must be an absolute path" ;;
 esac
 
+# A name that says it holds a secret: one of these as a whole word of the name. A count of
+# tokens (RELSPOT_DESIGN_MAX_TOKENS) is no token.
+secret_name='(^|_)(TOKEN|KEY|HASH|SECRET|PASSWORD)(_|$)|API_ID'
+
 declare -A want=() seen=() holds=()
 order=()
 given=()
@@ -95,7 +99,7 @@ for argument in "$@"; do
   name="${argument%%=*}"
   value="${argument#*=}"
   [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || refuse "argument $place does not start with the name of a setting"
-  if [ -n "$value" ] && [[ "$name" =~ TOKEN|KEY|HASH|SECRET|PASSWORD|API_ID ]]; then
+  if [ -n "$value" ] && [[ "$name" =~ $secret_name ]]; then
     refuse "$name is a secret: it is taken from the environment, never from the command line"
   fi
   writable "$value" || unwritable "$name"

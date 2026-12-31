@@ -100,7 +100,10 @@ const fixed = new Set([
   ),
 ]);
 
-const SECRET = /TOKEN|KEY|HASH|SECRET|PASSWORD|API_ID/;
+/** The names settings.sh takes for a secret's: its own rule, read from it. */
+const SECRET = new RegExp(
+  /^secret_name='(.+)'$/m.exec(read("deploy/settings.sh"))?.[1] ?? "settings.sh names no secret",
+);
 
 describe("the stack's files", () => {
   it("the renderer is on the internal network only, and that network has no way out", () => {
