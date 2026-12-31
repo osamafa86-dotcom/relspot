@@ -103,6 +103,50 @@ describe("downloading from the cloud Bot API", () => {
     expect(await readdir(path.dirname(dest)).catch(() => [])).toEqual([]);
   });
 
+  it("gives up an address that does not answer within its time, and leaves no file", async () => {
+    const { tg, bot, fileId, dest } = await setup();
+    const files = createTelegramFiles({
+      api: bot.api,
+      token: tg.token,
+      apiRoot: tg.apiRoot,
+      timeoutMs: 60,
+      // A server that takes the request and never answers it.
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    });
+    const started = Date.now();
+    const error = await failure(files.fetch(fileId, dest));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(error).toMatchObject({ code: "failed", message: "the download took longer than 60 ms" });
+    expect(existsSync(path.dirname(dest)) ? await readdir(path.dirname(dest)) : []).toEqual([]);
+  });
+
+  it("gives up a body that stops coming, and leaves no file", async () => {
+    const { tg, bot, fileId, dest } = await setup();
+    const files = createTelegramFiles({
+      api: bot.api,
+      token: tg.token,
+      apiRoot: tg.apiRoot,
+      timeoutMs: 60,
+      // A first piece, and then nothing more: the connection stays open.
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1, 2, 3]));
+            },
+          }),
+        ),
+    });
+    const started = Date.now();
+    const error = await failure(files.fetch(fileId, dest));
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(error).toMatchObject({ code: "failed", message: "the download took longer than 60 ms" });
+    expect(await readdir(path.dirname(dest))).toEqual([]);
+  });
+
   it("refuses a path that climbs out of the files' address", async () => {
     const { tg, bot, dest } = await setup();
     const asked: string[] = [];

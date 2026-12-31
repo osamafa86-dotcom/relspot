@@ -21,7 +21,7 @@ describe("loadBotConfig", () => {
     expect(config).toMatchObject({
       token: "123:ABC",
       adminIds: [12, 34],
-      telegram: { apiRoot: "https://api.telegram.org" },
+      telegram: { apiRoot: "https://api.telegram.org", downloadTimeoutMs: 300_000 },
       defaultSizes: ["9:16", "1:1"],
       pendingTextMs: 600_000,
       albumWaitMs: 1500,

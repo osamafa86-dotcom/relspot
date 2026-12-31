@@ -192,6 +192,7 @@ export function createApp(deps: AppDeps): App {
     api: bot.api,
     token: config.token,
     apiRoot: config.telegram.apiRoot,
+    timeoutMs: config.telegram.downloadTimeoutMs,
     ...(config.telegram.filesDir === undefined ? {} : { filesDir: config.telegram.filesDir }),
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
   });

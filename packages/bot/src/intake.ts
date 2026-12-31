@@ -378,7 +378,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const words = msg.caption?.trim() ?? "";
     const large = incoming.kind === "image" && !takenAsReference(incoming);
     if (groupId === undefined) {
-      if (takenAsReference(incoming)) await hooks.reference(ctx, incoming, words);
+      // The picture is fetched as work of its own: Telegram's next update is not kept waiting.
+      if (takenAsReference(incoming)) deps.track(hooks.reference(ctx, incoming, words));
       else await ctx.reply(large ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
       return;
     }

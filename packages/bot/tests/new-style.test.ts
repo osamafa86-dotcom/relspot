@@ -154,6 +154,42 @@ describe("a style shown by a picture", () => {
     expect(first?.media.map((item) => item.id)).toEqual(["m1"]);
   });
 
+  it("goes on listening while the picture is on its way from Telegram", async () => {
+    const t = await asked();
+    const gate = t.tg.gate("getFile");
+    const sent = t.tg.photo(t.editor, { file: photo, caption: "بهذه الألوان" });
+    await gate.reached;
+    // The update is done with before the file has come: the next one is not kept waiting.
+    const handled = await Promise.race([
+      sent.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300)),
+    ]);
+    expect(handled).toBe(true);
+    await t.tg.text(t.editor, "/help");
+    expect(last(t).text).toBe(M.help);
+    expect(t.claude.inputs("design")).toHaveLength(0);
+
+    gate.release();
+    await t.app.settled();
+    expect(t.claude.inputs("design")[0]).toMatchObject({ brief: "بهذه الألوان", reference: picture });
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: { templateId: "custom" } });
+  });
+
+  it("is one picture: what follows it while it is on its way is a request of its own", async () => {
+    const t = await asked();
+    const gate = t.tg.gate("getFile");
+    const sent = t.tg.photo(t.editor, { file: photo });
+    await gate.reached;
+    await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, 300))]);
+    expect(t.store.awaiting(t.editor.id)).toBeUndefined();
+    gate.release();
+    await t.app.settled();
+    await t.tg.photo(t.editor, { file: photo, caption: "خبر آخر" });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
+    expect(references(t)).toEqual(["reference.jpg"]);
+  });
+
   it("says that it took the picture as the reference", async () => {
     const t = await asked();
     const gate = t.claude.hold("design");

@@ -26,6 +26,8 @@ export interface BotConfig {
     apiRoot: string;
     /** Set when a local Bot API server hands out paths on this disk: files are copied from under it. */
     filesDir?: string;
+    /** How long one file may take to come from Telegram's cloud. */
+    downloadTimeoutMs: number;
   };
   /** The provider in use. */
   ai: AiProvider;
@@ -276,7 +278,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       baseUrl: geminiBaseUrl,
     },
     dataDir: path.resolve(text(env, "RELSPOT_DATA_DIR") ?? path.join(repoRoot, "data")),
-    telegram: { apiRoot },
+    telegram: { apiRoot, downloadTimeoutMs: integer(env, "RELSPOT_DOWNLOAD_TIMEOUT_MS", 300_000, 1000) },
     claude: {
       // Designing is the hardest thing asked: it goes to the most capable model.
       models: perStep(

@@ -118,6 +118,7 @@ npm run bot
 | `RELSPOT_DESIGN_MAX_TOKENS`    | أقصى ما يكتبه المصمّم في جواب واحد                                                         | `32000`                           |
 | `RELSPOT_PENDING_TEXT_MINUTES` | كم ينتظر البوت نص صورة وصلت بلا نص                                                         | `10`                              |
 | `RELSPOT_ALBUM_WAIT_MS`        | الهدوء الذي يُعدّ بعده الألبوم مكتملًا                                                         | `1500`                            |
+| `RELSPOT_DOWNLOAD_TIMEOUT_MS`  | أقصى زمن لتنزيل ملف واحد من سحابة تيليجرام                                                | `300000`                          |
 | `RELSPOT_FIT_ATTEMPTS`         | كم مرة يُقصَّر نص لا يتسع قبل أن يعود الطلب إلى المحرر                                        | `2`                               |
 | `RELSPOT_QUEUE_SLOTS`          | عدد الطلبات التي تُصيَّر معًا                                                                 | قيمة `RELSPOT_RENDER_CONCURRENCY` |
 | `RELSPOT_SNAPSHOT_EDGE`        | أطول ضلع للنسخة التي يراها Claude من الصورة                                               | `1568`                            |

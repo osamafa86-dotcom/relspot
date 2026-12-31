@@ -227,14 +227,17 @@ export function referenceRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["
     const by = ctx.from?.id;
     const awaited = chatId === undefined ? undefined : store.awaiting(chatId);
     if (chatId === undefined || by === undefined || awaited?.kind !== "style") return;
+    // The answer has come, and the wait ends before the picture is fetched: what the chat
+    // sends meanwhile is not taken for a second answer.
+    store.setAwaiting(chatId, null);
     const said = await engine.requestStyleFrom(awaited.jobId, picture, words, by);
     if (said === "started") return;
     if (said === "unreadable") {
-      // The wait stays: another picture, or words, can follow.
+      // The question stands again: another picture, or words, can follow.
+      if (store.awaiting(chatId) === undefined) store.setAwaiting(chatId, awaited);
       await ctx.reply(M.referenceUnreadable);
       return;
     }
-    store.setAwaiting(chatId, null);
     const reply = TURNED_AWAY[said];
     if (reply !== undefined) await ctx.reply(reply(awaited.jobId));
   };

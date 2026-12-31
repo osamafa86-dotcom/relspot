@@ -30,6 +30,9 @@ const MB = 1024 * 1024;
 /** The cloud Bot API serves no file larger than this; it is the limit when no size was announced. */
 const CLOUD_LIMIT = 20 * MB;
 
+/** How long a download from the cloud may take when no time is given: five minutes. */
+export const DOWNLOAD_TIMEOUT_MS = 300_000;
+
 /** The largest file a bot is handed, and the largest it may send. */
 export interface TransferLimits {
   downloadBytes: number;
@@ -60,9 +63,12 @@ export function createTelegramFiles(opts: {
   token: string;
   apiRoot: string;
   filesDir?: string;
+  /** How long one download from the cloud may take, from the request to the last byte. */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }): TelegramFiles {
   const download = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
   /** What went wrong, without the token: an address in an error would carry it. */
   const reason = (error: unknown): string =>
     (error instanceof Error ? error.message : String(error)).replaceAll(opts.token, "***");
@@ -71,19 +77,38 @@ export function createTelegramFiles(opts: {
     if (filePath.startsWith("/") || filePath.split("/").includes("..")) {
       throw new DownloadError("outside", "Telegram gave a path that leaves its files");
     }
+    // One clock for the whole download: an address that never answers and a body that stops
+    // coming both end here, and never hold up what waits for the file.
+    const signal = AbortSignal.timeout(timeoutMs);
+    const late = new DownloadError("failed", `the download took longer than ${timeoutMs} ms`);
     let response: Response;
     try {
-      response = await download(`${opts.apiRoot}/file/bot${opts.token}/${filePath}`);
+      response = await download(`${opts.apiRoot}/file/bot${opts.token}/${filePath}`, { signal });
     } catch (error) {
+      if (signal.aborted) throw late;
       throw new DownloadError("failed", `the download failed: ${reason(error)}`);
     }
     if (!response.ok || response.body === null) {
       throw new DownloadError("failed", `the download failed: HTTP ${response.status}`);
     }
     const limit = announced ?? CLOUD_LIMIT;
+    try {
+      await write(response.body, limit, temp, signal);
+    } catch (error) {
+      if (signal.aborted && !(error instanceof DownloadError)) throw late;
+      throw error;
+    }
+  }
+
+  async function write(
+    body: NonNullable<Response["body"]>,
+    limit: number,
+    temp: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     let bytes = 0;
     await pipeline(
-      Readable.fromWeb(response.body as unknown as ReadableStream<Uint8Array>),
+      Readable.fromWeb(body as unknown as ReadableStream<Uint8Array>),
       async function* (source: AsyncIterable<Uint8Array>) {
         for await (const chunk of source) {
           bytes += chunk.length;
@@ -93,6 +118,7 @@ export function createTelegramFiles(opts: {
         }
       },
       createWriteStream(temp),
+      { signal },
     );
   }
 
