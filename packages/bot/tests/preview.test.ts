@@ -499,4 +499,24 @@ describe("a preview of a clip", () => {
       failure: { stage: "preview", code: "too_large" },
     });
   });
+
+  it("says how long a clip the limit takes, by the size that takes the least", async () => {
+    const t = await requested({ clip: true });
+    const refused = (size: "9:16" | "1:1", maxSec: number) => ({
+      pieceId: "p1",
+      size,
+      code: "media_error" as const,
+      message: `media "m1": the clip is 300 s long: a file of at most 51 MB takes ${maxSec} s of it`,
+      details: { mediaId: "m1", code: "too_large", maxSec },
+    });
+    t.renderer.failNext([refused("1:1", 250), refused("9:16", 146)]);
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.app.settled();
+    expect(now(t, t.card)).toMatchObject({ text: M.clipTooLong(1, 50, 146), buttons: [] });
+    // Rounded down to what an editor can cut to.
+    expect(M.clipTooLong(1, 50, 146)).toContain("دقيقتين و25 ثانية");
+    expect(M.clipTooLong(1, 50, 59)).toContain("55 ثانية");
+    expect(M.clipTooLong(1, 50, 4)).toContain("4 ثوانٍ");
+    expect(M.clipTooLong(1, 50, 0)).toBe(M.clipTooLong(1, 50));
+  });
 });

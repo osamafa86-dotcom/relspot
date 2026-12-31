@@ -118,6 +118,7 @@ describe("the settings of clips", () => {
       maxPixels: 7680 * 4320,
       patience: 600,
       parallel: 1,
+      minKbps: 2500,
     });
   });
 
@@ -153,6 +154,7 @@ describe("the settings of clips", () => {
       RELSPOT_VIDEO_THREADS: "5",
       RELSPOT_VIDEO_MAX_PIXELS: "8294400",
       RELSPOT_VIDEO_PATIENCE: "120",
+      RELSPOT_VIDEO_MIN_KBPS: "4000",
     }).video;
     expect(video).toMatchObject({
       scale: 2,
@@ -168,7 +170,10 @@ describe("the settings of clips", () => {
       threads: 5,
       maxPixels: 8294400,
       patience: 120,
+      minKbps: 4000,
     });
+    expect(cfg({}).video.minKbps).toBe(2500);
+    expect(() => cfg({ RELSPOT_VIDEO_MIN_KBPS: "0" })).toThrow(/RELSPOT_VIDEO_MIN_KBPS/);
   });
 
   it("refuses a value it cannot use, by the setting's name", () => {

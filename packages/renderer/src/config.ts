@@ -57,6 +57,11 @@ export interface VideoSettings {
   patience: number;
   /** How many clips are rendered at the same time. */
   parallel: number;
+  /**
+   * The least a picture of 1080x1920 is worth sending at, in kbit/s; other sizes by their
+   * pixels. A clip that a limit on its file would leave less is refused, not written.
+   */
+  minKbps: number;
 }
 
 export const X264_PRESETS = [
@@ -150,6 +155,7 @@ function videoSettings(env: Env, cores: number): VideoSettings {
     patience: integer(env, "RELSPOT_VIDEO_PATIENCE", 600, 1),
     // One clip already uses every core, and a 4K encode a good part of the memory.
     parallel: integer(env, "RELSPOT_VIDEO_PARALLEL", 1, 1, 16),
+    minKbps: integer(env, "RELSPOT_VIDEO_MIN_KBPS", 2500, 1, 1_000_000),
   };
   const loudness = text(env, "RELSPOT_AUDIO_LOUDNESS")?.toLowerCase();
   // The level the large platforms play at.

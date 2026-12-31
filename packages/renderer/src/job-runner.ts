@@ -23,7 +23,7 @@ import {
   renderImage,
   UnknownTemplateError,
 } from "./render-image.ts";
-import { renderVideo, renderVideoStill } from "./render-video.ts";
+import { renderVideo, renderVideoStill, tooLongFor } from "./render-video.ts";
 import { loadCatalog, type TemplateProblem } from "./templates.ts";
 import { Turns } from "./turns.ts";
 import { probeVideo } from "./video-probe.ts";
@@ -149,7 +149,15 @@ const mediaIdsOf = (piece: Piece) => [
 function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | "details"> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof MediaError) {
-    return { code: "media_error", message, details: { mediaId: error.mediaId, code: error.code } };
+    return {
+      code: "media_error",
+      message,
+      details: {
+        mediaId: error.mediaId,
+        code: error.code,
+        ...(error.maxSec === undefined ? {} : { maxSec: error.maxSec }),
+      },
+    };
   }
   if (error instanceof OverflowError) return { code: "overflow", message, details: error.issues };
   if (error instanceof MissingGlyphsError) return { code: "missing_glyphs", message, details: error.issues };
@@ -309,6 +317,19 @@ export async function renderJob(
       const outputs: JobOutput[] = [];
       const failures: JobFailure[] = [];
       if (clips.length === 1) {
+        const limit = opts.maxFileBytes;
+        if (limit !== undefined) {
+          // A clip too long for the limit is told so now, at the preview too: no size of
+          // the piece is drawn for a request that ends in a refusal.
+          for (const size of piece.sizes) {
+            const refused = tooLongFor(deps.config.video, media, size, limit);
+            if (refused) failures.push({ pieceId: piece.id, size, ...describeFailure(refused) });
+          }
+          if (failures.length > 0) {
+            step(stepsOf(piece));
+            return { outputs, failures };
+          }
+        }
         await (async () => {
           const request = { jobDir, template, piece, media, quality: opts.quality };
           const cancel = opts.signal ? { signal: opts.signal } : {};

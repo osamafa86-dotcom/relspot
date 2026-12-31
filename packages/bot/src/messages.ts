@@ -85,6 +85,21 @@ const person = (p: Person): string =>
 
 const numbered = (people: Person[]): string => people.map((p, i) => `${i + 1}. ${person(p)}`).join("\n");
 
+/** A length of time as an editor would say it, rounded down to five seconds from ten on: "دقيقتين و25 ثانية". */
+function span(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const total = whole >= 10 ? whole - (whole % 5) : whole;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  const counted = (n: number, one: string, two: string, few: string, many: string): string =>
+    n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+  const parts = [
+    ...(minutes > 0 ? [counted(minutes, "دقيقة", "دقيقتين", "دقائق", "دقيقة")] : []),
+    ...(rest > 0 ? [counted(rest, "ثانية واحدة", "ثانيتين", "ثوانٍ", "ثانية")] : []),
+  ];
+  return parts.join(" و");
+}
+
 export const M = {
   // ----- permissions
   notAllowed: "عذراً، هذا البوت خاص بفريق النشر. وصل طلبك إلى المسؤول، وسأخبرك عند السماح لك.",
@@ -285,8 +300,16 @@ export const M = {
   fileLimited: (limitMb: number): string =>
     `ملاحظة: ضُغط الفيديو ليبقى تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام، فجودته أقل مما يتيحه الأصل. يُرفع هذا الحد بتشغيل خادم Bot API محلي على السيرفر.`,
   /** No file under the limit can hold the clip at a quality worth sending. */
-  clipTooLong: (jobId: number, limitMb: number): string =>
-    `الطلب #${jobId}: المقطع أطول من أن يُخرَج في ملف تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام. أرسل مقطعاً أقصر مع النص.`,
+  /**
+   * No file under the limit can hold the clip at a quality worth sending. `maxSec` is the
+   * longest clip the limit takes, where the renderer said it.
+   */
+  clipTooLong: (jobId: number, limitMb: number, maxSec?: number): string =>
+    `الطلب #${jobId}: المقطع أطول من أن يُخرَج في ملف تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام. ${
+      maxSec !== undefined && maxSec >= 1
+        ? `أرسل مقطعاً لا يزيد طوله على ${span(maxSec)} مع النص.`
+        : "أرسل مقطعاً أقصر مع النص."
+    }`,
   delivering: (jobId: number): string => `الطلب #${jobId} · أرسل الملفات…`,
   delivered: (jobId: number, files: number): string => `✅ الطلب #${jobId} · سُلّم: ${fileCount(files)}`,
   /** Under one delivered file. `slide` counts from one, and is given for albums only. */

@@ -3,8 +3,9 @@ import path from "node:path";
 import { type Piece, SIZES, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
 import { captureOverlay, captureStillOverlay } from "./capture.ts";
-import { composeStill, composeVideo, type EncodeSettings } from "./compose.ts";
-import type { PreparedMedia, PreparedVideo } from "./media.ts";
+import { composeStill, composeVideo, type EncodeSettings, leastRate, rateUnder, tooLong } from "./compose.ts";
+import type { VideoSettings } from "./config.ts";
+import type { MediaError, PreparedMedia, PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
 import type { RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
@@ -53,6 +54,36 @@ function finalScale(deps: RenderDeps, video: PreparedVideo, place: VideoSlot): n
 const slug = (request: VideoRequest): string =>
   `${request.piece.id}-${SIZES[request.size].slug}-${request.quality}`;
 
+/** Whether a limit on the file leaves the picture of a final clip, at a multiple of its size, a rate worth sending. */
+function fits(
+  settings: VideoSettings,
+  video: PreparedVideo,
+  size: SizeId,
+  scale: number,
+  maxFileBytes: number,
+): boolean {
+  const least = leastRate(SIZES[size].width * scale, SIZES[size].height * scale, settings.minKbps);
+  const under = rateUnder(maxFileBytes, video.durationSec, video.hasAudio, settings.audioKbps, least);
+  return under.videoBps >= least;
+}
+
+/**
+ * Why the final clip of a piece cannot be written at this size under a limit on its file,
+ * if it cannot. It follows from the clip's length alone: it is known before a frame is
+ * drawn, and at the preview as well as at the final.
+ */
+export function tooLongFor(
+  settings: VideoSettings,
+  media: PreparedMedia[],
+  size: SizeId,
+  maxFileBytes: number,
+): MediaError | undefined {
+  const video = clipOf(media);
+  if (fits(settings, video, size, 1, maxFileBytes)) return undefined;
+  const least = leastRate(SIZES[size].width, SIZES[size].height, settings.minKbps);
+  return tooLong(video, video.durationSec, maxFileBytes, least);
+}
+
 /**
  * Renders one piece with a clip at one size: the design is drawn frame by frame and laid
  * over the footage. A final is written at the settings' quality, a preview small and fast.
@@ -66,6 +97,11 @@ export async function renderVideo(
   const settings = deps.config.video;
   const video = clipOf(input.media);
   const final = input.quality === "final";
+  if (input.maxFileBytes !== undefined) {
+    // A preview of a clip whose final cannot be written is of no use either.
+    const refused = tooLongFor(settings, input.media, input.size, input.maxFileBytes);
+    if (refused) throw refused;
+  }
   const stopIfCancelled = (): void => {
     if (input.signal?.aborted) throw new JobCancelledError();
   };
@@ -105,6 +141,14 @@ export async function renderVideo(
       // Whether the footage has the pixels for the larger size depends on its place in the page.
       const measured = await captureStillOverlay(deps, { ...common, scale: 1 });
       scale = finalScale(deps, video, measured.pageSlot);
+      // Twice the size needs four times the rate: where the limit has not that, the base size is written.
+      if (
+        scale > 1 &&
+        input.maxFileBytes !== undefined &&
+        !fits(settings, video, input.size, scale, input.maxFileBytes)
+      ) {
+        scale = 1;
+      }
     }
     const frames = await captureOverlay(deps, {
       ...common,
@@ -122,6 +166,7 @@ export async function renderVideo(
           preset: settings.preset,
           audioKbps: settings.audioKbps,
           threads: settings.threads,
+          minKbps: settings.minKbps,
           ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
         }
       : {
@@ -129,6 +174,7 @@ export async function renderVideo(
           preset: settings.previewPreset,
           audioKbps: PREVIEW_AUDIO_KBPS,
           threads: settings.threads,
+          minKbps: settings.minKbps,
         };
     const done = await composeVideo({
       video,

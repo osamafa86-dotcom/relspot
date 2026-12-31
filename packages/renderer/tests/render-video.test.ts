@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { loadRendererConfig } from "../src/config.ts";
 import { type JobResult, type RenderProgress, renderJob } from "../src/job-runner.ts";
+import { MediaError } from "../src/media.ts";
 import { createLocalRenderer } from "../src/port.ts";
 import { connectRenderer } from "../src/remote.ts";
 import type { RenderDeps } from "../src/render-image.ts";
@@ -133,6 +134,30 @@ describe("one clip at one size", () => {
     const done = await one(dir, deps, { maxFileBytes: 1_200_000 });
     expect(done.limited).toBe(true);
     expect((await probeOutput(done.out)).bytes).toBeLessThanOrEqual(1_200_000);
+  });
+
+  it("refuses a clip that is too long for the limit before a frame is drawn", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { noisy: true, seconds: 3 } });
+    const heard: number[] = [];
+    // 600 kB over three seconds leave 1.1 Mbit/s: 1080x1080 is worth 1.4 at the least.
+    const error = await one(dir, deps, {
+      maxFileBytes: 600_000,
+      onProgress: (part) => heard.push(part),
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MediaError);
+    expect(error).toMatchObject({ code: "too_large", mediaId: "v1", maxSec: 2 });
+    expect(heard).toEqual([]);
+    expect(existsSync(path.join(dir, "work"))).toBe(false);
+    expect(existsSync(path.join(dir, "output", "one.mp4"))).toBe(false);
+  });
+
+  it("writes the base size when the limit cannot take twice it", async () => {
+    const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
+    const dir = await makeJob(job([moving()]), { clip: { width: 3840, height: 2160, seconds: 1 } });
+    // 520 kB over one second leave 3 Mbit/s: enough for 1080x1080, not for 2160x2160.
+    const done = await one(dir, big, { maxFileBytes: 520_000 });
+    expect([done.width, done.height]).toEqual([1080, 1080]);
+    expect((await probeOutput(done.out)).bytes).toBeLessThanOrEqual(520_000);
   });
 
   it("writes a still with the design at rest over a frame of the clip", async () => {
@@ -346,6 +371,34 @@ describe("a job with a clip", () => {
         details: { mediaId: "v1", code: "corrupt" },
       }),
     ]);
+  });
+
+  it("refuses at the preview a clip whose finals the limit cannot take, and draws nothing", async () => {
+    const dir = await makeJob(job([moving({ sizes: ["9:16", "1:1"] })]), {
+      clip: { noisy: true, seconds: 3 },
+    });
+    const seen: RenderProgress[] = [];
+    // 1.05 MB over three seconds leave 2 Mbit/s: enough for 1080x1080, not for 1080x1920.
+    for (const quality of ["preview", "final"] as const) {
+      const result = await renderJob(deps, dir, {
+        quality,
+        maxFileBytes: 1_050_000,
+        onProgress: (p) => seen.push(p),
+      });
+      expect(result.ok).toBe(false);
+      expect(result.outputs).toEqual([]);
+      expect(result.failures).toEqual([
+        expect.objectContaining({
+          pieceId: "p1",
+          size: "9:16",
+          code: "media_error",
+          details: { mediaId: "v1", code: "too_large", maxSec: 2 },
+        }),
+      ]);
+      expect(readdirSync(path.join(dir, "output", quality))).toEqual(["result.json"]);
+    }
+    expect(seen.at(-1)).toEqual({ done: 2, total: 2 });
+    expect(existsSync(path.join(dir, "work"))).toBe(false);
   });
 
   it("holds every clip under the size limit it is given", async () => {

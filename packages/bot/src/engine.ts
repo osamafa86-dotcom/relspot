@@ -1304,7 +1304,7 @@ export class JobEngine {
         .filter((media) => media.kind === "video")
         .map((media) => media.mediaId),
     );
-    const found = failures.find((failure) => {
+    const refused = failures.filter((failure) => {
       const details = failure.details as { mediaId?: unknown; code?: unknown } | undefined;
       return (
         failure.code === "media_error" &&
@@ -1313,11 +1313,20 @@ export class JobEngine {
         clips.has(details.mediaId)
       );
     });
+    const found = refused[0];
     if (found === undefined) return undefined;
+    // The clip must fit every size that was asked for: the size that takes the least decides.
+    const lengths = refused
+      .map((failure) => (failure.details as { maxSec?: unknown }).maxSec)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
     return {
       kind: "failed",
       failure: { stage: "preview", code: "too_large", detail: found.message },
-      text: M.clipTooLong(job.id, this.#sendable().limitMb),
+      text: M.clipTooLong(
+        job.id,
+        this.#sendable().limitMb,
+        lengths.length > 0 ? Math.min(...lengths) : undefined,
+      ),
       retry: false,
     };
   }

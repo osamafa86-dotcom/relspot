@@ -17,14 +17,18 @@ export interface EncodeSettings {
   /** The loudness the sound is brought to, in LUFS. Left out, the sound stays as it came. */
   loudness?: number;
   threads: number;
+  /** The least a picture of 1080x1920 is worth sending at, in kbit/s: other sizes by their pixels. */
+  minKbps: number;
 }
 
 /** The blurred copy behind footage that is shown whole: `.rs-blur` of the templates' base.css. */
 const BACKDROP = { blur: 40, grow: 1.15, brightness: 0.75 };
 /** Sound is never made louder than this many dB: silence with a hum stays quiet. */
 const MOST_GAIN_DB = 20;
-/** Under this many bits a second a picture is not worth sending. */
-const LEAST_VIDEO_BPS = 200_000;
+/** Under this many bits a second no picture is worth sending, however small. */
+const LEAST_OF_ALL_BPS = 50_000;
+/** The picture the settings' least rate is said for. */
+const LEAST_RATE_PIXELS = 1080 * 1920;
 /** With less than this for the picture, the sound gives way too. */
 const TIGHT_VIDEO_BPS = 2_000_000;
 /** Part of a size limit that is left for the container and for the encoder's misses. */
@@ -282,6 +286,63 @@ async function loudnessFilter(
   ].join(":");
 }
 
+/** The least bits a second a picture of this size is worth sending at. */
+export function leastRate(width: number, height: number, minKbps: number): number {
+  return Math.max(LEAST_OF_ALL_BPS, Math.round((minKbps * 1000 * width * height) / LEAST_RATE_PIXELS));
+}
+
+/** The bits a file of at most `maxBytes` holds, with room left for the container. */
+const bitsUnder = (maxBytes: number): number => Math.floor(maxBytes * 8 * HEADROOM);
+
+/**
+ * What a limit on the file leaves for the picture of a clip, in bits a second. The sound
+ * gives way first: it is brought to 128 kbit/s where the picture would otherwise be tight
+ * or under `least`. `buffer` is how far the encoder may run ahead of its rate, in seconds.
+ */
+export function rateUnder(
+  maxBytes: number,
+  durationSec: number,
+  hasAudio: boolean,
+  audioKbps: number,
+  least: number,
+): { videoBps: number; audioKbps: number; buffer: number } {
+  // The encoder may run ahead of its rate by one buffer: the buffer counts as time.
+  const buffer = Math.min(1, durationSec / 4);
+  const left = (kbps: number): number =>
+    (bitsUnder(maxBytes) - (hasAudio ? kbps * 1000 * durationSec : 0)) / (durationSec + buffer);
+  let videoBps = left(audioKbps);
+  if (videoBps < Math.max(TIGHT_VIDEO_BPS, least) && audioKbps > 128) {
+    audioKbps = 128;
+    videoBps = left(audioKbps);
+  }
+  return { videoBps, audioKbps, buffer };
+}
+
+/** The whole seconds of clip a limit on the file takes with the picture at `least` bits a second. */
+export function longestUnder(maxBytes: number, hasAudio: boolean, least: number): number {
+  const sound = hasAudio ? 128_000 : 0;
+  const bits = bitsUnder(maxBytes);
+  const long = (bits - least) / (least + sound);
+  // Under four seconds the buffer is a quarter of the clip.
+  return Math.max(0, Math.floor(long >= 4 ? long : bits / (1.25 * least + sound)));
+}
+
+/** The refusal of a clip that a limit on the file cannot hold at a rate worth sending. */
+export function tooLong(
+  video: { id: string; hasAudio: boolean },
+  durationSec: number,
+  maxBytes: number,
+  least: number,
+): MediaError {
+  const maxSec = longestUnder(maxBytes, video.hasAudio, least);
+  return new MediaError(
+    "too_large",
+    video.id,
+    `the clip is ${Math.round(durationSec)} s long: a file of at most ${Math.floor(maxBytes / 1e6)} MB takes ${maxSec} s of it with the picture at the least it is worth sending at, ${Math.round(least / 1000)} kbit/s (RELSPOT_VIDEO_MIN_KBPS)`,
+    { maxSec },
+  );
+}
+
 /**
  * Lays the design over the footage and encodes the clip: H.264 at the settings' quality with
  * the index in front, AAC sound brought to the settings' loudness. With `maxBytes` the encode
@@ -329,26 +390,11 @@ export async function composeVideo(input: {
   let audioKbps = settings.audioKbps;
   let maxrate: number | undefined;
   let buffer = 0;
+  const least = leastRate(even(frames.width), even(frames.height), settings.minKbps);
   if (input.maxBytes !== undefined) {
-    // The encoder may run ahead of its rate by one buffer: the buffer counts as time.
-    buffer = Math.min(1, durationSec / 4);
-    const left = (kbps: number): number =>
-      Math.floor(
-        (input.maxBytes as number) * 8 * HEADROOM - (video.hasAudio ? kbps * 1000 * durationSec : 0),
-      ) /
-      (durationSec + buffer);
-    maxrate = left(audioKbps);
-    if (maxrate < TIGHT_VIDEO_BPS && audioKbps > 128) {
-      audioKbps = 128;
-      maxrate = left(audioKbps);
-    }
-    if (maxrate < LEAST_VIDEO_BPS) {
-      throw new MediaError(
-        "too_large",
-        video.id,
-        `the clip is ${Math.round(durationSec)} s long: a file of at most ${Math.floor(input.maxBytes / 1e6)} MB leaves its picture under ${LEAST_VIDEO_BPS / 1000} kbit/s`,
-      );
-    }
+    const under = rateUnder(input.maxBytes, durationSec, video.hasAudio, audioKbps, least);
+    if (under.videoBps < least) throw tooLong(video, durationSec, input.maxBytes, least);
+    ({ videoBps: maxrate, audioKbps, buffer } = under);
   }
 
   let audio: string | undefined;
@@ -468,10 +514,7 @@ export async function composeVideo(input: {
     let bytes = (await stat(partial)).size;
     if (input.maxBytes !== undefined && maxrate !== undefined && bytes > input.maxBytes) {
       // The encoder overran its rate. Once more, lower by as much as it overran.
-      maxrate = Math.max(
-        LEAST_VIDEO_BPS / 2,
-        Math.min(maxrate, MOST_RATE_BPS) * (input.maxBytes / bytes) * 0.92,
-      );
+      maxrate = Math.max(least / 2, Math.min(maxrate, MOST_RATE_BPS) * (input.maxBytes / bytes) * 0.92);
       await encode(maxrate);
       bytes = (await stat(partial)).size;
       if (bytes > input.maxBytes) {

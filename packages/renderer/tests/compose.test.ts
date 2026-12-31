@@ -7,7 +7,16 @@ import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { captureOverlay, frameFile, type OverlayFrames } from "../src/capture.ts";
-import { composeStill, composeVideo, type EncodeSettings, filterGraph, h264Level } from "../src/compose.ts";
+import {
+  composeStill,
+  composeVideo,
+  type EncodeSettings,
+  filterGraph,
+  h264Level,
+  leastRate,
+  longestUnder,
+  rateUnder,
+} from "../src/compose.ts";
 import { MediaError, type PreparedVideo } from "../src/media.ts";
 import type { VideoSlot } from "../src/page.ts";
 import type { RenderDeps } from "../src/render-image.ts";
@@ -17,7 +26,14 @@ import { makeDeps } from "./helpers/deps.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const run = promisify(execFile);
-const settings: EncodeSettings = { crf: 16, preset: "ultrafast", audioKbps: 256, loudness: -14, threads: 4 };
+const settings: EncodeSettings = {
+  crf: 16,
+  preset: "ultrafast",
+  audioKbps: 256,
+  loudness: -14,
+  threads: 4,
+  minKbps: 2500,
+};
 const piece: Piece = {
   id: "p1",
   templateId: "moving",
@@ -373,6 +389,55 @@ describe("a limit on the file's size", () => {
     expect(h264Level(3840, 2160, at(60))).toBe("5.2");
     expect(h264Level(7680, 4320, at(60))).toBe("6.1");
     expect(h264Level(16_000, 9000, at(60))).toBeUndefined();
+  });
+
+  it("knows the least a picture is worth sending at, by its size", () => {
+    expect(leastRate(1080, 1920, 2500)).toBe(2_500_000);
+    expect(leastRate(1920, 1080, 2500)).toBe(2_500_000);
+    expect(leastRate(1080, 1080, 2500)).toBe(1_406_250);
+    expect(leastRate(540, 960, 2500)).toBe(625_000);
+    expect(leastRate(2160, 3840, 2500)).toBe(10_000_000);
+    // Never nothing, however small the picture or the setting.
+    expect(leastRate(64, 64, 1)).toBe(50_000);
+  });
+
+  it("knows what a limit leaves for the picture, and lets the sound give way first", () => {
+    // What Telegram's cloud takes from a bot.
+    const cloud = 49 * 1024 * 1024;
+    const short = rateUnder(cloud, 20, true, 256, 2_500_000);
+    expect(short.audioKbps).toBe(256);
+    expect(short.videoBps).toBeGreaterThan(15_000_000);
+    // 256 kbit/s of sound would leave the picture of 140 seconds under its least.
+    const long = rateUnder(cloud, 140, true, 256, 2_500_000);
+    expect(long.audioKbps).toBe(128);
+    expect(long.videoBps).toBeGreaterThan(2_500_000);
+    expect(rateUnder(cloud, 200, true, 256, 2_500_000).videoBps).toBeLessThan(2_500_000);
+  });
+
+  it("knows the longest clip a limit takes", () => {
+    const cloud = 49 * 1024 * 1024;
+    expect(longestUnder(cloud, true, 2_500_000)).toBe(146);
+    expect(rateUnder(cloud, 146, true, 256, 2_500_000).videoBps).toBeGreaterThanOrEqual(2_500_000);
+    expect(rateUnder(cloud, 147, true, 256, 2_500_000).videoBps).toBeLessThan(2_500_000);
+    expect(longestUnder(cloud, false, 2_500_000)).toBe(153);
+    expect(longestUnder(cloud, true, 1_406_250)).toBe(250);
+    // Under four seconds the encoder's buffer is a quarter of the clip.
+    expect(longestUnder(1_050_000, true, 2_500_000)).toBe(2);
+    expect(longestUnder(100_000, true, 2_500_000)).toBe(0);
+  });
+
+  it("refuses a limit that leaves the picture less than it is worth sending at", async () => {
+    // 1080x1080 is worth 1.4 Mbit/s at the least; 600 kB over four seconds leave 0.8.
+    const error = await compose(noisy, noise, { maxBytes: 600_000 }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MediaError);
+    expect(error).toMatchObject({ code: "too_large", mediaId: "m1", maxSec: 2 });
+    // A machine that is set to send less takes it.
+    const low = await compose(noisy, noise, {
+      maxBytes: 600_000,
+      settings: { ...settings, minKbps: 300 },
+    });
+    expect(low.bytes).toBeLessThanOrEqual(600_000);
+    expect(low.limited).toBe(true);
   });
 
   it("refuses a limit that leaves the picture nothing", async () => {

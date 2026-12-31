@@ -59,11 +59,14 @@ export type MediaErrorCode = "outside" | "missing" | "corrupt" | "unsupported" |
 export class MediaError extends Error {
   code: MediaErrorCode;
   mediaId: string;
-  constructor(code: MediaErrorCode, mediaId: string, reason: string) {
+  /** For a clip that is too long for a limit on its file: the whole seconds of it the limit takes. */
+  maxSec?: number;
+  constructor(code: MediaErrorCode, mediaId: string, reason: string, more: { maxSec?: number } = {}) {
     super(`media "${mediaId}": ${reason}`);
     this.name = "MediaError";
     this.code = code;
     this.mediaId = mediaId;
+    if (more.maxSec !== undefined) this.maxSec = more.maxSec;
   }
 }
 
