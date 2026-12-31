@@ -25,6 +25,7 @@ const SECRETS: [string, string, string][] = [
   ["RELSPOT_TELEGRAM_API_HASH", "TELEGRAM_API_HASH", "MARKERhash0123456789abcdef"],
   ["RELSPOT_S3_ACCESS_KEY_ID", "RELSPOT_S3_ACCESS_KEY_ID", "MARKERACCESSKEYID"],
   ["RELSPOT_S3_SECRET_ACCESS_KEY", "RELSPOT_S3_SECRET_ACCESS_KEY", "MARKER/secret+of/the=channel"],
+  ["RELSPOT_ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", "MARKER-voice-key-of-the-channel"],
 ];
 const CHANNEL = Object.fromEntries(SECRETS.map(([from, , value]) => [from, value]));
 
@@ -125,7 +126,7 @@ describe("settings.sh", () => {
     expect(ran.out).toContain("set from the environment: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain("secrets in the file: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain(
-      "not in the file: ANTHROPIC_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY",
+      "not in the file: ANTHROPIC_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY",
     );
     for (const value of [...Object.values(some), "777000111222", "gemini"])
       expect(ran.out).not.toContain(value);
@@ -246,6 +247,32 @@ describe("settings.sh", () => {
     ]);
   });
 
+  it("takes the conversation's and the voice's settings by name and value, and the voice key from the channel alone", async () => {
+    const w = world();
+    const plain = [
+      "RELSPOT_CHAT=on",
+      "RELSPOT_MODEL_CHAT=claude-opus-5-6",
+      "RELSPOT_EFFORT_CHAT=medium",
+      "RELSPOT_CHAT_ROUNDS=4",
+      "RELSPOT_CHAT_MEMORY=12",
+      "RELSPOT_CHAT_TIMEOUT_MS=60000",
+      "RELSPOT_CHAT_WAIT_SECONDS=120",
+      "RELSPOT_VOICE_MODEL=scribe_v3",
+      "RELSPOT_VOICE_MAX_SECONDS=300",
+      "RELSPOT_VOICE_TIMEOUT_MS=120000",
+      "RELSPOT_ELEVENLABS_BASE_URL=https://api.elevenlabs.io",
+    ];
+    const key = CHANNEL.RELSPOT_ELEVENLABS_API_KEY as string;
+    const ran = await w.run(plain, { RELSPOT_ELEVENLABS_API_KEY: key });
+
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain(`set: ${plain.map((line) => line.split("=")[0]).join(" ")}`);
+    expect(ran.out).toContain("set from the environment: ELEVENLABS_API_KEY");
+    expect(ran.out).toContain("secrets in the file: ELEVENLABS_API_KEY");
+    expect(ran.out).not.toContain(key);
+    expect(w.lines()).toEqual([...plain, `ELEVENLABS_API_KEY=${key}`]);
+  });
+
   it("refuses a secret on the command line, without repeating it, and changes nothing", async () => {
     const w = world();
     w.start("RELSPOT_TIME_ZONE=Asia/Riyadh\n");
@@ -256,6 +283,7 @@ describe("settings.sh", () => {
       "RELSPOT_S3_ACCESS_KEY_ID",
       "TELEGRAM_API_ID",
       "TELEGRAM_API_HASH",
+      "ELEVENLABS_API_KEY",
       // A name this script has never heard of is still taken for what it says it is.
       "SOME_SERVICE_PASSWORD",
       "ANTHROPIC_AUTH_TOKEN",

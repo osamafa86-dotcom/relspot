@@ -9,6 +9,7 @@ import { loadBotConfig } from "../src/config.ts";
 import { buildJobSpec } from "../src/draft.ts";
 import { createLocalRenderer } from "../src/renderer-port.ts";
 import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
+import { approvesByWord } from "./helpers/live-chat.ts";
 import { designsANewStyle } from "./helpers/live-designer.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
@@ -83,6 +84,11 @@ describe.skipIf(!live)("Claude, for real", () => {
       expect(text.trim(), platform.id).not.toBe("");
       expect(platform.count(text), platform.id).toBeLessThanOrEqual(platform.maxChars);
     }
+  });
+
+  it("takes «اعتمد» at a preview for the approval of that request", { timeout: 180_000 }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await approvesByWord(claude));
   });
 
   // The designer on the model in use: what it took is printed, request by request.

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { loadBotConfig } from "../../packages/bot/src/config.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file: string): string => readFileSync(path.join(root, file), "utf8");
@@ -249,6 +250,58 @@ describe("the stack's files", () => {
     for (const [name, value] of example) {
       if (SECRET.test(name)) expect(value, name).toBe("");
     }
+  });
+
+  it("the conversation's and the voice's settings are offered with the defaults the code has, and reach the bot alone", () => {
+    const defaults: Record<string, string> = {
+      RELSPOT_CHAT: "on",
+      RELSPOT_MODEL_CHAT: "claude-opus-5-6",
+      RELSPOT_EFFORT_CHAT: "medium",
+      RELSPOT_CHAT_ROUNDS: "4",
+      RELSPOT_CHAT_MEMORY: "12",
+      RELSPOT_CHAT_TIMEOUT_MS: "60000",
+      RELSPOT_CHAT_WAIT_SECONDS: "120",
+      RELSPOT_VOICE_MODEL: "scribe_v3",
+      RELSPOT_VOICE_MAX_SECONDS: "300",
+      RELSPOT_VOICE_TIMEOUT_MS: "120000",
+      RELSPOT_ELEVENLABS_BASE_URL: "https://api.elevenlabs.io",
+    };
+    for (const [name, value] of Object.entries(defaults)) expect(example.get(name), name).toBe(value);
+    const config = loadBotConfig(
+      { RELSPOT_BOT_TOKEN: "1:x", RELSPOT_ADMIN_IDS: "1" },
+      { renderConcurrency: 1 },
+    );
+    expect({
+      RELSPOT_CHAT: config.chat.enabled ? "on" : "off",
+      RELSPOT_MODEL_CHAT: config.claude.models.chat,
+      RELSPOT_EFFORT_CHAT: config.claude.effort.chat,
+      RELSPOT_CHAT_ROUNDS: String(config.chat.rounds),
+      RELSPOT_CHAT_MEMORY: String(config.chat.memory),
+      RELSPOT_CHAT_TIMEOUT_MS: String(config.chat.timeoutMs),
+      RELSPOT_CHAT_WAIT_SECONDS: String(config.chat.waitMs / 1000),
+      RELSPOT_VOICE_MODEL: config.voice.model,
+      RELSPOT_VOICE_MAX_SECONDS: String(config.voice.maxSeconds),
+      RELSPOT_VOICE_TIMEOUT_MS: String(config.voice.timeoutMs),
+      RELSPOT_ELEVENLABS_BASE_URL: config.voice.baseUrl,
+    }).toEqual(defaults);
+    expect(example.get("ELEVENLABS_API_KEY")).toBe("");
+
+    // The bot reads the settings file whole; the renderer is handed its own settings by name.
+    expect(bot.env_file).toEqual(["${RELSPOT_ENV_FILE:?RELSPOT_ENV_FILE is not set}"]);
+    expect(renderer.env_file).toBeUndefined();
+    expect(
+      Object.keys(renderer.environment ?? {}).filter((name) => /CHAT|VOICE|ELEVENLABS/.test(name)),
+    ).toEqual([]);
+    // The README's table of the bot's settings names each of them with the same default.
+    const readme = read("README.md").split("\n");
+    for (const [name, value] of Object.entries(defaults)) {
+      const row = readme.find((line) => line.startsWith(`| \`${name}\``));
+      expect(row, `${name} in the README`).toBeDefined();
+      expect(row, `${name} in the README`).toContain(`\`${value}\``);
+    }
+    expect(readme.find((line) => line.startsWith("| `ELEVENLABS_API_KEY`"))).toMatch(/\*\*سرّ\*\*/);
+    // The channel hands the voice key over under its own name, as it does every secret.
+    expect(read("deploy/settings.sh")).toContain('"RELSPOT_ELEVENLABS_API_KEY ELEVENLABS_API_KEY"');
   });
 
   it("the settings the stack fixes are not offered in the example", () => {

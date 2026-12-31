@@ -21,7 +21,13 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { type Ran, run } from "../deploy/smoke/run.ts";
-import { type Person, type Sent, type Standins, standins } from "../deploy/smoke/standins.ts";
+import {
+  type ClaudeRequest,
+  type Person,
+  type Sent,
+  type Standins,
+  standins,
+} from "../deploy/smoke/standins.ts";
 import { SCHEMA_VERSION as SCHEMA_NOW } from "../packages/bot/src/store/schema.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -61,6 +67,36 @@ const NEWS_DRAFT = draft(
   ],
 );
 const FRAME_DRAFT = draft("frame", ["1:1"], []);
+
+/** What the editor types at a preview, and what the stand-in model says back. */
+const SENTENCE = "اعتمد هذا التصميم";
+const APPROVED = "اعتمدته. الملفات النهائية في الطريق إليك.";
+/**
+ * An answer that is not a conversation's answer. The bot then handles a typed message by
+ * its place alone, as it did before it could be talked to: a description after [نمط جديد]
+ * is that style's description, a name after [حفظ النمط كقالب] is the template's name.
+ */
+const OUT_OF_SHAPE = {};
+
+/** The state the bot gave the model with a message: the JSON under its heading. */
+function stateIn(request: ClaudeRequest): { requests?: { id: number; can: string[] }[] } {
+  const content = (request.body.messages as { content: { text?: string }[] }[])[0]?.content ?? [];
+  const text = content.map((block) => block.text ?? "").join("\n");
+  const from = text.indexOf("## The state\n\n");
+  const to = text.indexOf("\n\n## The conversation so far");
+  if (from < 0 || to < 0) return {};
+  return JSON.parse(text.slice(from + "## The state\n\n".length, to)) as ReturnType<typeof stateIn>;
+}
+
+/** The stand-in model reads the state as a model would: it approves the request that can be approved. */
+function approves(request: ClaudeRequest): unknown {
+  const ready = (stateIn(request).requests ?? []).filter((entry) => entry.can.includes("approve"));
+  const [only] = ready;
+  if (ready.length !== 1 || only === undefined) {
+    return { reply: `${ready.length} requests can be approved`, actions: [] };
+  }
+  return { reply: APPROVED, actions: [{ do: "approve", jobId: only.id, text: null, templateId: null }] };
+}
 const ONE_NEWS_DRAFT = draft("news", ["1:1"], NEWS_DRAFT.fields);
 
 /** What marks the style the stand-in designs: a frame in a colour no template of the team has. */
@@ -421,6 +457,7 @@ async function main(): Promise<void> {
   ok(`the admin was told: ${hello.text}`);
 
   title("A picture with a caption becomes final files");
+  s.answer("chat", OUT_OF_SHAPE);
   s.answer("understand", NEWS_DRAFT);
   s.answer("texts", {
     texts: [
@@ -463,6 +500,34 @@ async function main(): Promise<void> {
     }
     ok(`all four quarters are in the preview: ${seen.join(", ")}`);
   }
+
+  title("A typed sentence approves the request");
+  s.answer("chat", approves);
+  const typed = s.sent.length;
+  s.text(admin, SENTENCE);
+  const approvedFile = await s.until(
+    "the final file of the request that a sentence approved",
+    (sent) =>
+      sent
+        .slice(typed)
+        .flatMap((m) => m.files)
+        .find((file) => file.kind === "document"),
+    300_000,
+  );
+  const whole = await sharp(approvedFile.bytes).metadata();
+  const approvedShape = `${approvedFile.name} ${whole.format} ${whole.width}x${whole.height}`;
+  if (approvedShape !== "relspot-2-p1-1x1.jpg jpeg 2160x2160") fail(`the final file is: ${approvedShape}`);
+  ok(`"${SENTENCE}" was typed, no button was pressed, and the final file came: ${approvedShape}`);
+  await s.waitFor("the model's own words", (m) => m.chatId === admin.id && m.text === APPROVED, 120_000);
+  const turns = s.asked.filter((request) => request.step === "chat");
+  if (turns.length !== 1) fail(`the model was asked ${turns.length} times about one sentence`);
+  const given = JSON.stringify(turns[0]?.body.messages);
+  if (!given.includes(SENTENCE)) fail("the model was not given the sentence that was typed");
+  ok(
+    "the model was asked once, with the sentence and the chat's state, and its reply came after the approval",
+  );
+  // From here on the stand-in model answers nothing a conversation can use.
+  s.answer("chat", OUT_OF_SHAPE);
 
   title("A clip with a caption comes back moving, then as a video file");
   s.answer("understand", FRAME_DRAFT);

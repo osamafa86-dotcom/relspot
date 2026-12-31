@@ -34,7 +34,8 @@ describe("the runbook", () => {
     const taken = [...help.stdout.matchAll(/^ {2}(RELSPOT_[A-Z0-9_]+) +[A-Z0-9_]+$/gm)].map((m) => m[1]);
     const handed = [...runbook.matchAll(/^([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}$/gm)];
 
-    expect(taken).toHaveLength(7);
+    expect(taken).toHaveLength(8);
+    expect(taken).toContain("RELSPOT_ELEVENLABS_API_KEY");
     expect(handed.map((m) => m[1])).toEqual(taken);
     for (const [, name, secret] of handed) expect(secret).toBe(name);
   });
@@ -46,11 +47,66 @@ describe("the runbook", () => {
       ...OF_THE_KIT,
     ]);
     const named = new Set(
-      [...runbook.matchAll(/\b((?:RELSPOT|TELEGRAM|ANTHROPIC|GEMINI)_[A-Z0-9_]+)\b/g)].map((m) => m[1]),
+      [...runbook.matchAll(/\b((?:RELSPOT|TELEGRAM|ANTHROPIC|GEMINI|ELEVENLABS)_[A-Z0-9_]+)\b/g)].map(
+        (m) => m[1],
+      ),
     );
 
     expect(named.size).toBeGreaterThan(20);
     expect([...named].filter((name) => !known.has(name as string))).toEqual([]);
+  });
+
+  it("has a section on the conversation: what it needs, how the voice key gets there, and a trial list", () => {
+    const from = runbook.indexOf("\n## 13. المحادثة الحرة والرسائل الصوتية\n");
+    expect(from).toBeGreaterThan(0);
+    const section = runbook.slice(from + 1, runbook.indexOf("\n## 14. ", from));
+    // Every setting of the conversation and of voice is named with its default.
+    const defaults: Record<string, string> = {
+      RELSPOT_CHAT: "on",
+      RELSPOT_MODEL_CHAT: "claude-opus-5-6",
+      RELSPOT_EFFORT_CHAT: "medium",
+      RELSPOT_CHAT_ROUNDS: "4",
+      RELSPOT_CHAT_MEMORY: "12",
+      RELSPOT_CHAT_TIMEOUT_MS: "60000",
+      RELSPOT_CHAT_WAIT_SECONDS: "120",
+      RELSPOT_VOICE_MODEL: "scribe_v3",
+      RELSPOT_VOICE_MAX_SECONDS: "300",
+      RELSPOT_VOICE_TIMEOUT_MS: "120000",
+      RELSPOT_ELEVENLABS_BASE_URL: "https://api.elevenlabs.io",
+    };
+    for (const [name, value] of Object.entries(defaults)) {
+      const row = section.split("\n").find((line) => line.startsWith(`| \`${name}\``));
+      expect(row, name).toBeDefined();
+      expect(row, name).toContain(`\`${value}\``);
+    }
+    // The key is a secret of the channel, written by settings.sh and tried by the doctor.
+    expect(section).toContain("RELSPOT_ELEVENLABS_API_KEY");
+    expect(section).toContain("ELEVENLABS_API_KEY");
+    expect(section).toContain("doctor --live");
+    expect(section).toMatch(/^ok {3}conversation {2}/m);
+    expect(section).toMatch(/^ok {3}voice live {4}/m);
+    // Turning the conversation off is one setting.
+    expect(section).toContain("RELSPOT_CHAT=off");
+
+    const trial = section.slice(section.indexOf("**قائمة التجربة**"));
+    const rows = trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line));
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    // Typed sentences, a voice message, and what must not happen.
+    expect(trial).toMatch(/رسالة صوتية/);
+    expect(trial).toMatch(/اعتمد/);
+    expect(trial).toMatch(/زميل/);
+  });
+
+  it("numbers its sections in order, and refers to none that is not there", () => {
+    const numbers = [...runbook.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]));
+    expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+    expect(numbers.length).toBe(16);
+    const referred = [...runbook.matchAll(/القسم (\d+)/g)].map((m) => Number(m[1]));
+    for (const number of referred) expect(numbers).toContain(number);
+    // The run channel's task and the shared machine moved down by one.
+    expect(runbook).toMatch(/^## 14\. تجربة أولى على جهاز مشترك$/m);
+    expect(runbook).toMatch(/^## 15\. مهمة قناة التشغيل$/m);
+    expect(runbook).toContain("نص مهمة التثبيت في القسم 15");
   });
 
   it("uses no command the deploy script does not have", () => {

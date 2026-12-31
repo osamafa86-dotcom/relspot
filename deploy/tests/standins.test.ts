@@ -171,7 +171,7 @@ describe("the stand-in for Telegram", () => {
 });
 
 describe("the stand-in for Claude", () => {
-  it("tells the three steps apart by the output they ask for, and answers each as told", async () => {
+  it("tells the steps apart by the output they ask for, and answers each as told", async () => {
     const { s, root } = await setup();
     const client = new Anthropic({ apiKey: "test-key", baseURL: root, maxRetries: 0 });
     const ask = (properties: Record<string, unknown>) =>
@@ -201,11 +201,15 @@ describe("the stand-in for Claude", () => {
     expect(said(await ask({ outcome: {}, fields: {} }))).toEqual({ outcome: "proposal", nth: 1 });
     expect(said(await ask({ outcome: {}, designerBrief: {} }))).toEqual({ outcome: "needs_designer" });
     expect(said(await ask({ texts: {} }))).toEqual({ texts: [] });
+    // A conversation's answer is a reply and actions: no other step has both.
+    s.answer("chat", (request) => ({ reply: `جواب ${request.nth}`, actions: [] }));
+    expect(said(await ask({ reply: {}, actions: {} }))).toEqual({ reply: "جواب 0", actions: [] });
     expect(s.asked.map((request) => [request.step, request.nth])).toEqual([
       ["understand", 0],
       ["understand", 1],
       ["edit", 0],
       ["texts", 0],
+      ["chat", 0],
     ]);
 
     expect((await client.models.retrieve("claude-opus-5-6")).id).toBe("claude-opus-5-6");

@@ -61,10 +61,11 @@ jobs:
       - name: Test
         run: npm test
         env:
-          # The live Claude and Gemini tests run only on pushes to this repository, and only
+          # The live Claude, Gemini and speech-to-text tests run only on pushes to this repository, and only
           # when the secret exists. A pull request, from a fork or not, gets an empty key and skips them.
           ANTHROPIC_API_KEY: ${{ github.event_name == 'push' && secrets.ANTHROPIC_API_KEY || '' }}
           GEMINI_API_KEY: ${{ github.event_name == 'push' && secrets.GEMINI_API_KEY || '' }}
+          ELEVENLABS_API_KEY: ${{ github.event_name == 'push' && secrets.ELEVENLABS_API_KEY || '' }}
           RELSPOT_TEST_S3_ENDPOINT: http://127.0.0.1:7070
           RELSPOT_TEST_S3_ACCESS_KEY_ID: relspot-test
           RELSPOT_TEST_S3_SECRET_ACCESS_KEY: relspot-test-secret-of-no-real-store

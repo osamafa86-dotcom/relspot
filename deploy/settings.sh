@@ -16,6 +16,7 @@ secrets=(
   "RELSPOT_TELEGRAM_API_HASH TELEGRAM_API_HASH"
   "RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_ACCESS_KEY_ID"
   "RELSPOT_S3_SECRET_ACCESS_KEY RELSPOT_S3_SECRET_ACCESS_KEY"
+  "RELSPOT_ELEVENLABS_API_KEY ELEVENLABS_API_KEY"
 )
 
 say() { printf '%s\n' "$*"; }
@@ -38,6 +39,7 @@ One that is not there, or is empty, stays in the file as it is:
   RELSPOT_TELEGRAM_API_HASH     TELEGRAM_API_HASH
   RELSPOT_S3_ACCESS_KEY_ID      RELSPOT_S3_ACCESS_KEY_ID
   RELSPOT_S3_SECRET_ACCESS_KEY  RELSPOT_S3_SECRET_ACCESS_KEY
+  RELSPOT_ELEVENLABS_API_KEY    ELEVENLABS_API_KEY
 
 The file is made if it is not there, and can be read by its owner alone afterwards. Every
 other line of it stays as it is. A value may hold letters, digits and _ . , : / @ % + = -

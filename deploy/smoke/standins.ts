@@ -35,7 +35,7 @@ export interface Sent {
   deleted: boolean;
 }
 
-export type ClaudeStep = "understand" | "edit" | "texts" | "design";
+export type ClaudeStep = "understand" | "edit" | "texts" | "design" | "chat";
 
 /** One request to the Messages API: the step it is, and how many of that step came before it. */
 export interface ClaudeRequest {
@@ -439,8 +439,9 @@ export async function standins(opts: { token: string; host?: string; port?: numb
       ?.format;
     const properties = Object.keys(format?.schema?.properties ?? {});
     if (properties.includes("texts")) return "texts";
-    // Only the designer writes files.
+    // Only the designer writes files, and only a conversation answers with actions.
     if (properties.includes("files")) return "design";
+    if (properties.includes("actions")) return "chat";
     return properties.includes("designerBrief") ? "edit" : "understand";
   };
 
