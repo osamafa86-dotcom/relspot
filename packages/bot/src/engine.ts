@@ -1379,19 +1379,29 @@ export class JobEngine {
     this.#deps.store.clearAwaiting(jobId);
   }
 
-  /** The bot is out of this group: what is unfinished there is called off, and nobody can be told. */
-  leftChat(chatId: number): number[] {
+  /**
+   * The bot was put out of this group, or a link there was taken back: what is unfinished where
+   * no link holds any more is called off. Gives the numbers of those requests; whoever can
+   * still be told is told by the caller.
+   */
+  unserved(chatId: number): number[] {
     const { store, clock } = this.#deps;
-    const event = { actor: "bot", now: clock.now(), note: "the bot is out of the group" };
+    const event = { actor: "bot", now: clock.now(), note: "the bot no longer serves this place" };
     return store
       .listJobs({ chatId, states: CANCELLABLE })
+      .filter((job) => store.groupOf(job) === undefined)
       .filter((job) => store.moveJob(job.id, CANCELLABLE, "cancelled", event))
       .map((job) => {
         this.#letGo(job.id);
-        this.#styleAsks.get(job.id)?.cancel();
-        this.#styleAsks.delete(job.id);
+        this.#forgetStyleAsk(job.id);
         return job.id;
       });
+  }
+
+  /** Lets go of the question for a style without touching its message, which is out of reach. */
+  #forgetStyleAsk(jobId: number): void {
+    this.#styleAsks.get(jobId)?.cancel();
+    this.#styleAsks.delete(jobId);
   }
 
   /**
@@ -1402,6 +1412,8 @@ export class JobEngine {
   async movedChat(from: number, to: number): Promise<void> {
     const { store, log } = this.#deps;
     const open = store.moveChat(from, to);
+    // The number of a question's message means another message in the new chat.
+    for (const jobId of open) this.#forgetStyleAsk(jobId);
     if (open.length > 0) log.info("the requests of a group went to its new number", { from, to, jobs: open });
     await Promise.all(
       open.map((jobId) =>
@@ -1805,6 +1817,13 @@ export class JobEngine {
       // One question is allowed. A second one is refused like any other bad draft.
       if (draft.outcome === "question" && draft.question !== null && exchange === undefined) {
         return { kind: "question", question: draft.question };
+      }
+      if (pinnedTemplateId !== undefined && draft.templateId !== pinnedTemplateId) {
+        // Chosen by a person, or by the group's link: what a text asks for does not change it.
+        problems = [
+          `the template must be "${pinnedTemplateId}", which was chosen, not "${draft.templateId}"`,
+        ];
+        continue;
       }
       const built = buildJobSpec(draft, items, catalog, { sizes: config.defaultSizes });
       if (built.ok && manifest !== undefined) return { kind: "proposal", draft, spec: built.spec, manifest };

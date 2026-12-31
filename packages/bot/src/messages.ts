@@ -145,10 +145,15 @@ export const M = {
 
   // ----- receiving a request
   /** `inGroup`: a colleague can give the text too, by a reply. */
-  sendText: (jobId: number, inGroup = false): string =>
-    inGroup
-      ? `استلمت المادة للطلب #${jobId}. أرسل نص الخبر الآن لأبدأ، أو ليردّ به أي زميل على هذه الرسالة.`
-      : `استلمت المادة للطلب #${jobId}. أرسل نص الخبر الآن لأبدأ.`,
+  /** `by`: who may give it. "reply": the sender hides, and only a reply shows what the text is for. */
+  sendText: (jobId: number, by: "sender" | "anyone" | "reply" = "sender"): string =>
+    `استلمت المادة للطلب #${jobId}. ${
+      {
+        sender: "أرسل نص الخبر الآن لأبدأ.",
+        anyone: "أرسل نص الخبر الآن لأبدأ، أو ليردّ به أي زميل على هذه الرسالة.",
+        reply: "ليردّ أحدكم على هذه الرسالة بنص الخبر لأبدأ.",
+      }[by]
+    }`,
   sendMedia: "لا مادة تنتظر نصاً. أرسل الصورة أو المقطع ومعه نص الخبر، أو أرسل المادة ثم النص بعدها.",
   tooMany: (max: number): string => `يتسع الطلب الواحد لـ ${max} مواد (صور أو مقاطع)، فلم تُضف هذه المادة.`,
   lateMedia: (jobId: number): string =>
@@ -193,8 +198,8 @@ export const M = {
   someone: "أحد الأعضاء",
   /** Who writes when an administrator of a group hides who they are. */
   hiddenAdmin: "مشرف الجروب",
-  /** Asks one person of a group for their words. */
-  toPerson: (name: string, text: string): string => `${name}، ${text}`,
+  /** Asks one person of a group for their words: by a reply, which is told from talk for sure. */
+  toPerson: (name: string, text: string): string => `${name}، ردًّا على هذه الرسالة: ${text}`,
   stale: "هذا الزر لم يعد صالحاً.",
   notYours: "هذا الطلب لزميل آخر.",
   // `ai` is the name of the provider in use: "Claude" unless the settings name another.
@@ -563,11 +568,19 @@ export const M = {
   groupPublic: "⚠️ هذا الجروب عام: كل من يدخله يستطيع أن يطلب ويعدّل ويعتمد.",
   groupSeesAll: "✅ صرت مشرفًا في الجروب، فتصلني الصور والمقاطع والنصوص التي تُرسل فيه.",
   groupNeedsAdmin: "أهلًا. أعمل في الجروب بعد أن يربطه أحد مشرفي البوت بنمط: يكتب هنا /link.",
-  /** `follows`: the style of the whole group, which a topic without its own link goes back to. */
-  groupUnlinked: (follows?: string): string =>
-    follows === undefined
-      ? "أُلغي الربط. لا أعمل هنا حتى يكتب أحد مشرفي البوت /link."
-      : `أُلغي ربط هذا الموضوع، فصار نمطه نمط الجروب: «${follows}».`,
+  /**
+   * `follows`: the style of the whole group, which a topic without its own link goes back to.
+   * `cancelled`: the requests that were in hand and are called off with the link.
+   */
+  groupUnlinked: (at: { follows?: string; cancelled?: number[] } = {}): string =>
+    [
+      at.follows === undefined
+        ? "أُلغي الربط. لا أعمل هنا حتى يكتب أحد مشرفي البوت /link."
+        : `أُلغي ربط هذا الموضوع، فصار نمطه نمط الجروب: «${at.follows}».`,
+      ...(at.cancelled === undefined || at.cancelled.length === 0
+        ? []
+        : [`وأُلغي معه ما لم يكتمل من الطلبات: ${at.cancelled.map((id) => `#${id}`).join("، ")}.`]),
+    ].join("\n"),
   /** The material does not fit the style the group is linked to. */
   groupStyleMisfit: (
     jobId: number,

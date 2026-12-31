@@ -1,7 +1,7 @@
 import type { Bot, Context } from "grammy";
 import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
-import { answered, itself, withoutCall } from "./groups.ts";
+import { answered, callsBot, isShared, itself, mayAnswer, withoutCall } from "./groups.ts";
 import { M } from "./messages.ts";
 import {
   type Address,
@@ -176,7 +176,12 @@ function classify(msg: Message): Incoming {
 }
 
 /** Whether a message brings a picture or a clip, in whatever form it was sent. */
-export const bringsMedia = (msg: Message): boolean => classify(msg).kind !== "other";
+export const bringsMedia = (msg: Message): boolean => !isTalk(msg) && classify(msg).kind !== "other";
+
+/** In a group: a round note is speech, and a moving picture without a word is a reaction. */
+const isTalk = (msg: Message): boolean =>
+  isGroup(msg.chat.id) &&
+  (msg.video_note !== undefined || (msg.animation !== undefined && (msg.caption ?? "").trim() === ""));
 
 /**
  * The seconds a clip is taken to run when room is asked for it: what Telegram names, else a
@@ -274,7 +279,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
     if (job.pending !== null) return;
     const inGroup = isGroup(job.chatId);
-    const asked = await bot.api.sendMessage(job.chatId, M.sendText(job.id, inGroup), addressOf(job));
+    const asked = await bot.api.sendMessage(
+      job.chatId,
+      M.sendText(job.id, !inGroup ? "sender" : isShared(job.ownerId) ? "reply" : "anyone"),
+      addressOf(job),
+    );
     // Whoever answers this message gives the text of this request.
     if (inGroup) store.linkMessage(job.chatId, asked.message_id, job.id, "status", job.specRev);
     // The owner's next text is this job's, whatever they were awaited for before. The stamp
@@ -344,7 +353,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         await answerIn(ctx, M.lateMedia(ofAlbum.id));
         return undefined;
       }
-      job = ofAlbum ?? gathering(where);
+      if (isShared(ownerId)) {
+        // Another of those who hide may have sent the earlier picture: each has its own request.
+        for (const earlier of store.listJobs({ ownerId, chatId, states: ["collecting"] })) expired(earlier);
+        job = ofAlbum;
+      } else job = ofAlbum ?? gathering(where);
       if (job !== undefined && store.listMedia(job.id).length >= MAX_MEDIA) {
         await answerIn(ctx, M.tooMany(MAX_MEDIA));
         return undefined;
@@ -465,8 +478,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     if (groupId !== undefined && taken.has(`${msg.chat.id}:${groupId}`)) return;
     const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
     const since = inGroup ? clock.now() - config.pendingTextMs : 0;
+    const awaited = store.awaiting(where, since);
     const answersStyle =
-      store.awaiting(where, since)?.kind === "style" ||
+      (awaited?.kind === "style" && mayAnswer(store, msg, awaited.jobId)) ||
       (groupId !== undefined && looks.has(`${msg.chat.id}:${groupId}`));
     if (answersStyle) {
       await onLook(ctx, msg, incoming);
@@ -546,6 +560,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
     if (!continues(where) && (await hooks.text(ctx, text, raw.length))) return;
     if (await giveText(where, text, raw.length, repliedRequest(msg))) return;
+    // Someone the bot waits for, who did not speak to it: most likely they spoke to the others.
+    if (isGroup(msg.chat.id) && !callsBot(msg, itself(ctx), config.groupNames)) return;
     await answerIn(ctx, M.sendMedia);
   }
 
@@ -566,7 +582,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       !expired(named)
         ? named
         : undefined;
-    const job = colleagues ?? (continues(where) ? store.findCollecting(where) : gathering(where));
+    const own = (): JobRow | undefined => {
+      if (continues(where)) return store.findCollecting(where);
+      // Of several who hide, only a reply shows whose picture a text is for.
+      return typeof where !== "number" && isShared(where.userId) ? undefined : gathering(where);
+    };
+    const job = colleagues ?? own();
     if (job === undefined) return false;
     const withText = addText(job, text.trim());
     if (rawLength >= MAY_CONTINUE) {

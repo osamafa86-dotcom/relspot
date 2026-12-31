@@ -46,6 +46,12 @@ export function whereIn(ctx: Context): Where | undefined {
  * The number a group has now, when Telegram refused something because it was made a
  * supergroup: that gives a group a new number and closes the old one.
  */
+/** Whether a chat is a group of the kind that can still become a supergroup, and get a new number. */
+export const mayMove = (chatId: number): boolean => chatId < 0 && chatId > -1_000_000_000_000;
+
+/** Telegram's answer to an edit that changes nothing, which is no failure. */
+export const notModified = (description: string): boolean => /message is not modified/i.test(description);
+
 export const movedTo = (error: unknown): number | undefined =>
   error instanceof GrammyError ? error.parameters.migrate_to_chat_id : undefined;
 

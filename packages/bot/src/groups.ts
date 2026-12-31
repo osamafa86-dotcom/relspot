@@ -2,7 +2,7 @@ import { type Bot, type Context, GrammyError, InlineKeyboard } from "grammy";
 import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import { B, M } from "./messages.ts";
-import { answerIn, isGroup, type Place, threadOf, whereOf } from "./places.ts";
+import { answerIn, isGroup, notModified, type Place, threadOf, whereOf } from "./places.ts";
 import type { GroupRow, Store } from "./store/store.ts";
 
 /**
@@ -10,6 +10,13 @@ import type { GroupRow, Store } from "./store/store.ts";
  * person it is cannot be known.
  */
 export const ANONYMOUS_ADMIN = 1087968824;
+
+/**
+ * Whether several people may stand behind this one: the administrators who hide. What the bot
+ * waits for from one of them is not to be taken from another, so they answer by a reply.
+ */
+export const isShared = (userId: number): boolean => userId === ANONYMOUS_ADMIN;
+
 /** What a person of a group is called before the others. */
 export function memberName(store: Pick<Store, "personName">, userId: number): string {
   return userId === ANONYMOUS_ADMIN ? M.hiddenAdmin : (store.personName(userId) ?? M.someone);
@@ -19,8 +26,7 @@ export function memberName(store: Pick<Store, "personName">, userId: number): st
 const STYLES_OFFERED = 98;
 
 /** An edit that changes nothing is not a failure. */
-const unchanged = (error: unknown): boolean =>
-  error instanceof GrammyError && error.description.includes("message is not modified");
+const unchanged = (error: unknown): boolean => error instanceof GrammyError && notModified(error.description);
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -49,6 +55,20 @@ function callPattern(username: string, names: readonly string[]): RegExp {
 export function answered(msg: Message): Message["reply_to_message"] {
   const replied = msg.reply_to_message;
   return replied === undefined || "forum_topic_created" in replied ? undefined : replied;
+}
+
+/**
+ * Whether a message can be what its writer was asked for about this request. Of those who
+ * hide, it is so only when it answers a message of that request.
+ */
+export function mayAnswer(
+  store: Pick<Store, "jobOfMessage">,
+  msg: Message | undefined,
+  jobId: number,
+): boolean {
+  if (msg?.from === undefined || !isShared(msg.from.id)) return true;
+  const replied = answered(msg);
+  return replied !== undefined && store.jobOfMessage(msg.chat.id, replied.message_id)?.jobId === jobId;
 }
 
 /** Whether a message of a group speaks to the bot: it answers the bot, or calls it. */
@@ -95,9 +115,9 @@ const GROUP_COMMANDS = new Set([
   "groups",
 ]);
 
-/** The command a message is, if it is one, and whether this bot is meant. */
-function commandOf(msg: Message, username: string): { name: string; named: boolean } | undefined {
-  const found = /^\/([A-Za-z0-9_]+)(?:@([A-Za-z0-9_]+))?(?=\s|$)/.exec(msg.text ?? "");
+/** The command a text begins with, if it does, and whether this bot is meant. */
+function commandOf(text: string | undefined, username: string): { name: string; named: boolean } | undefined {
+  const found = /^\/([A-Za-z0-9_]+)(?:@([A-Za-z0-9_]+))?(?=\s|$)/.exec(text ?? "");
   if (found === null) return undefined;
   const [, name = "", at] = found;
   if (at !== undefined && at.toLowerCase() !== username.toLowerCase()) return { name: "", named: false };
@@ -131,20 +151,30 @@ export function groupGate(
     if (from === undefined || msg.is_automatic_forward === true) return false;
     if (from.is_bot && from.id !== ANONYMOUS_ADMIN) return false;
 
-    const command = commandOf(msg, itself(ctx).username);
+    const command = commandOf(msg.text, itself(ctx).username);
     if (command?.name === "link") return true;
     const threadId = threadOf(msg);
     if (store.groupOf({ chatId: chat.id, threadId }) === undefined) return false;
     if (command !== undefined) {
       return command.named || GROUP_COMMANDS.has(command.name);
     }
-    if (msg.text === undefined && msg.voice === undefined) return takes(msg);
+    if (msg.text === undefined && msg.voice === undefined) {
+      // A picture under a command is material for the bot whose command it is.
+      return takes(msg) && commandOf(msg.caption, itself(ctx).username)?.named !== false;
+    }
     if (callsBot(msg, itself(ctx), config.groupNames)) return true;
 
     // The bot waits for this person's words. What they answer to someone else is not those.
     const replied = answered(msg);
-    if (replied !== undefined && replied.from?.id !== from.id) return false;
     const where = whereOf(chat, threadId, from.id);
+    if (isShared(from.id)) {
+      // The text of the picture this answers, or the rest of a text that Telegram split.
+      const jobId = replied === undefined ? undefined : store.jobOfMedia(chat.id, replied.message_id);
+      return jobId === undefined
+        ? (store.findCollecting(where)?.editorText ?? "") !== ""
+        : store.getJob(jobId)?.state === "collecting";
+    }
+    if (replied !== undefined && replied.from?.id !== from.id) return false;
     const since = clock.now() - config.pendingTextMs;
     return (
       store.awaiting(where, since) !== undefined || (store.findCollecting(where)?.updatedAt ?? -1) >= since
@@ -165,7 +195,7 @@ export function registerGroups(
     /** The group has a new number: what the bot holds of it goes there. */
     moved(from: number, to: number): void;
     /** The bot is out of the group. Returns the requests that were called off. */
-    left(chatId: number): number[];
+    unserved(chatId: number): number[];
   },
 ): void {
   const { config, store, renderer, clock, log } = deps;
@@ -240,9 +270,20 @@ export function registerGroups(
   }
 
   /** What is said once a place has no link of its own any more. */
-  const unlinkedText = (place: Place): string => {
+  const unlinkedText = (place: Place, cancelled: number[]): string => {
     const follows = store.groupOf(place);
-    return follows === undefined ? M.groupUnlinked() : M.groupUnlinked(styleName(follows.templateId));
+    return M.groupUnlinked({
+      ...(follows === undefined ? {} : { follows: styleName(follows.templateId) }),
+      cancelled,
+    });
+  };
+
+  /** Takes the link of a place back, with the work in hand there. Undefined when it had none. */
+  const unlink = (place: Place, by: number): number[] | undefined => {
+    if (!store.unlinkGroup(place)) return undefined;
+    const cancelled = ops.unserved(place.chatId);
+    log.info("a group was unlinked", { ...place, by, cancelled });
+    return cancelled;
   };
 
   bot.on("my_chat_member", async (ctx) => {
@@ -254,10 +295,11 @@ export function registerGroups(
       (member.status === "restricted" && !member.is_member);
     if (isOut(after)) {
       // A group that was made a supergroup may look the same: its old chat is closed. Telegram
-      // says so when asked for that chat, and then everything has gone to the new number.
-      await bot.api.getChat(chat.id).catch(() => undefined);
+      // says so to a call that writes there, though not to one that asks for the chat, and
+      // then everything has gone to the new number.
+      await bot.api.sendChatAction(chat.id, "typing").catch(() => undefined);
       const links = store.unlinkChat(chat.id);
-      const cancelled = ops.left(chat.id);
+      const cancelled = ops.unserved(chat.id);
       log.info("the bot is out of a group", { chatId: chat.id, links, cancelled });
       return;
     }
@@ -348,13 +390,13 @@ export function registerGroups(
       }
     };
     if (action === "off") {
-      if (!store.unlinkGroup(place)) {
+      const cancelled = unlink(place, ctx.from.id);
+      if (cancelled === undefined) {
         await ctx.answerCallbackQuery({ text: M.stale });
         return;
       }
       offerMade(place, 0);
-      log.info("a group was unlinked", { ...place, by: ctx.from.id });
-      await show(unlinkedText(place));
+      await show(unlinkedText(place, cancelled));
       await ctx.answerCallbackQuery();
       return;
     }
@@ -437,17 +479,14 @@ export function registerGroups(
   bot.callbackQuery(/^gx:(-\d+):(\d+)$/, async (ctx, next) => {
     if (!isAdmin(ctx.from.id)) return next();
     const place = { chatId: Number(ctx.match[1]), threadId: Number(ctx.match[2]) };
-    const gone = store.unlinkGroup(place);
-    if (gone) {
-      log.info("a group was unlinked", { ...place, by: ctx.from.id });
-      await tell(place, unlinkedText(place));
-    }
+    const cancelled = unlink(place, ctx.from.id);
+    if (cancelled !== undefined) await tell(place, unlinkedText(place, cancelled));
     const { text, keyboard } = listView();
     try {
       await ctx.editMessageText(text, { reply_markup: keyboard });
     } catch (error) {
       if (!unchanged(error)) throw error;
     }
-    await ctx.answerCallbackQuery(gone ? {} : { text: M.stale });
+    await ctx.answerCallbackQuery(cancelled === undefined ? { text: M.stale } : {});
   });
 }

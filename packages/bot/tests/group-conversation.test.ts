@@ -337,13 +337,30 @@ describe("what a member can have done by words", () => {
     expect(t.store.getJob(2)).toMatchObject({ editorText: "خبر ثانٍ", state: "preview_ready" });
   });
 
+  it("gives a colleague's waiting request no text of someone who did not reply to it", async () => {
+    const t = await talking({ templateId: null });
+    await t.tg.photo(salem, { chat: t.group, file: photo });
+    t.claude.reply("chat", say("", { do: "start", jobId: 1 }), say("هذه لسالم"));
+    await t.tg.text(huda, "يا بوت اعمل منشور: افتتاح الخط الجديد", { chat: t.group });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "collecting", editorText: "" });
+    expect(asked(t).at(-1)?.done[0]).toMatchObject({ do: "start", done: false });
+    expect(asked(t).at(-1)?.done[0]?.result).toMatch(/سالم.*reply.*`create`/s);
+    // Nor of one hidden administrator to another's.
+    await t.tg.photo(t.admin, { chat: t.group, file: photo, anonymous: true });
+    t.claude.reply("chat", say("", { do: "start" }), say("ردّ على الصورة"));
+    await t.tg.text(salem, "يا بوت خبر مشرف آخر", { chat: t.group, anonymous: true });
+    await t.app.settled();
+    expect(t.store.getJob(2)).toMatchObject({ state: "collecting", editorText: "" });
+  });
+
   it("asks the one who spoke for what is missing, and takes a wait back for them alone", async () => {
     const t = await withPreview();
     await t.tg.press(salem, t.preview, B.edit);
     t.claude.reply("chat", say("", { do: "style", jobId: 1 }));
     await t.tg.text(huda, "بدي نمط جديد", { chat: t.group, replyTo: t.preview.id });
     await t.app.settled();
-    expect(lastIn(t, t.group).text).toBe(`هدى، ${M.typeStyle(1)}`);
+    expect(lastIn(t, t.group).text).toBe(M.toPerson("هدى", M.typeStyle(1)));
     t.claude.reply("chat", say("خلص", { do: "withdraw", jobId: 1 }));
     await t.tg.text(huda, "خلص بلاه", { chat: t.group });
     await t.app.settled();
@@ -383,6 +400,33 @@ describe("when the model cannot be asked", () => {
     const words = await t.tg.text(huda, "يا بوت مرحبا", { chat: t.group });
     await t.app.settled();
     expect(lastIn(t, t.group)).toMatchObject({ text: M.chatDown, replyTo: words });
+  });
+
+  it("a remark of someone the bot waits for is no change, and is met with silence", async () => {
+    const t = await withPreview();
+    await t.tg.press(huda, t.preview, B.edit);
+    const question = lastIn(t, t.group);
+    const before = inGroup(t, t.group).length;
+    t.claude.reply("chat", down());
+    await t.tg.text(huda, "سالم، وين صرت؟", { chat: t.group });
+    await t.app.settled();
+    expect(t.claude.inputs("edit")).toEqual([]);
+    expect(inGroup(t, t.group)).toHaveLength(before);
+    // A reply to the question is an answer to it, with or without the model.
+    t.claude.reply("chat", down());
+    t.claude.reply("edit", withHeadline("عنوان أكبر"));
+    await t.tg.text(huda, "كبّر العنوان", { chat: t.group, replyTo: question.id });
+    await t.app.settled();
+    expect(t.claude.inputs("edit")).toMatchObject([{ instruction: "كبّر العنوان" }]);
+  });
+
+  it("the next words of who sent a picture are still its text", async () => {
+    const t = await talking();
+    await t.tg.photo(salem, { chat: t.group, file: photo });
+    t.claude.reply("chat", down());
+    await t.tg.text(salem, "نص الخبر", { chat: t.group });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ editorText: "نص الخبر", state: "preview_ready" });
   });
 
   it("a colleague's reply still gives a request its text", async () => {
@@ -437,6 +481,18 @@ describe("a voice message in a group", () => {
     await t.app.settled();
     expect(said(t, t.group)).toContain(M.heard("كبر العنوان"));
     expect(t.store.getJob(1)?.specRev).toBe(2);
+  });
+
+  it("is not written out when no model could tell whom it was for", async () => {
+    const t = await listening();
+    await t.tg.press(huda, t.preview, B.edit);
+    const before = inGroup(t, t.group).length;
+    t.server.hears("سالم اتصل بي");
+    t.claude.reply("chat", new ClaudeError("unavailable", "down", []));
+    await t.tg.voice(huda, { file: t.note, seconds: 2, chat: t.group });
+    await t.app.settled();
+    expect(inGroup(t, t.group)).toHaveLength(before);
+    expect(t.store.getJob(1)?.specRev).toBe(1);
   });
 
   it("is nothing to the bot when nobody meant it", async () => {

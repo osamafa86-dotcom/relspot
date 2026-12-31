@@ -5,7 +5,7 @@ import { type Api, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } f
 import { previewButtons } from "./cards.ts";
 import type { Clock } from "./clock.ts";
 import { M } from "./messages.ts";
-import { addressOf, isGroup, movedTo } from "./places.ts";
+import { addressOf, isGroup, movedTo, notModified } from "./places.ts";
 import type { Platform } from "./platforms.ts";
 import type { JobRow, Store } from "./store/store.ts";
 
@@ -210,7 +210,7 @@ export class StatusMessage {
       try {
         await this.#send(text);
       } catch (error) {
-        const same = error instanceof GrammyError && /message is not modified/i.test(error.description);
+        const same = error instanceof GrammyError && notModified(error.description);
         if (!same) this.#onError?.(error);
       }
     });

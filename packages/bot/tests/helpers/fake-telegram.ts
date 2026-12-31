@@ -628,7 +628,12 @@ export class FakeTelegram {
       };
     }
     const moved = this.#moved.get(Number(payload.chat_id));
-    if (moved !== undefined) {
+    // The server names the new number only to a call that writes there. The closed chat can
+    // still be read, and a change to one of its messages fails without a word of the move.
+    if (moved !== undefined && method.startsWith("edit")) {
+      return { ok: false, error_code: 400, description: "Bad Request: message can't be edited" };
+    }
+    if (moved !== undefined && method !== "getChat") {
       return {
         ok: false,
         error_code: 400,

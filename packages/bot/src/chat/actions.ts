@@ -5,6 +5,7 @@ import type { ChatAction } from "../claude/schemas.ts";
 import { sendTemplates } from "../commands.ts";
 import { misfit } from "../draft.ts";
 import type { JobEngine, Said } from "../engine.ts";
+import { isShared, memberName } from "../groups.ts";
 import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
 import { addressOf, isGroup, type Place, whereOf } from "../places.ts";
@@ -238,6 +239,12 @@ async function carryOut(
       .map((template) => `${template.manifest.id} (${template.manifest.name})`)
       .join(", ")}.`;
 
+  /** Whether the person's message replies to one of this request: the bot's, or its material. */
+  const answersRequest = (jobId: number): boolean =>
+    turn.repliedTo !== undefined &&
+    (store.jobOfMessage(turn.chatId, turn.repliedTo)?.jobId ??
+      store.jobOfMedia(turn.chatId, turn.repliedTo)) === jobId;
+
   switch (action.do) {
     case "start": {
       // In a group a colleague's request is named by its number.
@@ -251,6 +258,13 @@ async function carryOut(
       }
       if (action.jobId !== null && action.jobId !== waiting.id) {
         return no(`Request #${action.jobId} is not waiting for its text; request #${waiting.id} is.`);
+      }
+      if (inGroup && (waiting.ownerId !== turn.by || isShared(turn.by)) && !answersRequest(waiting.id)) {
+        // Whether words are meant for someone else's picture is not left to be judged.
+        return no(
+          `Request #${waiting.id} waits for its text from ${memberName(store, waiting.ownerId)}. Of anyone else it takes a text only as a reply to the bot's question about it or to its picture, and this message is no such reply. Nothing was done. If the text is for that request, ask the person to send it as such a reply; a post of its own is begun with \`create\`.`,
+          waiting.id,
+        );
       }
       // The whole message, word for word: what the model wrote in `text` is not used.
       if (!(await ops.giveText(where, turn.said, turn.rawLength, inGroup ? waiting.id : undefined))) {

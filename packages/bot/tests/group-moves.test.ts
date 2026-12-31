@@ -96,7 +96,7 @@ describe("a group that Telegram made a supergroup", () => {
     held.release();
     await t.app.settled();
     expect(said(t, group)).toEqual([M.question(1, "أي محطة؟", true)]);
-    await t.tg.text(salem, "المركزية", { chat: group });
+    await t.tg.text(salem, "يا بوت المركزية", { chat: group });
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
   });
@@ -176,6 +176,25 @@ describe("a group that Telegram made a supergroup", () => {
     await t.app.settled();
     expect(t.store.groups()).toMatchObject([{ chatId: NEW_ID, templateId: "news" }]);
     expect(said(t, next)).toEqual([]);
+  });
+});
+
+describe("a question for a style, when the group changes its number", () => {
+  it("is let go: no message of the new chat is taken for it", async () => {
+    const t = await working();
+    await t.tg.photo(salem, { chat: t.group, file: photo, caption: "نص الخبر" });
+    await t.app.settled();
+    await t.tg.press(huda, lastIn(t, t.group), B.newStyle);
+    expect(lastIn(t, t.group).text).toContain(M.typeStyle(1));
+    const group = await t.tg.upgrade(t.group, NEW_ID);
+    await t.app.settled();
+    await t.tg.press(huda, lastIn(t, group), B.approve);
+    t.clock.advance(t.config.pendingTextMs + 1);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    // The question was number 4 of the old chat. Number 4 of the new one is another message.
+    expect(t.tg.calls("deleteMessage")).toEqual([]);
+    expect(t.tg.calls("editMessageText").map((call) => call.text)).not.toContain(M.styleAskOver(1));
   });
 });
 

@@ -19,7 +19,7 @@ import { startHeartbeat } from "./heartbeat.ts";
 import { bringsMedia, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
-import { answerIn } from "./places.ts";
+import { answerIn, mayMove, notModified } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
@@ -140,9 +140,17 @@ export function createApp(deps: AppDeps): App {
   // is not: the new one does not have that message.
   const follow: Transformer = async (prev, method, payload, signal) => {
     const answer = await prev(method, payload, signal);
-    const to = answer.ok ? undefined : answer.parameters?.migrate_to_chat_id;
     const from = (payload as { chat_id?: unknown } | undefined)?.chat_id;
-    if (to === undefined || typeof from !== "number") return answer;
+    if (answer.ok || typeof from !== "number") return answer;
+    let to = answer.parameters?.migrate_to_chat_id;
+    if (to === undefined && method.startsWith("edit") && mayMove(from) && !notModified(answer.description)) {
+      // A change that fails in a closed chat fails without the new number. Only a call that
+      // writes there is given it, and this one leaves nothing behind.
+      const asked = await prev("sendChatAction", { chat_id: from, action: "typing" }, signal);
+      to = asked.ok ? undefined : asked.parameters?.migrate_to_chat_id;
+      if (to !== undefined) answer.parameters = { ...answer.parameters, migrate_to_chat_id: to };
+    }
+    if (to === undefined) return answer;
     moved(from, to);
     if ("message_id" in payload || "message_ids" in payload) return answer;
     // The message it answered has another number there, which nobody is told.
@@ -217,7 +225,7 @@ export function createApp(deps: AppDeps): App {
     store.setMeta(UPDATES_KEY, JSON.stringify(handled));
   });
 
-  registerGroups(bot, deps, { moved, left: (chatId) => engine.leftChat(chatId) });
+  registerGroups(bot, deps, { moved, unserved: (chatId) => engine.unserved(chatId) });
   registerAccess(bot, deps);
 
   bot.command(["start", "help"], (ctx) =>

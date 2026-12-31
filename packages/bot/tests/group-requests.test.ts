@@ -126,7 +126,7 @@ describe("a picture without its text", () => {
     const t = await makeApp({ env: ONE_SIZE });
     const group = linkedGroup(t);
     const asked = await t.tg.photo(salem, { chat: group, file: photo });
-    expect(lastIn(t, group)).toMatchObject({ text: M.sendText(1, true), replyTo: asked });
+    expect(lastIn(t, group)).toMatchObject({ text: M.sendText(1, "anyone"), replyTo: asked });
     await t.tg.text(huda, "صورة حلوة", { chat: group });
     // What Salem answers a colleague is for the colleague.
     const other = await t.tg.text(huda, "متى صوّرتها؟", { chat: group });
@@ -186,14 +186,21 @@ describe("whoever is in the group", () => {
     const t = await previewedIn();
     await t.tg.press(huda, t.preview, B.edit);
     const question = lastIn(t, t.group);
-    expect(question).toMatchObject({ text: `هدى، ${M.typeEdit(1)}`, replyTo: t.asked });
+    expect(question).toMatchObject({ text: M.toPerson("هدى", M.typeEdit(1)), replyTo: t.asked });
+    expect(question.text).toMatch(/^هدى، ردًّا على هذه الرسالة: /);
     expect(t.tg.calls("sendMessage").at(-1)).toMatchObject({
       entities: [{ type: "text_mention", offset: 0, length: 3, user: { id: huda.id } }],
     });
     await t.tg.text(salem, "شو رأيكم بالغداء؟", { chat: t.group });
     expect(t.claude.inputs("edit")).toEqual([]);
     t.claude.reply("edit", withHeadline("عنوان أكبر"));
-    await t.tg.text(huda, "غيّر العنوان", { chat: t.group });
+    // Nothing here can tell what is meant for the bot and what for a colleague: it takes a reply.
+    const before = t.tg.to(t.group.id).length;
+    await t.tg.text(huda, "سالم، وين صرت؟", { chat: t.group });
+    await t.app.settled();
+    expect(t.claude.inputs("edit")).toEqual([]);
+    expect(t.tg.to(t.group.id)).toHaveLength(before);
+    await t.tg.text(huda, "غيّر العنوان", { chat: t.group, replyTo: question.id });
     await t.app.settled();
     expect(t.claude.inputs("edit")).toMatchObject([{ instruction: "غيّر العنوان" }]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
@@ -206,16 +213,17 @@ describe("whoever is in the group", () => {
     await t.tg.text(huda, "طيب", { chat: t.group });
     await t.app.settled();
     expect(t.claude.inputs("edit")).toEqual([]);
-    expect(lastIn(t, t.group).text).toBe(`هدى، ${M.typeEdit(1)}`);
+    expect(lastIn(t, t.group).text).toBe(M.toPerson("هدى", M.typeEdit(1)));
   });
 
   it("changes the design by a reply to the preview, and a colleague's open question stays theirs", async () => {
     const t = await previewedIn();
     await t.tg.press(huda, t.preview, B.edit);
+    const question = lastIn(t, t.group);
     t.claude.reply("edit", withHeadline("عنوان سالم"), withHeadline("عنوان هدى"));
     await t.tg.text(salem, "غيّر العنوان", { chat: t.group, replyTo: t.preview.id });
     await t.app.settled();
-    await t.tg.text(huda, "عنوان آخر", { chat: t.group });
+    await t.tg.text(huda, "عنوان آخر", { chat: t.group, replyTo: question.id });
     await t.app.settled();
     expect(t.claude.inputs("edit").map((input) => input.instruction)).toEqual(["غيّر العنوان", "عنوان آخر"]);
   });
@@ -248,7 +256,7 @@ describe("whoever is in the group", () => {
     const t = await previewedIn();
     await t.tg.press(huda, t.preview, B.newStyle);
     const question = lastIn(t, t.group);
-    expect(question.text).toBe(`هدى، ${M.typeStyle(1)}`);
+    expect(question.text).toBe(M.toPerson("هدى", M.typeStyle(1)));
     await t.tg.photo(salem, { chat: t.group, file: photo, caption: "خبر آخر" });
     expect(t.store.getJob(2)).toMatchObject({ ownerId: salem.id });
     await t.tg.photo(huda, { chat: t.group, file: photo });
@@ -295,6 +303,80 @@ describe("whoever is in the group", () => {
   });
 });
 
+describe("the administrators who hide, whom nobody can tell apart", () => {
+  const hidden = { anonymous: true } as const;
+
+  it("give a picture its text by a reply, and by nothing else", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t);
+    const material = await t.tg.photo(salem, { chat: group, file: photo, ...hidden });
+    expect(lastIn(t, group).text).toBe(M.sendText(1, "reply"));
+    const before = inGroup(t, group).length;
+    // Another of them, to the others.
+    await t.tg.text(huda, "كلام مشرف آخر لزملائه", { chat: group, ...hidden });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "collecting", editorText: "" });
+    expect(inGroup(t, group)).toHaveLength(before);
+    await t.tg.text(salem, "نص الخبر", { chat: group, replyTo: material, ...hidden });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", editorText: "نص الخبر" });
+  });
+
+  it("have a request of its own for each picture", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t);
+    await t.tg.photo(salem, { chat: group, file: photo, ...hidden });
+    await t.tg.photo(huda, { chat: group, file: photo, caption: "خبر هدى", ...hidden });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "collecting" });
+    expect(t.store.getJob(2)).toMatchObject({ state: "preview_ready", editorText: "خبر هدى" });
+    expect(t.store.listMedia(2)).toHaveLength(1);
+  });
+});
+
+describe("a place whose link is taken back", () => {
+  it("has its unfinished requests called off, and is told which", async () => {
+    const t = await previewedIn();
+    linkedGroup(t, { threadId: 7, templateId: "news" });
+    await t.tg.photo(salem, { chat: t.group, threadId: 7, file: photo, caption: "خبر الموضوع" });
+    await t.app.settled();
+    const gate = t.renderer.hold();
+    await t.tg.photo(huda, { chat: t.group, file: photo, caption: "خبر ثانٍ" });
+    await expect.poll(() => t.store.getJob(3)?.state).toBe("previewing");
+    await t.tg.text(t.admin, "/link", { chat: t.group });
+    await t.tg.press(t.admin, lastIn(t, t.group), B.unlink);
+    const told = lastIn(t, t.group);
+    expect(told.text).toBe(M.groupUnlinked({ cancelled: [3, 1] }));
+    expect(told.text).toMatch(/#1/);
+    gate.release();
+    await t.app.settled();
+    // The topic has a link of its own, and goes on.
+    expect([1, 2, 3].map((id) => t.store.getJob(id)?.state)).toEqual([
+      "cancelled",
+      "preview_ready",
+      "cancelled",
+    ]);
+    expect(lastIn(t, t.group).id).toBe(told.id);
+  });
+
+  it("from the private list too; a topic that follows its group's style then keeps its requests", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t, { group: { forum: true } });
+    linkedGroup(t, { threadId: 7, templateId: "news" });
+    await t.tg.photo(salem, { chat: group, threadId: 7, file: photo, caption: "خبر الموضوع" });
+    await t.app.settled();
+    await t.tg.text(t.admin, "/groups");
+    const list = t.tg.to(t.admin.id).at(-1) as Sent;
+    expect(await t.tg.pressData(t.admin, list.id, `gx:${group.id}:7`)).toBeUndefined();
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+    await t.tg.pressData(t.admin, list.id, `gx:${group.id}:0`);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("cancelled");
+    expect(lastIn(t, group).text).toBe(M.groupUnlinked({ cancelled: [1] }));
+  });
+});
+
 describe("a style that cannot be used", () => {
   it("is said, and nothing is made in another", async () => {
     const t = await makeApp({ env: ONE_SIZE });
@@ -309,6 +391,27 @@ describe("a style that cannot be used", () => {
     });
     expect(t.claude.calls).toEqual([]);
     expect(t.store.getJob(1)?.state).toBe("failed");
+  });
+
+  it("is kept to when the model answers in another: it is told, and asked once more", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t);
+    t.claude.reply("understand", { ...usualDraft, templateId: "quote" }, usualDraft);
+    await t.tg.photo(salem, { chat: group, file: photo, caption: "استخدم قالب الاقتباس: نص الخبر" });
+    await t.app.settled();
+    expect(t.claude.inputs("understand")).toHaveLength(2);
+    expect(t.claude.inputs("understand")[1]?.problems?.join()).toMatch(/"news".*"quote"/);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: { templateId: "news" } });
+
+    t.claude.reply(
+      "understand",
+      { ...usualDraft, templateId: "quote" },
+      { ...usualDraft, templateId: "quote" },
+    );
+    await t.tg.photo(salem, { chat: group, file: photo, caption: "خبر ثانٍ" });
+    await t.app.settled();
+    expect(t.store.getJob(2)?.state).toBe("failed");
+    expect(lastIn(t, group).text).toBe(M.failed.understanding(2));
   });
 
   it("was deleted since: it is said, and tried again once an admin chose another", async () => {
@@ -349,6 +452,36 @@ describe("in a group, too", () => {
     await t.tg.text(huda, "اختصر العنوان", { chat: group, replyTo: card.id });
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
+  });
+
+  it("a round note, and a moving picture without a word, are talk between people", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t);
+    await t.tg.message(
+      salem,
+      { video_note: { file_id: "n1", file_unique_id: "n1", length: 240, duration: 3 } },
+      { chat: group },
+    );
+    await t.tg.message(
+      salem,
+      {
+        animation: { file_id: "g1", file_unique_id: "g1", width: 320, height: 240, duration: 2 },
+        document: { file_id: "g1", file_unique_id: "g1", mime_type: "video/mp4" },
+      },
+      { chat: group },
+    );
+    await t.app.settled();
+    expect(t.store.listJobs({})).toEqual([]);
+    expect(inGroup(t, group)).toEqual([]);
+  });
+
+  it("a picture under another bot's command is that bot's", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    const group = linkedGroup(t);
+    await t.tg.photo(salem, { chat: group, file: photo, caption: "/post@some_other_bot نص الخبر" });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toEqual([]);
+    expect(inGroup(t, group)).toEqual([]);
   });
 
   it("a file the bot does not take is passed over in silence", async () => {

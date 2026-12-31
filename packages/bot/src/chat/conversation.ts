@@ -176,12 +176,16 @@ export function createConversation(
     };
   }
 
-  /** The message as the bot took it before it could talk: an edit, an answer, the text of a request. */
-  async function asBefore(item: Waiting): Promise<void> {
-    if (await ops.fallback(item.ctx, item.said, item.rawLength)) return;
-    if (await ops.giveText(item.where, item.said, item.rawLength, repliedRequest(item))) return;
+  /**
+   * The message as the bot took it before it could talk: an edit, an answer, the text of a
+   * request. False when it was none of these.
+   */
+  async function asBefore(item: Waiting): Promise<boolean> {
+    if (await ops.fallback(item.ctx, item.said, item.rawLength)) return true;
+    if (await ops.giveText(item.where, item.said, item.rawLength, repliedRequest(item))) return true;
     // Someone who did not speak to the bot is not told that it could not answer.
     if (item.called) await send(item, M.chatDown);
+    return false;
   }
 
   /** In a group: the request whose message or picture was replied to, for the text it may wait for. */
@@ -319,9 +323,11 @@ export function createConversation(
             keep(M.chatCut);
             ended = "cut";
           } else {
-            await claim();
-            await asBefore(item);
-            ended = "as before";
+            if (item.called) await claim();
+            const taken = await asBefore(item);
+            // What was heard is written out before everyone only once it proved to be for the bot.
+            if (taken) await claim();
+            ended = taken || item.called ? "as before" : "not for the bot";
           }
           return;
         }

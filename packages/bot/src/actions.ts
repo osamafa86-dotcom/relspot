@@ -1,7 +1,8 @@
 import type { Bot, Context } from "grammy";
+import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import type { JobEngine, Said } from "./engine.ts";
-import { answered } from "./groups.ts";
+import { answered, callsBot, itself, mayAnswer } from "./groups.ts";
 import type { IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
 import { answerIn, isGroup, threadOf, type Where, whereIn } from "./places.ts";
@@ -164,9 +165,11 @@ const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
 };
 
 /** What this person is awaited for where they speak. In a group a wait ends after a while. */
-function awaitedOf(deps: AppDeps, where: Where): Awaiting | undefined {
+function awaitedOf(deps: AppDeps, where: Where, msg: Message | undefined): Awaiting | undefined {
   const { store, clock, config } = deps;
-  return store.awaiting(where, typeof where === "number" ? 0 : clock.now() - config.pendingTextMs);
+  const since = typeof where === "number" ? 0 : clock.now() - config.pendingTextMs;
+  const awaited = store.awaiting(where, since);
+  return awaited !== undefined && mayAnswer(store, msg, awaited.jobId) ? awaited : undefined;
 }
 
 /**
@@ -174,14 +177,14 @@ function awaitedOf(deps: AppDeps, where: Where): Awaiting | undefined {
  * the job the person is awaited by. False: it is material for a request.
  */
 export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"] {
-  const { store } = deps;
+  const { store, config } = deps;
   return async (ctx, text) => {
     const chatId = ctx.chat?.id;
     const by = ctx.from?.id;
     const where = whereIn(ctx);
     if (chatId === undefined || by === undefined || where === undefined) return false;
 
-    const awaited = awaitedOf(deps, where);
+    const awaited = awaitedOf(deps, where, ctx.message);
     // A reply to any message of a job is for that job: the answer to its question, or a change to make.
     const replied = ctx.message === undefined ? undefined : answered(ctx.message);
     const linked = replied === undefined ? undefined : store.jobOfMessage(chatId, replied.message_id)?.jobId;
@@ -211,6 +214,15 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
     }
 
     if (awaited === undefined) return false;
+    // People of a group also talk to each other. Without a model to tell the two apart, only
+    // what is said to the bot is an answer to it, as a reply is; the question goes on waiting.
+    if (
+      isGroup(chatId) &&
+      ctx.message !== undefined &&
+      !callsBot(ctx.message, itself(ctx), config.groupNames)
+    ) {
+      return false;
+    }
     if (awaited.kind === "answer") {
       if (await engine.answer(awaited.jobId, text, by)) return true;
       // What the chat was awaited for is over.
@@ -251,7 +263,7 @@ export function referenceRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["
   return async (ctx, picture, words) => {
     const by = ctx.from?.id;
     const where = whereIn(ctx);
-    const awaited = where === undefined ? undefined : awaitedOf(deps, where);
+    const awaited = where === undefined ? undefined : awaitedOf(deps, where, ctx.message);
     if (where === undefined || by === undefined || awaited?.kind !== "style") return;
     // The answer has come, and the wait ends before the picture is fetched: what the chat
     // sends meanwhile is not taken for a second answer.

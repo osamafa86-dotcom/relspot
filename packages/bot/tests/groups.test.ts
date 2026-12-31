@@ -189,7 +189,7 @@ describe("choosing the style", () => {
     linkedGroup(t, { threadId: 7, templateId: "quote" });
     await t.tg.text(t.admin, "/link", { chat: group, threadId: 7 });
     await t.tg.press(t.admin, lastIn(t, group), B.unlink);
-    expect(lastIn(t, group).text).toBe(M.groupUnlinked(nameOf(t, "news")));
+    expect(lastIn(t, group).text).toBe(M.groupUnlinked({ follows: nameOf(t, "news") }));
     expect(t.store.groups()).toMatchObject([{ threadId: 0 }]);
   });
 });
