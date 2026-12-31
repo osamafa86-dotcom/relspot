@@ -444,7 +444,8 @@ export class JobEngine {
       ["proposed", "preview_ready"],
       "understanding",
       { actor: `user:${by}`, now: clock.now(), note: "another template", data: { templateId } },
-      { pending: { pinnedTemplateId: templateId } },
+      // A design the editor has left is not what a later failure goes back to.
+      { pending: { pinnedTemplateId: templateId }, designBefore: null },
     );
     if (!moved) return false;
     // A preview of the template that was left can no longer be approved.
@@ -1545,7 +1546,9 @@ export class JobEngine {
       // Called off by an edit or a cancellation, which have already said so.
       if (error instanceof JobCancelledError || signal.aborted) return;
       log.error("a job failed", { jobId: job.id, stage: "preview", code: "internal", error });
-      if (this.#current(job.id, rev) === undefined) return;
+      const current = this.#current(job.id, rev);
+      if (current === undefined) return;
+      if (await this.#undoDesign(current)) return;
       await this.#fail(
         job.id,
         "previewing",
@@ -1648,7 +1651,8 @@ export class JobEngine {
         "previewing",
         "preview_ready",
         { actor: "bot", now: clock.now(), data: { specRev: job.specRev } },
-        { pending: null },
+        // A design that has been previewed stands: what was before it is let go.
+        { pending: null, designBefore: null },
       );
     if (!moved) {
       // An edit or a cancellation came while the pictures were on their way. They show the
@@ -1691,6 +1695,7 @@ export class JobEngine {
     const worst = tight?.reduce((a, b) => ((b.ratio ?? 0) > (a.ratio ?? 0) ? b : a));
 
     if (hard !== undefined || (glyphs === undefined && worst === undefined)) {
+      if (await this.#undoDesign(job)) return;
       const failure = hard ?? failures[0];
       await this.#fail(job.id, "previewing", {
         kind: "failed",
@@ -2313,6 +2318,14 @@ export class JobEngine {
           draft: ending.draft,
           specRev: job.specRev + 1,
           ownTemplate: ending.files,
+          // Until this design has been previewed once, the job can go back to what it had. A
+          // design made on top of one that was never previewed goes back to what was before both.
+          designBefore: store.designBefore(jobId) ?? {
+            draft: job.draft,
+            files: store.ownTemplate(jobId) ?? null,
+            origin,
+            kind: notes.design?.kind ?? "change",
+          },
           pending: note === "" ? null : { designNote: note },
         },
       );
@@ -2362,14 +2375,47 @@ export class JobEngine {
    * nor its description; a template the database does not know is not drawn.
    */
   async #ready(job: JobRow): Promise<void> {
-    const dir = jobDir(this.#deps.config.dataDir, job.id);
-    const own = path.join(dir, OWN_TEMPLATE_ID);
-    const sound =
-      this.#deps.store.ownTemplate(job.id) === undefined
-        ? !existsSync(own)
-        : existsSync(path.join(own, "template.json"));
-    if (sound && existsSync(path.join(dir, "job.json"))) return;
     await this.#restoreDesign(job);
+  }
+
+  /**
+   * The preview of a design that was never previewed could not be drawn: the design is given
+   * up, and the job is what it was before it, where the design was asked for. The check draws
+   * a design's pictures, not all that a preview draws (a clip's moving preview is drawn here
+   * for the first time), so a design can pass its check and still fail here. False when the
+   * job's design has been previewed, or it has none: then the failure is the job's.
+   */
+  async #undoDesign(job: JobRow): Promise<boolean> {
+    const { store, clock, log } = this.#deps;
+    const before = store.designBefore(job.id);
+    const draft = before === undefined ? undefined : draftSchema.safeParse(before.draft).data;
+    if (before === undefined || draft === undefined) return false;
+    log.warn("a design could not be previewed and was given up", { jobId: job.id });
+    const text = M.designFailed(job.id);
+    const to = before.origin === "proposal" ? "proposed" : "preview_queued";
+    const moved = store.moveJob(
+      job.id,
+      "previewing",
+      to,
+      { actor: "bot", now: clock.now(), note: "design given up" },
+      { draft, specRev: job.specRev + 1, ownTemplate: before.files, designBefore: null, pending: null },
+    );
+    // An edit or a cancellation came in this very moment: the job is theirs.
+    if (!moved) return true;
+    const fresh = store.getJob(job.id);
+    if (fresh === undefined) return true;
+    await this.#restoreDesign(fresh);
+    const warn = (error: unknown): void => log.warn("a card could not be updated", { jobId: job.id, error });
+    if (to === "proposed") {
+      const card = this.#proposal(fresh);
+      await this.#show(job.id, card === undefined ? { text } : withNote(text, card)).catch(warn);
+      return true;
+    }
+    // The note stays in the chat; the preview of the earlier design goes below it.
+    await this.#show(job.id, { text }).catch(warn);
+    store.patchJob(job.id, { receiptMessageId: null }, clock.now());
+    await this.#enqueued(job.id, "preview");
+    return true;
   }
 
   // ----- the finals

@@ -16,9 +16,11 @@ CREATE TABLE IF NOT EXISTS templates (
   saved_at INTEGER NOT NULL
 );
 
+-- before: what the job had before this design, until the design has been previewed once.
 CREATE TABLE IF NOT EXISTS job_templates (
   job_id INTEGER PRIMARY KEY REFERENCES jobs (id),
-  files  TEXT NOT NULL
+  files  TEXT NOT NULL,
+  before TEXT
 );
 `;
 

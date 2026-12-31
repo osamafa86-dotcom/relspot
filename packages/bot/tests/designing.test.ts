@@ -553,6 +553,183 @@ describe("a designed request", () => {
   });
 });
 
+describe("a design whose first preview cannot be drawn", () => {
+  /** The check of the design passes; the preview that follows it fails for good. */
+  /** The designed request with a shorter headline. */
+  const shorter = {
+    ...usualDraft,
+    templateId: "custom",
+    fields: usualDraft.fields.map((field) =>
+      field.key === "headline" ? { ...field, value: "أقصر" } : field,
+    ),
+  };
+  const undrawn = (app: TestApp): void => {
+    app.renderer.failNext([]);
+    app.renderer.failNext([broken]);
+  };
+
+  it("is given up: the request is as it was before it, with a preview of its earlier design", async () => {
+    const t = await changed((app) => app.claude.reply("design", design()), { before: undrawn });
+
+    expect(states(t).slice(-6)).toEqual([
+      "designing",
+      "preview_queued",
+      "previewing",
+      "preview_queued",
+      "previewing",
+      "preview_ready",
+    ]);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 3, draft: usualDraft });
+    expect(t.store.getJob(1)?.failure).toBeNull();
+    expect(t.store.ownTemplate(1)).toBeUndefined();
+    expect(t.store.designBefore(1)).toBeUndefined();
+    expect(existsSync(path.join(dirOf(t), "custom"))).toBe(false);
+    expect(t.renderer.renders.map((render) => render.quality)).toEqual([
+      "preview",
+      "check",
+      "preview",
+      "preview",
+    ]);
+    expect(t.renderer.renders.at(-1)?.spec.pieces[0]).toMatchObject({ templateId: "news" });
+    // The editor is told, and has a preview to go on from.
+    const said = t.tg.to(t.editor.id).map((message) => message.text ?? message.caption ?? "");
+    expect(said).toContain(M.designFailed(1));
+    expect(last(t).method).toBe("sendPhoto");
+    expect(datas(last(t))).toEqual(["j:1:ok:3", "j:1:edit", "j:1:tpl", "j:1:style"]);
+  });
+
+  it("is given up when the renderer itself breaks", async () => {
+    const t = await changed((app) =>
+      app.claude.reply("design", design(), () => {
+        // Asked after the check passed: the render that follows is the design's first preview.
+        app.renderer.throwNext(new Error("the renderer went away"));
+        return { outcome: "keep" };
+      }),
+    );
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 3, draft: usualDraft });
+    expect(t.store.ownTemplate(1)).toBeUndefined();
+  });
+
+  it("returns a request that had only its proposal to the proposal", async () => {
+    const t = await requested({ env: ONE_SIZE, setup: (app) => app.claude.reply("design", design("black")) });
+    undrawn(t);
+    await t.app.engine.requestStyle(1, { words: "نمط داكن" }, t.editor.id);
+    await t.app.settled();
+
+    // The revision moves on: nothing that showed the design can be acted on.
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "proposed",
+      specRev: 3,
+      draft: usualDraft,
+      pending: null,
+    });
+    expect(t.store.ownTemplate(1)).toBeUndefined();
+    expect(t.store.designBefore(1)).toBeUndefined();
+    const card = now(t, t.card);
+    expect(card.text).toContain(M.designFailed(1));
+    expect(datas(card)).toContain("j:1:go");
+    // The proposal goes on as any other.
+    await t.tg.press(t.editor, card, B.go);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: usualDraft });
+    expect(t.renderer.renders.at(-1)?.spec.pieces[0]).toMatchObject({ templateId: "news" });
+  });
+
+  it("returns to the request's earlier design of its own", async () => {
+    const t = await changed((app) => app.claude.reply("design", design("green")));
+    t.claude.reply("edit", needsDesigner);
+    t.claude.reply("design", design("red"));
+    undrawn(t);
+    await t.tg.text(t.editor, "اجعله أحمر", { replyTo: last(t).id });
+    await t.app.settled();
+
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "preview_ready",
+      specRev: 4,
+      draft: { templateId: "custom" },
+    });
+    expect(stored(t, "style.css")).toContain("green");
+    expect(stored(t, "style.css")).not.toContain("background: red");
+    expect(readFileSync(own(t, "style.css"), "utf8")).not.toContain("background: red");
+    expect(t.store.designBefore(1)).toBeUndefined();
+  });
+
+  it("is kept through the shortening of its text, and given up when the shortened preview breaks", async () => {
+    const t = await changed((app) => app.claude.reply("design", design()), {
+      before: (app) => {
+        // The check passes, the preview overflows, and the preview of the shortened text breaks.
+        app.renderer.failNext([]);
+        app.renderer.failNext([overflow]);
+        app.renderer.failNext([broken]);
+        app.claude.reply("edit", shorter);
+      },
+    });
+    expect(t.claude.inputs("edit").at(-1)?.instruction).toContain("does not fit");
+    expect(t.renderer.renders.map((render) => render.quality)).toEqual([
+      "preview",
+      "check",
+      "preview",
+      "preview",
+      "preview",
+    ]);
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: usualDraft });
+    expect(t.store.ownTemplate(1)).toBeUndefined();
+  });
+
+  it("is not gone back to once the editor has left it for one of the team's templates", async () => {
+    const t = await changed((app) => app.claude.reply("design", design()), {
+      before: (app) => {
+        // The check passes, the preview overflows, and no shorter text is found: the proposal.
+        app.renderer.failNext([]);
+        app.renderer.failNext([overflow]);
+        app.claude.reply("edit", { ...usualDraft, templateId: "custom" });
+      },
+    });
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", draft: { templateId: "custom" } });
+    expect(t.store.designBefore(1)).toBeDefined();
+
+    expect(await t.app.engine.chooseTemplate(1, "news", t.editor.id)).toBe(true);
+    await t.app.settled();
+    expect(t.store.designBefore(1)).toBeUndefined();
+    t.renderer.failNext([broken]);
+    await t.tg.press(t.editor, last(t), B.go);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "failed", draft: { templateId: "news" } });
+  });
+
+  it("is given up for a clip too, whose moving preview is drawn for the first time after the check", async () => {
+    const t = await previewed({
+      env: ONE_SIZE,
+      clip: true,
+      setup: (app) => {
+        app.claude.reply("edit", needsDesigner);
+        app.claude.reply("design", design());
+      },
+    });
+    const before = t.store.getJob(1)?.draft;
+    undrawn(t);
+    await t.tg.text(t.editor, "اجعل الشريط أخضر", { replyTo: t.preview.id });
+    await t.app.settled();
+
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 3, draft: before });
+    expect(t.store.ownTemplate(1)).toBeUndefined();
+    const said = t.tg.to(t.editor.id).map((message) => message.text ?? message.caption ?? "");
+    expect(said).toContain(M.designFailed(1));
+    expect(datas(last(t))).toContain("j:1:ok:3");
+  });
+
+  it("stands once its preview was delivered: a later preview that breaks fails the request as any other", async () => {
+    const t = await changed((app) => app.claude.reply("design", design()));
+    expect(t.store.designBefore(1)).toBeUndefined();
+    t.claude.reply("edit", shorter);
+    t.renderer.failNext([broken]);
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: last(t).id });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "failed", draft: { templateId: "custom" } });
+    expect(stored(t, "style.css")).toContain("green");
+  });
+});
+
 describe("a design that is interrupted", () => {
   it("stops its check on a cancel, and drops the late answer", async () => {
     const t = await previewed({

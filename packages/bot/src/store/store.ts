@@ -100,7 +100,23 @@ export type JobPatch = Partial<
 > & {
   /** The files of the template written for this job. Null takes them away. */
   ownTemplate?: StoredFile[] | null;
+  /** What the job had before the design it has now. Null forgets it. */
+  designBefore?: DesignBefore | null;
 };
+
+/**
+ * What a job had before the design it has now. It is kept until that design has been previewed
+ * once: a design that cannot be drawn is given up, and the job is as it was.
+ */
+export interface DesignBefore {
+  draft: unknown;
+  /** Its own template then, or null when it was drawn with one of the team's. */
+  files: StoredFile[] | null;
+  /** Where the design was asked for: "proposal", "preview" or "render". */
+  origin: string;
+  /** "style" for a look of its own, "change" for a change to the design. */
+  kind: string;
+}
 
 /** A template the team saved, as the database keeps it. */
 export interface TeamTemplateRow {
@@ -138,7 +154,10 @@ export interface Awaiting {
 
 type Row = Record<string, unknown>;
 
-const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, "ownTemplate">, { column: string; json: boolean }> = {
+/** What a patch holds that is not a column of the job's row. */
+type BesideTheRow = "ownTemplate" | "designBefore";
+
+const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, BesideTheRow>, { column: string; json: boolean }> = {
   editorText: { column: "editor_text", json: false },
   draft: { column: "draft", json: true },
   specRev: { column: "spec_rev", json: false },
@@ -404,6 +423,7 @@ export class Store {
         .prepare(`UPDATE jobs SET state = ?, updated_at = ?${assignments} WHERE id = ?`)
         .run(to, e.now, ...values, id);
       this.#writeOwnTemplate(id, full.ownTemplate);
+      this.#writeDesignBefore(id, full.designBefore);
       this.#db
         .prepare(
           "INSERT INTO job_events (job_id, at, from_state, to_state, actor, note, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -421,6 +441,7 @@ export class Store {
       .transaction(() => {
         this.#db.prepare(`UPDATE jobs SET updated_at = ?${assignments} WHERE id = ?`).run(now, ...values, id);
         this.#writeOwnTemplate(id, patch.ownTemplate);
+        this.#writeDesignBefore(id, patch.designBefore);
       })
       .immediate();
   }
@@ -448,12 +469,29 @@ export class Store {
       .run(jobId, JSON.stringify(files));
   }
 
+  /** What the job had before the design it has now. Undefined when that design has been previewed, or there is none. */
+  designBefore(jobId: number): DesignBefore | undefined {
+    const row = this.#db.prepare("SELECT before FROM job_templates WHERE job_id = ?").get(jobId) as
+      | Row
+      | undefined;
+    const before = row === undefined ? null : parsed(row.before);
+    return before === null ? undefined : (before as DesignBefore);
+  }
+
+  /** Beside the job's own template, in the same transaction. Undefined leaves it as it is. */
+  #writeDesignBefore(jobId: number, before: DesignBefore | null | undefined): void {
+    if (before === undefined) return;
+    this.#db
+      .prepare("UPDATE job_templates SET before = ? WHERE job_id = ?")
+      .run(before === null ? null : JSON.stringify(before), jobId);
+  }
+
   #assignments(patch: JobPatch): { assignments: string; values: unknown[] } {
     let assignments = "";
     const values: unknown[] = [];
     for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined || key === "ownTemplate") continue;
-      const target = PATCH_COLUMNS[key as Exclude<keyof JobPatch, "ownTemplate">];
+      if (value === undefined || key === "ownTemplate" || key === "designBefore") continue;
+      const target = PATCH_COLUMNS[key as Exclude<keyof JobPatch, BesideTheRow>];
       assignments += `, ${target.column} = ?`;
       values.push(target.json ? json(value) : value);
     }
