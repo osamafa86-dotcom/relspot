@@ -106,6 +106,11 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
           await dropPressed(ctx);
           return;
         }
+        if (outcome === "template_gone") {
+          await ctx.answerCallbackQuery({ text: M.reopenTemplateGone, show_alert: true });
+          await dropPressed(ctx);
+          return;
+        }
         if (outcome === "fetching") {
           // The files are on their way from the archive: a message in the chat says how it ends.
           await ctx.answerCallbackQuery({ text: M.fetching(jobId) });

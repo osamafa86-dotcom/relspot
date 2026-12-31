@@ -266,6 +266,8 @@ export const M = {
     `القالب «${name}» مستخدم في ${jobs === 1 ? "طلب واحد لم ينتهِ" : `${jobs} طلبات لم تنتهِ`} (العدد: ${jobs}). احذفه بعد انتهائها.`,
   /** In /history, in place of the name of a template that no longer exists. */
   templateGone: "قالب محذوف",
+  /** To a press of [إعادة فتح] on a request whose template was deleted since. */
+  reopenTemplateGone: "حُذف القالب الذي صُنع به هذا الطلب، فلا يمكن فتحه من جديد. أرسله طلباً جديداً.",
   /** In /history, the template of a request made in a style of its own. */
   ownStyle: "نمط خاص",
   templateSaveFailed: (jobId: number): string =>

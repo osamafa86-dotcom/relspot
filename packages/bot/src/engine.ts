@@ -517,11 +517,18 @@ export class JobEngine {
    * on record. A job whose media is no longer on the disk gets its inputs back from the
    * archive first, when it is in it: "fetching", and a message in the chat says how that ends.
    */
-  async reopen(jobId: number, by: number): Promise<"queued" | "fetching" | "media_gone" | "not_finished"> {
+  async reopen(
+    jobId: number,
+    by: number,
+  ): Promise<"queued" | "fetching" | "media_gone" | "template_gone" | "not_finished"> {
     const { store, track } = this.#deps;
     const job = store.getJob(jobId);
-    if (job === undefined || !REOPENABLE.includes(job.state) || this.#design(job) === undefined) {
-      return "not_finished";
+    if (job === undefined || !REOPENABLE.includes(job.state)) return "not_finished";
+    if (this.#design(job) === undefined) {
+      // A design made in a template that was deleted since has nothing to be drawn with.
+      const templateId = draftSchema.safeParse(job.draft).data?.templateId;
+      const known = this.#manifests(job).some((manifest) => manifest.id === templateId);
+      return typeof templateId === "string" && !known ? "template_gone" : "not_finished";
     }
     if (job.mediaDeletedAt !== null) {
       if (!this.#fetchable(job)) return "media_gone";

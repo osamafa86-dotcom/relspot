@@ -204,8 +204,11 @@ describe("/deltemplate", () => {
     expect(history.text).toContain(`#1 · «${M.ownStyle}»`);
     expect(history.text).not.toContain("custom");
     expect(datas(history)).toEqual(["j:1:reopen"]);
-    // The button of the list sent before the deletion opens nothing.
-    expect(await t.tg.pressData(t.editor, before.id, "j:2:reopen")).toBe(M.stale);
+    // The button of the list sent before the deletion opens nothing, says why, and goes.
+    expect(await t.tg.pressData(t.editor, before.id, "j:2:reopen")).toBe(M.reopenTemplateGone);
+    expect(M.reopenTemplateGone).toContain("حُذف القالب");
+    expect(await t.app.engine.reopen(2, t.editor.id)).toBe("template_gone");
+    expect(datas(now(t, before))).toEqual(["j:1:reopen"]);
     expect(t.store.getJob(2)).toMatchObject({ state: "delivered" });
   });
 });
