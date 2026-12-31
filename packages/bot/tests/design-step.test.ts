@@ -145,7 +145,7 @@ interface Sent {
     system: { text: string }[];
     messages: { role: string; content: { type: string }[] }[];
   };
-  options: { timeout?: number };
+  options: { timeout?: number; signal?: AbortSignal };
 }
 type Scripted = { stop_reason?: string; content?: string } | Error;
 
@@ -228,6 +228,19 @@ describe("the designer on Claude", () => {
     expect(sent.body.system[0]?.text).toContain("CONTRACT-TEXT");
     expect(sent.body.messages[0]?.content.map((block) => block.type)).toEqual(["image", "text"]);
     expect(sent.options.timeout).toBe(600_000);
+  });
+
+  it("is given up when nobody waits for its answer any more", async () => {
+    const { client, streamed } = stub({}, {});
+    const waiting = new AbortController();
+    await claude(client).design(input, waiting.signal);
+    const signal = streamed[0]?.options.signal;
+    expect(signal?.aborted).toBe(false);
+    waiting.abort();
+    expect(signal?.aborted).toBe(true);
+    // Without a signal of the caller's, its own time still cuts it off.
+    await claude(client).design(input);
+    expect(streamed[1]?.options.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("takes its model, effort and limits from the settings", async () => {
@@ -374,6 +387,13 @@ describe("the designer on Gemini", () => {
       "outcome",
       "reason",
     ]);
+
+    // The request is given up when nobody waits for its answer any more.
+    const waiting = new AbortController();
+    await usual.port.design(input, waiting.signal);
+    expect(usual.seen[1]?.signal?.aborted).toBe(false);
+    waiting.abort();
+    expect(usual.seen[1]?.signal?.aborted).toBe(true);
 
     const named = gemini({ RELSPOT_GEMINI_DESIGN_MODEL: "gemini-pro-latest" });
     await named.port.design(input);

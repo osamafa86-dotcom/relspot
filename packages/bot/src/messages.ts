@@ -248,6 +248,7 @@ export const M = {
     previewing: "أجهّز المعاينة",
     preview_ready: "المعاينة جاهزة بانتظار الاعتماد",
     editing: "أطبّق التعديل",
+    designing: "يُصمَّم",
     final_queued: "ينتظر دوره للإخراج النهائي",
     rendering_final: "الإخراج النهائي",
     delivering: "أرسل الملفات",
@@ -362,11 +363,20 @@ export const M = {
     `الطلب #${jobId}: لم يغيّر هذا التعديل شيئاً في التصميم. أعد صياغته وأرسله.`,
   editRefused: (jobId: number, ai = "Claude"): string =>
     `الطلب #${jobId}: اعتذر ${ai} عن تطبيق هذا التعديل، والتصميم باقٍ كما هو. أعد صياغته وأرسله.`,
-  needsDesigner: (jobId: number, brief: string): string =>
-    `الطلب #${jobId}: هذا التعديل خارج ما تتيحه القوالب الحالية (${short(brief, 300)}) ويحتاج نمطاً جديداً. التصميم باقٍ كما هو.`,
+  designWorking: (jobId: number): string => `الطلب #${jobId} · أصمّم المطلوب… قد يستغرق ذلك بضع دقائق.`,
+  /** `round` counts the corrections from one. */
+  designRound: (jobId: number, round: number, rounds: number): string =>
+    `الطلب #${jobId} · أراجع التصميم وأصحّحه (${round} من ${rounds})…`,
+  designFailed: (jobId: number): string =>
+    `الطلب #${jobId}: لم أصل إلى تصميم سليم لهذا الطلب، والتصميم باقٍ كما هو. صِف المطلوب بطريقة أخرى وأرسله.`,
+  designCannot: (jobId: number, reason: string): string =>
+    `الطلب #${jobId}: ${short(reason, 600)}\nالتصميم باقٍ كما هو.`,
+  /** What the designer says it made, above the preview that shows it. */
+  designNote: (note: string): string => short(note, 300),
   stalePreview: "هذه معاينة قديمة. استخدم أزرار أحدث معاينة.",
   busyEditing: (jobId: number): string =>
     `ما زلت أطبّق التعديل السابق على الطلب #${jobId}. أرسل تعديلك بعد وصول المعاينة.`,
+  busyDesigning: (jobId: number): string => `ما زلت أصمّم الطلب #${jobId}. أرسل تعديلك بعد وصول المعاينة.`,
   stillWorking: (jobId: number): string => `ما زلت أعمل على الطلب #${jobId}. أرسل تعديلك بعد وصول الاقتراح.`,
   tooLate: (jobId: number): string =>
     `الطلب #${jobId} في الإخراج النهائي. بعد وصول الملفات يمكنك إعادة فتحه من /history.`,

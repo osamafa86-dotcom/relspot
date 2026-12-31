@@ -41,6 +41,8 @@ export interface AppDeps {
 
 export interface App {
   bot: Bot;
+  /** What carries the jobs: for what has no message or button of its own. */
+  engine: JobEngine;
   /** Takes up what the last run left unfinished, then begins receiving updates. Resolves once the bot is listening. */
   start(): Promise<void>;
   /**
@@ -321,6 +323,7 @@ export function createApp(deps: AppDeps): App {
 
   return {
     bot,
+    engine,
     track,
     settled,
     failed,

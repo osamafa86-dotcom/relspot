@@ -8,6 +8,7 @@ export const JOB_STATES = [
   "previewing",
   "preview_ready",
   "editing",
+  "designing",
   "final_queued",
   "rendering_final",
   "delivering",
@@ -29,11 +30,13 @@ export const MOVES: Record<JobState, readonly JobState[]> = {
   collecting: ["understanding", "cancelled", "expired"],
   understanding: ["asking", "proposed", "failed", "cancelled"],
   asking: ["understanding", "cancelled"],
-  proposed: ["preview_queued", "understanding", "editing", "cancelled"],
-  preview_queued: ["previewing", "editing", "cancelled"],
-  previewing: ["preview_ready", "preview_queued", "proposed", "editing", "failed", "cancelled"],
-  preview_ready: ["final_queued", "preview_queued", "editing", "understanding", "cancelled"],
-  editing: ["proposed", "preview_queued", "preview_ready", "failed", "cancelled"],
+  proposed: ["preview_queued", "understanding", "editing", "designing", "cancelled"],
+  preview_queued: ["previewing", "editing", "designing", "cancelled"],
+  previewing: ["preview_ready", "preview_queued", "proposed", "editing", "designing", "failed", "cancelled"],
+  preview_ready: ["final_queued", "preview_queued", "editing", "designing", "understanding", "cancelled"],
+  editing: ["proposed", "preview_queued", "preview_ready", "designing", "failed", "cancelled"],
+  // A design that cannot be made leaves the job where it was: designing never fails a job.
+  designing: ["preview_queued", "proposed", "preview_ready", "cancelled"],
   final_queued: ["rendering_final", "cancelled"],
   rendering_final: ["delivering", "final_queued", "failed", "cancelled"],
   delivering: ["delivered", "failed"],
@@ -44,4 +47,4 @@ export const MOVES: Record<JobState, readonly JobState[]> = {
 };
 
 /** The piece of work that failed, so that a retry knows where to start again. */
-export type Stage = "download" | "understanding" | "edit" | "preview" | "final" | "delivery";
+export type Stage = "download" | "understanding" | "edit" | "design" | "preview" | "final" | "delivery";

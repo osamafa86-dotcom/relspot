@@ -12,6 +12,7 @@ describe("job states", () => {
       "previewing",
       "preview_ready",
       "editing",
+      "designing",
       "final_queued",
       "rendering_final",
       "delivering",
@@ -28,6 +29,19 @@ describe("job states", () => {
       for (const to of MOVES[state]) {
         expect(JOB_STATES).toContain(to);
         expect(to).not.toBe(state);
+      }
+    }
+  });
+
+  it("lets a design be asked for wherever an edit is, and returns the job from it to where it was", () => {
+    for (const state of ["proposed", "preview_queued", "previewing", "preview_ready", "editing"] as const) {
+      expect(MOVES[state]).toContain("designing");
+    }
+    // A design that cannot be made never fails the job, and a design is never approved unseen.
+    expect(MOVES.designing).toEqual(["preview_queued", "proposed", "preview_ready", "cancelled"]);
+    for (const state of JOB_STATES) {
+      if (!["proposed", "preview_queued", "previewing", "preview_ready", "editing"].includes(state)) {
+        expect(MOVES[state]).not.toContain("designing");
       }
     }
   });

@@ -153,6 +153,15 @@ describe("removeJobMedia", () => {
     expect(await readdir(dir)).toEqual(["job.json"]);
   });
 
+  it("leaves the job's own template where it is", async () => {
+    const dir = await filled();
+    await mkdir(path.join(dir, "custom"), { recursive: true });
+    await writeFile(path.join(dir, "custom/template.json"), "{}");
+    expect(await removeJobMedia(dir, "all")).toBe(1000 + 350 + 200 + 4000);
+    expect((await readdir(dir)).sort()).toEqual(["custom", "job.json"]);
+    expect(await readdir(path.join(dir, "custom"))).toEqual(["template.json"]);
+  });
+
   it("is harmless on a folder that is already empty or gone", async () => {
     const dir = await filled();
     await removeJobMedia(dir, "all");

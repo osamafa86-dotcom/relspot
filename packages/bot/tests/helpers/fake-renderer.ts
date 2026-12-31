@@ -4,7 +4,9 @@ import path from "node:path";
 import {
   type JobSpec,
   type MediaItem,
+  OWN_TEMPLATE_ID,
   parseJobSpec,
+  parseManifest,
   SIZES,
   type SizeId,
   type TemplateManifest,
@@ -69,7 +71,9 @@ async function looksLikeClip(file: string): Promise<boolean> {
  * Stands in for the renderer: no browser, no decoding. It reads job.json like the real one,
  * checks each piece against its template, and writes a tiny picture where each output goes;
  * for a piece with a clip, what the real one writes: as a final a tiny clip for each size, as
- * a preview a still for each size and one moving clip of the first size.
+ * a preview a still for each size and one moving clip of the first size, and as a check the
+ * stills alone. Like the real one it knows the job's own template by the folder `custom`
+ * of the job, read anew for each render.
  */
 export class FakeRenderer implements RendererPort {
   readonly imageScale = 2;
@@ -220,6 +224,17 @@ export class FakeRenderer implements RendererPort {
     const scale = quality === "final" ? this.imageScale : 1;
     const outputs: JobOutput[] = [];
     const final = quality === "final";
+    const check = quality === "check";
+    const manifests = new Map(this.#manifests);
+    const own = path.join(jobDir, OWN_TEMPLATE_ID, "template.json");
+    let ownProblem: string | undefined;
+    if (existsSync(own)) {
+      try {
+        manifests.set(OWN_TEMPLATE_ID, parseManifest(JSON.parse(await readFile(own, "utf8"))));
+      } catch (error) {
+        ownProblem = error instanceof Error ? error.message : String(error);
+      }
+    }
     const clipIds = new Set(spec.media.filter((item) => item.kind === "video").map((item) => item.id));
     /** The clip a piece is made over, when it has one. */
     const clipOf = (piece: JobSpec["pieces"][number]): string | undefined =>
@@ -229,7 +244,7 @@ export class FakeRenderer implements RendererPort {
         .find((id) => clipIds.has(id));
     // A piece with a clip is previewed as its stills and one moving clip.
     const stepsOf = (piece: JobSpec["pieces"][number]): number =>
-      piece.sizes.length + (!final && clipOf(piece) !== undefined ? 1 : 0);
+      piece.sizes.length + (!final && !check && clipOf(piece) !== undefined ? 1 : 0);
     const total = spec.pieces.reduce((n, piece) => n + stepsOf(piece), 0);
     let done = 0;
     const video = async (piece: JobSpec["pieces"][number], size: SizeId, clipId: string): Promise<void> => {
@@ -251,7 +266,7 @@ export class FakeRenderer implements RendererPort {
       });
     };
     for (const piece of spec.pieces) {
-      const manifest = this.#manifests.get(piece.templateId);
+      const manifest = manifests.get(piece.templateId);
       const issues = manifest ? validatePiece(piece, manifest, spec.media) : [];
       if (!manifest || issues.length > 0) {
         failures.push(
@@ -262,11 +277,13 @@ export class FakeRenderer implements RendererPort {
                 message: issues.map((i) => i.message).join("; "),
                 details: issues,
               }
-            : {
-                pieceId: piece.id,
-                code: "unknown_template",
-                message: `there is no template "${piece.templateId}"`,
-              },
+            : piece.templateId === OWN_TEMPLATE_ID && ownProblem !== undefined
+              ? { pieceId: piece.id, code: "invalid_template", message: ownProblem }
+              : {
+                  pieceId: piece.id,
+                  code: "unknown_template",
+                  message: `there is no template "${piece.templateId}"`,
+                },
         );
         for (let i = 0; i < stepsOf(piece); i++) opts.onProgress?.({ done: ++done, total });
         continue;
@@ -295,7 +312,7 @@ export class FakeRenderer implements RendererPort {
         }
         opts.onProgress?.({ done: ++done, total });
       }
-      if (clipId !== undefined) {
+      if (clipId !== undefined && !check) {
         // The moving preview is of the first size. What stopped its still stops it too.
         const first = piece.sizes[0];
         if (first !== undefined && !failed(piece.id, first)) await video(piece, first, clipId);

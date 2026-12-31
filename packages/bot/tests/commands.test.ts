@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ADMIN_COMMANDS, COMMANDS } from "../src/commands.ts";
 import { loadBotConfig } from "../src/config.ts";
+import { JOB_STATES } from "../src/job-states.ts";
 import { B, M } from "../src/messages.ts";
 import type { TemplateInfo } from "../src/renderer-port.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
@@ -139,7 +140,7 @@ describe("/status", () => {
 
   it("has a name for every state", () => {
     for (const state of Object.keys(M.state)) expect(M.state[state as keyof typeof M.state]).not.toBe("");
-    expect(Object.keys(M.state)).toHaveLength(15);
+    expect(Object.keys(M.state).sort()).toEqual([...JOB_STATES].sort());
   });
 
   it("shows the first thirty when there are more, and says how many it left out", async () => {

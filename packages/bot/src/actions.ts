@@ -120,6 +120,7 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
 /** What a text is answered with when its job cannot take it now. */
 const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
   busy: M.busyEditing,
+  designing: M.busyDesigning,
   working: M.stillWorking,
   late: M.tooLate,
   finished: M.finished,

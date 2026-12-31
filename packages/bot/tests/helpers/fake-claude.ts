@@ -53,6 +53,8 @@ export const usageEntry = (step: ClaudeStep): StepUsage => ({
  */
 export class FakeClaude implements ClaudePort {
   readonly calls: ClaudeCall[] = [];
+  /** The signal each designer request came with, call by call. */
+  readonly designSignals: (AbortSignal | undefined)[] = [];
   #script: { [S in ClaudeStep]: Answer<S>[] } = { understand: [], edit: [], texts: [], design: [] };
   #gates = new Map<ClaudeStep, Promise<void>>();
   #waiting = new Map<ClaudeStep, number>();
@@ -126,7 +128,12 @@ export class FakeClaude implements ClaudePort {
     );
   }
 
-  design(input: DesignInput): Promise<StepResult<DesignOutcome>> {
+  /**
+   * Like a provider whose answer is on its way: it comes even when nobody waits for it any
+   * more. What each request was given to be called off by is kept in `designSignals`.
+   */
+  design(input: DesignInput, signal?: AbortSignal): Promise<StepResult<DesignOutcome>> {
+    this.designSignals.push(signal);
     return this.#answer("design", input, () =>
       input.review
         ? { outcome: "keep" }

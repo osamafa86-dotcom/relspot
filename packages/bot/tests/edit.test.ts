@@ -265,12 +265,25 @@ describe("an edit that changes nothing", () => {
     expect(datas(now(t, t.preview))).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
   };
 
-  it("says that a designer is needed", async () => {
+  it("hands a change the fields do not cover to the designer, in the editor's own words", async () => {
     const t = await edited({ outcome: "needs_designer", brief: "نقل الشعار إلى اليمين" });
-    expect(last(t)).toMatchObject({ text: M.needsDesigner(1, "نقل الشعار إلى اليمين"), buttons: [] });
-    expect(M.needsDesigner(1, "نقل الشعار إلى اليمين")).toContain("نقل الشعار إلى اليمين");
-    untouched(t);
-    expect(await t.tg.press(t.editor, now(t, t.preview), B.edit)).toBeUndefined();
+    expect(t.claude.inputs("design")[0]).toMatchObject({
+      brief: "حرّك الشعار إلى اليمين",
+      base: { role: "current" },
+    });
+    // How the edit read the change is on record.
+    expect(
+      t.store.events(1).find((event) => event.from === "editing" && event.to === "designing")?.data,
+    ).toEqual({ brief: "نقل الشعار إلى اليمين" });
+    // The design is previewed, and the preview before it can no longer be acted on.
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "preview_ready",
+      specRev: 2,
+      draft: { templateId: "custom" },
+    });
+    expect(last(t).method).toBe("sendPhoto");
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(now(t, t.preview))).toEqual([]);
   });
 
   it("passes on a question from Claude as it is", async () => {
@@ -313,12 +326,12 @@ describe("an edit that changes nothing", () => {
 
   it("puts the note above the proposal when the proposal was being edited", async () => {
     const t = await requested({
-      setup: (app) => app.claude.reply("edit", { outcome: "needs_designer", brief: "شعار آخر" }),
+      setup: (app) => app.claude.reply("edit", { ...usualDraft, outcome: "question", question: "أي شعار؟" }),
     });
     await t.tg.text(t.editor, "غيّر الشعار", { replyTo: t.card.id });
     await t.app.settled();
     const card = now(t, t.card);
-    expect(card.text).toBe(`${M.needsDesigner(1, "شعار آخر")}\n\n${t.card.text}`);
+    expect(card.text).toBe(`${M.editQuestion(1, "أي شعار؟")}\n\n${t.card.text}`);
     expect(card.buttons).toEqual(t.card.buttons);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 1 });
   });

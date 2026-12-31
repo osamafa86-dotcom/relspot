@@ -56,8 +56,11 @@ export interface ClaudePort {
   understand(input: UnderstandInput): Promise<StepResult<Draft>>;
   edit(input: EditInput): Promise<StepResult<EditOutcome>>;
   platformTexts(input: TextsInput): Promise<StepResult<{ platform: string; text: string }[]>>;
-  /** Writes a template for one request, or changes the one it has. */
-  design(input: DesignInput): Promise<StepResult<DesignOutcome>>;
+  /**
+   * Writes a template for one request, or changes the one it has. The request takes
+   * minutes: `signal` gives it up, when nobody waits for its answer any more.
+   */
+  design(input: DesignInput, signal?: AbortSignal): Promise<StepResult<DesignOutcome>>;
 }
 
 /** What asking a provider about its key and its models found. */
@@ -153,7 +156,7 @@ export function createClaude(opts: {
     step: ClaudeStep,
     request: StepRequest,
     schema: z.ZodType<T>,
-    long?: { timeoutMs: number; maxTokens: number },
+    long?: { timeoutMs: number; maxTokens: number; signal?: AbortSignal },
   ): Promise<StepResult<T>> {
     const model = settings.models[step];
     const format = zodOutputFormat(schema);
@@ -189,7 +192,13 @@ export function createClaude(opts: {
                       format: { type: format.type, schema: format.schema },
                     },
                   },
-                  { timeout: long.timeoutMs, signal: AbortSignal.timeout(long.timeoutMs) },
+                  {
+                    timeout: long.timeoutMs,
+                    signal: AbortSignal.any([
+                      AbortSignal.timeout(long.timeoutMs),
+                      ...(long.signal === undefined ? [] : [long.signal]),
+                    ]),
+                  },
                 )
                 .finalMessage();
       } catch (error) {
@@ -236,8 +245,11 @@ export function createClaude(opts: {
       const { output, usage } = await run("texts", textsRequest(input), textsSchema);
       return { output: output.texts, usage };
     },
-    async design(input) {
-      const { output, usage } = await run("design", designRequest(input), designSchema, opts.design);
+    async design(input, signal) {
+      const { output, usage } = await run("design", designRequest(input), designSchema, {
+        ...opts.design,
+        ...(signal === undefined ? {} : { signal }),
+      });
       return { output: toDesignOutcome(output), usage };
     },
   };

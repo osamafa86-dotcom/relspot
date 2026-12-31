@@ -2,7 +2,13 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { JobSpec, MediaItem, SizeId, TemplateManifest } from "@relspot/core";
+import {
+  type JobSpec,
+  type MediaItem,
+  OWN_TEMPLATE_ID,
+  type SizeId,
+  type TemplateManifest,
+} from "@relspot/core";
 import {
   JobCancelledError,
   type JobResult,
@@ -23,9 +29,32 @@ import {
   withNote,
 } from "./cards.ts";
 import { ClaudeError, type StepResult } from "./claude/client.ts";
-import type { EditInput, MediaBrief, Picture, TextsInput, UnderstandInput } from "./claude/prompts.ts";
+import type {
+  DesignInput,
+  EditInput,
+  MediaBrief,
+  Picture,
+  TextsInput,
+  UnderstandInput,
+} from "./claude/prompts.ts";
 import { type Draft, draftSchema } from "./claude/schemas.ts";
 import { finalFileName, StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
+import {
+  checkDesign,
+  type DesignFile,
+  readTemplateFolder,
+  removeTemplateFolder,
+  type StoredFile,
+  textFiles,
+  writeTemplateFolder,
+} from "./design-files.ts";
+import {
+  checkProblems,
+  type DesignerBasics,
+  designFields,
+  loadDesignerBasics,
+  storedManifest,
+} from "./designing.ts";
 import { buildJobSpec } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
@@ -71,6 +100,16 @@ interface Shortening {
   size: string;
 }
 
+/** What the designer is asked for. */
+interface DesignAsk {
+  /** "style": a look of its own. "change": a change to the design the editor has in front of them. */
+  kind: "style" | "change";
+  /** The editor's own words. */
+  brief: string;
+  /** The editor's reference picture: a file of the job's input folder. */
+  reference?: string;
+}
+
 /** What a job carries from one step to the next. Stored in the job's `pending`. */
 interface Notes {
   /** The template the editor chose. */
@@ -81,6 +120,10 @@ interface Notes {
   instruction?: string;
   origin?: Origin;
   shortening?: Shortening;
+  /** The design being made. */
+  design?: DesignAsk;
+  /** What the designer said it made: it goes with the preview that shows it. */
+  designNote?: string;
 }
 
 interface Designed {
@@ -99,8 +142,26 @@ interface Failed {
 /** How understanding a request ended. */
 type Outcome = ({ kind: "proposal" } & Designed) | { kind: "question"; question: string } | Failed;
 
-/** How an edit ended: with a new draft, or with something to tell the editor and the draft as it was. */
-type Revision = ({ kind: "draft" } & Designed) | { kind: "note"; text: string };
+/**
+ * How an edit ended: with a new draft, with a change only the designer can make, or with
+ * something to tell the editor and the draft as it was.
+ */
+type Revision =
+  ({ kind: "draft" } & Designed) | { kind: "designer"; brief: string } | { kind: "note"; text: string };
+
+/** A design that passed its check well enough to be previewed. */
+interface Attempt extends Designed {
+  /** The whole template, as it is stored and laid out. */
+  files: StoredFile[];
+  /** What the designer says it made, for the editor. */
+  note: string;
+}
+
+/**
+ * How designing ended: with a design, with something to tell the editor and the job as it
+ * was, or given up because the job was cancelled or the bot is stopping.
+ */
+type DesignEnding = ({ kind: "design" } & Attempt) | { kind: "note"; text: string } | { kind: "dropped" };
 
 /** What became of a text sent for a job. */
 export type Said =
@@ -110,6 +171,8 @@ export type Said =
   | "started"
   /** An earlier edit is still being applied. */
   | "busy"
+  /** A design is still being made. */
+  | "designing"
   /** The request is still being understood. */
   | "working"
   /** The finals are on their way. */
@@ -127,7 +190,7 @@ interface Texts {
 
 /** One Telegram message carries this many UTF-16 units. */
 const MESSAGE_LIMIT = 4096;
-/** Claude is shown this many of a preview's pictures. */
+/** Claude is shown this many of a preview's pictures, and the designer this many of its check's. */
 const PREVIEWS_SHOWN = 4;
 const MB = 1024 * 1024;
 /** The key under which a round records that it said a clip was held under Telegram's limit. */
@@ -165,7 +228,14 @@ interface Left {
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
 /** The stages of the bot's own work: a job is in one only while something works on it. */
-const WORKING: JobState[] = ["understanding", "editing", "previewing", "rendering_final", "delivering"];
+const WORKING: JobState[] = [
+  "understanding",
+  "editing",
+  "designing",
+  "previewing",
+  "rendering_final",
+  "delivering",
+];
 /**
  * A job left in such a stage with nothing working on it is looked at again after this
  * long, then after twice as long each time, up to the longest wait.
@@ -253,6 +323,10 @@ export class JobEngine {
   #fetching = new Set<number>();
   /** The deliveries on their way into the archive. Each resolves with whether the archive took it. */
   #archiving = new Map<number, Promise<boolean>>();
+  /** The designs being made: each can be given up. */
+  #designs = new Map<number, AbortController>();
+  /** What every designer request carries, once it was read. */
+  #basics: Promise<DesignerBasics> | undefined;
   #stopped = false;
 
   constructor(deps: EngineDeps) {
@@ -671,31 +745,9 @@ export class JobEngine {
     const { store, clock } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined) return "none";
-    let origin: Origin;
-    switch (job.state) {
-      case "proposed":
-        origin = "proposal";
-        break;
-      case "preview_ready":
-        origin = "preview";
-        break;
-      case "preview_queued":
-      case "previewing":
-        origin = "render";
-        break;
-      case "editing":
-        return "busy";
-      case "collecting":
-      case "understanding":
-      case "asking":
-        return "working";
-      case "final_queued":
-      case "rendering_final":
-      case "delivering":
-        return "late";
-      default:
-        return "finished";
-    }
+    const taking = this.#taking(job.state);
+    if ("said" in taking) return taking.said;
+    const { origin } = taking;
     const notes: Notes = { instruction: words.trim(), origin };
     const event = { actor: `user:${by}`, now: clock.now(), note: "edit", data: { origin } };
     // Someone else moved the job in this very moment: an edit, most likely.
@@ -712,6 +764,63 @@ export class JobEngine {
     return "started";
   }
 
+  /** Where a change finds the job, or why the job cannot take one now. */
+  #taking(state: JobState): { origin: Origin } | { said: Said } {
+    switch (state) {
+      case "proposed":
+        return { origin: "proposal" };
+      case "preview_ready":
+        return { origin: "preview" };
+      case "preview_queued":
+      case "previewing":
+        return { origin: "render" };
+      case "editing":
+        return { said: "busy" };
+      case "designing":
+        return { said: "designing" };
+      case "collecting":
+      case "understanding":
+      case "asking":
+        return { said: "working" };
+      case "final_queued":
+      case "rendering_final":
+      case "delivering":
+        return { said: "late" };
+      default:
+        return { said: "finished" };
+    }
+  }
+
+  /**
+   * A look of its own for the job, asked for in words, by a reference picture (a file of the
+   * job's input folder), or both. Taken wherever a change in words is, and answered like one.
+   */
+  async requestStyle(jobId: number, asked: { words: string; reference?: string }, by: number): Promise<Said> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined) return "none";
+    const taking = this.#taking(job.state);
+    if ("said" in taking) return taking.said;
+    const { origin } = taking;
+    const design: DesignAsk = {
+      kind: "style",
+      brief: asked.words.trim(),
+      ...(asked.reference === undefined ? {} : { reference: asked.reference }),
+    };
+    const event = { actor: `user:${by}`, now: clock.now(), note: "new style", data: { origin } };
+    if (!store.moveJob(jobId, job.state, "designing", event, { pending: { design, origin } })) return "busy";
+    // A preview of the design as it was is of no use any more.
+    this.#queue.abort(jobId);
+    this.#saidToWait.delete(jobId);
+    if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    try {
+      await this.#show(jobId, { text: M.designWorking(jobId) });
+    } finally {
+      this.#deps.track(this.exclusive(jobId, () => this.#designing(jobId)));
+    }
+    return "started";
+  }
+
   /** False when the job was already finished. Work in hand notices and lets go. */
   async cancel(jobId: number, by: number): Promise<boolean> {
     const { store, clock } = this.#deps;
@@ -721,6 +830,7 @@ export class JobEngine {
       return false;
     }
     this.#queue.abort(jobId);
+    this.#designs.get(jobId)?.abort();
     this.#saidToWait.delete(jobId);
     this.#texts.delete(jobId);
     if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
@@ -785,10 +895,15 @@ export class JobEngine {
     this.#queue.wake();
   }
 
-  /** No render is started any more. What runs goes on to its end; what was left unfinished waits for the next start. */
+  /**
+   * No render is started any more. What runs goes on to its end, except a design in the
+   * making; what was left unfinished waits for the next start.
+   */
   stop(): void {
     this.#stopped = true;
     this.#queue.stop();
+    // A design takes minutes: it is given up, and made again from its start by the next run.
+    for (const design of this.#designs.values()) design.abort();
     for (const entry of this.#left.values()) entry.cancel?.();
     this.#left.clear();
   }
@@ -893,6 +1008,10 @@ export class JobEngine {
       case "editing":
         if (restart) await this.#sayResumed(job);
         track(this.exclusive(job.id, () => this.#edit(job.id)));
+        return true;
+      case "designing":
+        if (restart) await this.#sayResumed(job);
+        track(this.exclusive(job.id, () => this.#designing(job.id)));
         return true;
       case "previewing":
       case "rendering_final":
@@ -1252,6 +1371,7 @@ export class JobEngine {
 
     let result: JobResult;
     try {
+      await this.#ready(job);
       result = await renderer.render(jobDir(config.dataDir, job.id), "preview", {
         signal,
         maxFileBytes: this.#sendable().bytes,
@@ -1344,10 +1464,15 @@ export class JobEngine {
       : store.listMedia(job.id).some((media) => !media.sentAsFile)
         ? "photo"
         : "file";
+    const { shortening, designNote } = notesOf(job);
+    const said = [
+      ...(designNote === undefined ? [] : [M.designNote(designNote)]),
+      ...(shortening === undefined ? [] : [M.shortened]),
+    ];
     const ids = await sendPreview(api, job, result, {
       dir: jobDir(config.dataDir, job.id),
       lowRes,
-      ...(notesOf(job).shortening === undefined ? {} : { note: M.shortened }),
+      ...(said.length === 0 ? {} : { note: said.join("\n") }),
     });
     // Nothing is awaited between this look at the job and its move: it cannot leave in between.
     const moved =
@@ -1410,7 +1535,7 @@ export class JobEngine {
       });
       return;
     }
-    const earlier = notesOf(job).shortening;
+    const { shortening: earlier, designNote } = notesOf(job);
     if (glyphs !== undefined) {
       // No shorter text draws a character the fonts lack: the editor has to change the words.
       const [issue] = (Array.isArray(glyphs.details) ? glyphs.details : []) as {
@@ -1453,6 +1578,7 @@ export class JobEngine {
       ].join("\n"),
       origin: "shorten",
       shortening: { round, original, ...tightest },
+      ...(designNote === undefined ? {} : { designNote }),
     };
     // The edit runs as work of its own: the render slot is free for others meanwhile.
     const moved = store.moveJob(
@@ -1566,7 +1692,8 @@ export class JobEngine {
     const current = draftSchema.parse(job.draft);
     const media = await this.#download(job);
     const briefs = await this.#inspect(job, media);
-    const templates = this.#manifests();
+    // The job's own template is one of those its text can be put into.
+    const templates = this.#manifests(job);
     const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
     const input: EditInput = {
       editorText: job.editorText,
@@ -1584,7 +1711,9 @@ export class JobEngine {
         claude.edit(problems === undefined ? input : { ...input, problems }),
       );
       if (outcome.outcome === "needs_designer") {
-        return { kind: "note", text: M.needsDesigner(job.id, outcome.brief) };
+        // Text that does not fit is made shorter, never designed around.
+        if (notes.origin === "shorten") return { kind: "note", text: M.failed.edit(job.id) };
+        return { kind: "designer", brief: outcome.brief };
       }
       if (outcome.outcome === "question" && outcome.question !== null) {
         return { kind: "note", text: M.editQuestion(job.id, outcome.question) };
@@ -1633,6 +1762,28 @@ export class JobEngine {
       note: revision.kind === "draft" ? "edited" : "unchanged",
     };
 
+    if (revision.kind === "designer") {
+      // The designer is asked in the editor's own words; how the edit read them is on record.
+      const design: DesignAsk = { kind: "change", brief: notes.instruction?.trim() || revision.brief };
+      const moved = store.moveJob(
+        jobId,
+        "editing",
+        "designing",
+        { actor: "bot", now: clock.now(), note: "needs the designer", data: { brief: revision.brief } },
+        { pending: { design, origin } },
+      );
+      if (!moved) {
+        await this.#redraw(jobId);
+        return;
+      }
+      try {
+        await this.#show(jobId, { text: M.designWorking(jobId) });
+      } finally {
+        this.#deps.track(this.exclusive(jobId, () => this.#designing(jobId)));
+      }
+      return;
+    }
+
     if (revision.kind === "draft") {
       const patch = { draft: revision.draft, specRev: job.specRev + 1 };
       await writeJobSpec(jobDir(config.dataDir, jobId), revision.spec);
@@ -1643,7 +1794,13 @@ export class JobEngine {
         return;
       }
       // While text is being shortened, the next render says whether this round was enough.
-      const pending = notes.shortening === undefined ? null : { shortening: notes.shortening };
+      const pending =
+        notes.shortening === undefined
+          ? null
+          : {
+              shortening: notes.shortening,
+              ...(notes.designNote === undefined ? {} : { designNote: notes.designNote }),
+            };
       if (store.moveJob(jobId, "editing", "preview_queued", event, { ...patch, pending })) {
         await this.#enqueued(jobId, "preview");
       }
@@ -1677,6 +1834,364 @@ export class JobEngine {
     }
   }
 
+  // ----- designing
+
+  /** What every designer request carries. Read once; read again when that failed. */
+  #designerBasics(): Promise<DesignerBasics> {
+    this.#basics ??= loadDesignerBasics(this.#deps.renderer).catch((error: unknown) => {
+      this.#basics = undefined;
+      throw error;
+    });
+    return this.#basics;
+  }
+
+  /**
+   * Makes the design the job asks for: a template of its own. The designer writes it, the
+   * program checks it and draws it in every size, and the designer is shown what came of it
+   * until the design holds or the rounds are used up. A design that cannot be made leaves
+   * the job as it was: the editor is told why, and the job returns to where it was asked.
+   */
+  async #designing(jobId: number): Promise<void> {
+    const { store, config, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "designing" || this.#stopped) return;
+    const notes = notesOf(job);
+    const abort = new AbortController();
+    this.#designs.set(jobId, abort);
+    let ending: DesignEnding;
+    try {
+      ending = await this.#designRounds(job, notes, abort.signal);
+    } catch (error) {
+      if (abort.signal.aborted) ending = { kind: "dropped" };
+      else {
+        // A design that cannot be made leaves the job as it was: the job does not fail over it.
+        const code = error instanceof ClaudeError ? error.code : "internal";
+        log.error("a design failed", { jobId, origin: notes.origin, code, error });
+        const text =
+          code === "refused"
+            ? M.editRefused(jobId, config.aiName)
+            : code === "unavailable" || code === "auth"
+              ? M.claudeUnavailable(jobId, config.aiName)
+              : M.designFailed(jobId);
+        ending = { kind: "note", text };
+      }
+    } finally {
+      if (this.#designs.get(jobId) === abort) this.#designs.delete(jobId);
+    }
+    await this.#concludeDesign(jobId, notes, ending);
+  }
+
+  /** The rounds of one design: asked, checked, drawn, and shown to the designer again. */
+  async #designRounds(job: JobRow, notes: Notes, signal: AbortSignal): Promise<DesignEnding> {
+    const { store, claude, config, log } = this.#deps;
+    // What an attempt the last run was cut off in left in the job's folder goes first.
+    await this.#restoreDesign(job);
+    const ask = notes.design;
+    const current = draftSchema.safeParse(job.draft).data;
+    if (ask === undefined || current === undefined) return { kind: "note", text: M.designFailed(job.id) };
+
+    const basics = await this.#designerBasics();
+    const media = await this.#download(job);
+    const briefs = await this.#inspect(job, media);
+    const base = await this.#designBase(job, current, basics);
+    const reference =
+      ask.reference === undefined ? undefined : await this.#referencePicture(job, ask.reference);
+    // A picture that cannot be shown, and no word beside it: there is nothing to design from.
+    if (ask.reference !== undefined && reference === undefined && ask.brief === "") {
+      return { kind: "note", text: M.designFailed(job.id) };
+    }
+    const asked = current.sizes.length > 0 ? current.sizes : config.defaultSizes;
+    // The sizes the request is made in now are those the design has to hold in.
+    const sizes = this.#design(job)?.spec.pieces[0]?.sizes ?? asked;
+    const input: DesignInput = {
+      brief: ask.brief,
+      ...(reference === undefined ? {} : { reference }),
+      editorText: job.editorText,
+      media: briefs,
+      current,
+      sizes,
+      contract: basics.contract,
+      baseCss: basics.baseCss,
+      brand: basics.brand,
+      // A template shown in place of an unreadable one is not the design the editor has seen.
+      base: { role: ask.kind === "change" && base.present ? "current" : "example", files: base.files },
+    };
+    const about = { current, items: media.items, sizes, carried: ask.kind === "change" ? base.carried : [] };
+
+    let review: DesignInput["review"];
+    /** The last design that can be previewed. */
+    let kept: Attempt | undefined;
+    /** The check of the design last written found nothing. */
+    let clean = false;
+    for (let round = 0; round <= config.design.rounds; round++) {
+      if (round > 0 && store.getJob(job.id)?.state === "designing") {
+        await this.#show(job.id, { text: M.designRound(job.id, round, config.design.rounds) }).catch(
+          (error: unknown) => log.warn("a card could not be updated", { jobId: job.id, error }),
+        );
+      }
+      const outcome = await this.#ask(job.id, () =>
+        claude.design(review === undefined ? input : { ...input, review }, signal),
+      );
+      if (signal.aborted) throw new JobCancelledError();
+      if (outcome.outcome === "cannot") {
+        // Said of a design that is already written, it changes nothing about that design.
+        if (review === undefined) return { kind: "note", text: M.designCannot(job.id, outcome.reason) };
+        break;
+      }
+      if (outcome.outcome === "keep") {
+        // There is nothing to keep before a design was written, and what the program refused is not kept.
+        if (review === undefined || clean) break;
+        continue;
+      }
+      const tried = await this.#tryDesign(job, about, outcome, signal);
+      if (tried.attempt !== undefined) kept = tried.attempt;
+      clean = tried.problems.length === 0;
+      review = {
+        files: outcome.files,
+        fields: outcome.fields,
+        problems: tried.problems,
+        pictures: tried.pictures,
+      };
+    }
+    if (kept === undefined) {
+      log.warn("no design that can be previewed came of the rounds", {
+        jobId: job.id,
+        problems: review?.problems,
+      });
+      return { kind: "note", text: M.designFailed(job.id) };
+    }
+    return { kind: "design", ...kept };
+  }
+
+  /**
+   * Checks one design as the designer wrote it, and draws it in every size with the
+   * request's text and pictures. Gives what the designer is told of it, the pictures that
+   * were drawn, and the design itself when it can be previewed: when nothing is wrong with
+   * it but text that does not fit its box, which the preview's own rounds make shorter.
+   * The design lies in the job's folder only while it is drawn.
+   */
+  async #tryDesign(
+    job: JobRow,
+    about: { current: Draft; items: MediaItem[]; sizes: SizeId[]; carried: StoredFile[] },
+    written: { files: DesignFile[]; fields: Draft["fields"]; note: string },
+    signal: AbortSignal,
+  ): Promise<{ attempt?: Attempt; problems: string[]; pictures: Picture[] }> {
+    const { renderer, config, log } = this.#deps;
+    const checked = checkDesign(
+      written.files,
+      designFields(written.files, written.fields),
+      config.design,
+      about.carried,
+    );
+    if (!checked.ok) return { problems: checked.problems, pictures: [] };
+    const { manifest } = checked;
+    const problems: string[] = [];
+    const lacking = about.sizes.filter((size) => !manifest.sizes.includes(size));
+    if (lacking.length > 0) {
+      problems.push(
+        `template.json: "sizes" lacks ${lacking.join(", ")}. The request is made in ${about.sizes.join(", ")}, and the design must hold in each of them`,
+      );
+    }
+    // A way of fitting a picture that the design's slot does not offer is left to the design.
+    const placements = about.current.placements.map((placement) => {
+      const item = about.items.find((candidate) => candidate.id === placement.mediaId);
+      const slot = item === undefined ? undefined : manifest.media.find((s) => s.accepts.includes(item.kind));
+      const offered = placement.fit == null || slot === undefined || slot.fits.includes(placement.fit);
+      return offered ? placement : { ...placement, fit: null };
+    });
+    // The later slides of an album are drawn with the picture and the brand alone.
+    const draft: Draft = {
+      ...about.current,
+      templateId: OWN_TEMPLATE_ID,
+      fields: written.fields,
+      slideFields: [],
+      placements,
+    };
+    const catalog = new Map(this.#manifests().map((entry) => [entry.id, entry]));
+    catalog.set(OWN_TEMPLATE_ID, manifest);
+    const built = buildJobSpec(draft, about.items, catalog, { sizes: config.defaultSizes });
+    if (!built.ok) {
+      problems.push(...built.problems.map((problem) => `the request does not fit the design: ${problem}`));
+    }
+    if (problems.length > 0 || !built.ok) return { problems, pictures: [] };
+
+    const dir = jobDir(config.dataDir, job.id);
+    let result: JobResult;
+    let pictures: Picture[];
+    try {
+      await writeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID), checked.files);
+      await writeJobSpec(dir, built.spec);
+      result = await renderer.render(dir, "check", { signal });
+      pictures = await this.#checkPictures(dir, result);
+    } finally {
+      // Whatever ends this try, the folder holds again what the database has.
+      await this.#restoreDesign(job);
+      await rm(path.join(dir, "output", "check"), { recursive: true, force: true }).catch((error: unknown) =>
+        log.warn("a check's pictures could not be removed", { jobId: job.id, error }),
+      );
+    }
+    if (signal.aborted) throw new JobCancelledError();
+    if (result.failures.length > 0) {
+      log.info("a design's check found problems", { jobId: job.id, failures: result.failures });
+    }
+    const usable = result.failures.length === 0 || tightBoxes(result.failures) !== undefined;
+    return {
+      ...(usable
+        ? { attempt: { draft, spec: built.spec, manifest, files: checked.files, note: written.note } }
+        : {}),
+      problems: checkProblems(result.failures, built.spec.pieces.length > 1),
+      pictures,
+    };
+  }
+
+  /** The pictures a check drew, as the designer is shown them. */
+  async #checkPictures(dir: string, result: JobResult): Promise<Picture[]> {
+    const files = result.outputs.map((output) => output.file).filter((file) => /\.jpe?g$/i.test(file));
+    return Promise.all(
+      files.slice(0, PREVIEWS_SHOWN).map(async (file): Promise<Picture> => {
+        const bytes = await readFile(path.join(dir, file));
+        return { mediaType: "image/jpeg", base64: bytes.toString("base64") };
+      }),
+    );
+  }
+
+  /**
+   * The template a design starts from: the job's own, or the one its draft names. The text
+   * files are what the designer reads; the others are kept beside a change to them. Where
+   * neither can be read, a built-in template shows the form.
+   */
+  async #designBase(
+    job: JobRow,
+    current: Draft,
+    basics: DesignerBasics,
+  ): Promise<{ files: DesignFile[]; carried: StoredFile[]; present: boolean }> {
+    const { store, renderer, log } = this.#deps;
+    let files: StoredFile[] | undefined;
+    if (current.templateId === OWN_TEMPLATE_ID) files = store.ownTemplate(job.id);
+    else {
+      const info = renderer.templates().find((entry) => entry.manifest.id === current.templateId);
+      if (info !== undefined) {
+        files = await readTemplateFolder(info.dir).catch((error: unknown) => {
+          log.warn("a template's folder could not be read for the designer", {
+            jobId: job.id,
+            templateId: current.templateId,
+            error,
+          });
+          return undefined;
+        });
+      }
+    }
+    const text = files === undefined ? [] : textFiles(files);
+    if (files === undefined || !text.some((file) => file.name === "template.json")) {
+      return { files: basics.example, carried: [], present: false };
+    }
+    const read = new Set(text.map((file) => file.name));
+    return { files: text, carried: files.filter((file) => !read.has(file.name)), present: true };
+  }
+
+  /** The editor's reference picture, as the designer is shown it. Nothing when it cannot be shown. */
+  async #referencePicture(job: JobRow, name: string): Promise<Picture | undefined> {
+    const { config, log } = this.#deps;
+    const input = path.join(jobDir(config.dataDir, job.id), "input");
+    try {
+      const file = path.resolve(input, name);
+      if (!file.startsWith(`${input}${path.sep}`)) throw new Error("not a file of the job's input folder");
+      const bytes = await readFile(file);
+      // Like every picture a step is shown, it is a JPEG.
+      if (!(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff))
+        throw new Error("not a JPEG picture");
+      return { mediaType: "image/jpeg", base64: bytes.toString("base64") };
+    } catch (error) {
+      log.warn("a reference picture could not be read", { jobId: job.id, name, error });
+      return undefined;
+    }
+  }
+
+  /**
+   * Stores the design and sends the job to its preview; or tells the editor why there is
+   * none, and returns the job to where the design was asked for.
+   */
+  async #concludeDesign(jobId: number, notes: Notes, ending: DesignEnding): Promise<void> {
+    const { store, clock, config } = this.#deps;
+    const job = store.getJob(jobId);
+    // Cancelled while the design was made: its card already says so. Given up for a stop:
+    // the job stays as it is, and the next run makes the design from its start.
+    if (job?.state !== "designing" || ending.kind === "dropped") return;
+    const origin = notes.origin ?? "preview";
+
+    if (ending.kind === "design") {
+      const dir = jobDir(config.dataDir, jobId);
+      await writeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID), ending.files);
+      await writeJobSpec(dir, ending.spec);
+      const note = ending.note.trim();
+      const moved = store.moveJob(
+        jobId,
+        "designing",
+        "preview_queued",
+        { actor: "bot", now: clock.now(), note: "designed", data: { kind: notes.design?.kind ?? "change" } },
+        {
+          draft: ending.draft,
+          specRev: job.specRev + 1,
+          ownTemplate: ending.files,
+          pending: note === "" ? null : { designNote: note },
+        },
+      );
+      if (!moved) {
+        // Cancelled in this very moment: the folder goes back to what the database has.
+        await this.#restoreDesign(job);
+        await this.#redraw(jobId);
+        return;
+      }
+      await this.#enqueued(jobId, "preview");
+      return;
+    }
+
+    // No design: the editor is told why, and the job returns to where it was asked for one.
+    const event = { actor: "bot", now: clock.now(), note: "not designed" };
+    if (origin === "proposal") {
+      const card = this.#proposal(job);
+      await this.#show(jobId, card === undefined ? { text: ending.text } : withNote(ending.text, card));
+      if (!store.moveJob(jobId, "designing", "proposed", event, { pending: null })) await this.#redraw(jobId);
+      return;
+    }
+    // The note stays in the chat; what the job says next goes below it.
+    await this.#show(jobId, { text: ending.text });
+    store.patchJob(jobId, { receiptMessageId: null }, clock.now());
+    const to = origin === "render" ? "preview_queued" : "preview_ready";
+    const moved = store.moveJob(jobId, "designing", to, event, { pending: null });
+    if (moved && to === "preview_queued") await this.#enqueued(jobId, "preview");
+  }
+
+  /**
+   * Lays the job's design out as the database has it: its own template, or none, and the
+   * description of the job.
+   */
+  async #restoreDesign(job: JobRow): Promise<void> {
+    const { store, config } = this.#deps;
+    const dir = jobDir(config.dataDir, job.id);
+    const stored = store.ownTemplate(job.id);
+    if (stored === undefined) await removeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID));
+    else await writeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID), stored);
+    const design = this.#design(job);
+    if (design !== undefined) await writeJobSpec(dir, design.spec);
+  }
+
+  /**
+   * Before a render: the job's folder holds its design as the database has it. A folder
+   * that came back from the archive or from a backup has neither the job's own template
+   * nor its description; a template the database does not know is not drawn.
+   */
+  async #ready(job: JobRow): Promise<void> {
+    const dir = jobDir(this.#deps.config.dataDir, job.id);
+    const own = path.join(dir, OWN_TEMPLATE_ID);
+    const sound =
+      this.#deps.store.ownTemplate(job.id) === undefined
+        ? !existsSync(own)
+        : existsSync(path.join(own, "template.json"));
+    if (sound && existsSync(path.join(dir, "job.json"))) return;
+    await this.#restoreDesign(job);
+  }
+
   // ----- the finals
 
   async #final(job: JobRow, signal: AbortSignal): Promise<void> {
@@ -1701,6 +2216,7 @@ export class JobEngine {
     });
     let result: JobResult;
     try {
+      await this.#ready(job);
       result = await renderer.render(jobDir(config.dataDir, job.id), "final", {
         signal,
         maxFileBytes: this.#sendable().bytes,
@@ -1922,8 +2438,12 @@ export class JobEngine {
 
   // ----- the card
 
-  #manifests(): TemplateManifest[] {
-    return this.#deps.renderer.templates().map((info) => info.manifest);
+  /** The team's templates; with a job, its own template too, when it has one. */
+  #manifests(job?: Pick<JobRow, "id">): TemplateManifest[] {
+    const catalogue = this.#deps.renderer.templates().map((info) => info.manifest);
+    const stored = job === undefined ? undefined : this.#deps.store.ownTemplate(job.id);
+    const own = stored === undefined ? undefined : storedManifest(stored);
+    return own === undefined ? catalogue : [...catalogue, own];
   }
 
   /** The stored draft (or this one) with the job it describes. Nothing when it no longer fits the templates. */
@@ -1931,7 +2451,7 @@ export class JobEngine {
     const { store, config } = this.#deps;
     const draft = other ?? draftSchema.safeParse(job.draft).data;
     if (draft === undefined) return undefined;
-    const catalog = new Map(this.#manifests().map((manifest) => [manifest.id, manifest]));
+    const catalog = new Map(this.#manifests(job).map((manifest) => [manifest.id, manifest]));
     const manifest = draft.templateId === null ? undefined : catalog.get(draft.templateId);
     const items = store
       .listMedia(job.id)

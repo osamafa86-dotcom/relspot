@@ -153,7 +153,13 @@ export function createGemini(opts: {
       : "RELSPOT_GEMINI_MODEL";
 
   /** One request. A failure of the request itself is thrown; the reply is returned as it came. */
-  async function ask(step: ClaudeStep, body: unknown, usage: StepUsage[]): Promise<Reply | undefined> {
+  async function ask(
+    step: ClaudeStep,
+    body: unknown,
+    usage: StepUsage[],
+    signal?: AbortSignal,
+  ): Promise<Reply | undefined> {
+    const time = AbortSignal.timeout(step === "design" ? opts.design.timeoutMs : settings.timeoutMs);
     let response: Response;
     try {
       response = await send(
@@ -162,7 +168,7 @@ export function createGemini(opts: {
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(step === "design" ? opts.design.timeoutMs : settings.timeoutMs),
+          signal: signal === undefined ? time : AbortSignal.any([time, signal]),
         },
       );
     } catch (error) {
@@ -199,6 +205,7 @@ export function createGemini(opts: {
     step: ClaudeStep,
     request: StepRequest,
     schema: z.ZodType<T>,
+    signal?: AbortSignal,
   ): Promise<StepResult<T>> {
     const { $schema: _, ...shape } = z.toJSONSchema(schema) as Record<string, unknown>;
     const body = {
@@ -208,7 +215,7 @@ export function createGemini(opts: {
     };
     const usage: StepUsage[] = [];
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-      const reply = (await ask(step, body, usage)) ?? {};
+      const reply = (await ask(step, body, usage, signal)) ?? {};
       const candidate = reply.candidates?.[0];
       const stopReason = candidate?.finishReason ?? reply.promptFeedback?.blockReason ?? "unknown";
       const used = reply.usageMetadata ?? {};
@@ -257,8 +264,8 @@ export function createGemini(opts: {
       const { output, usage } = await run("texts", textsRequest(input), textsSchema);
       return { output: output.texts, usage };
     },
-    async design(input) {
-      const { output, usage } = await run("design", designRequest(input), designSchema);
+    async design(input, signal) {
+      const { output, usage } = await run("design", designRequest(input), designSchema, signal);
       return { output: toDesignOutcome(output), usage };
     },
   };
