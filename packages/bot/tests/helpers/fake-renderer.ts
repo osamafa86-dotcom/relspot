@@ -17,7 +17,13 @@ import {
   type JobResult,
   type Quality,
 } from "@relspot/renderer";
-import type { Inspection, RendererPort, RenderOptions, TemplateInfo } from "../../src/renderer-port.ts";
+import type {
+  Inspection,
+  RendererPort,
+  RenderOptions,
+  TemplateInfo,
+  TemplateProblem,
+} from "../../src/renderer-port.ts";
 import { repositoryTemplates } from "./catalog.ts";
 import { repoRoot, tiny, clip as tinyClip } from "./paths.ts";
 
@@ -87,6 +93,14 @@ export class FakeRenderer implements RendererPort {
 
   templates(): TemplateInfo[] {
     return this.#templates;
+  }
+
+  /** How many times the template folders were read again. */
+  reloads = 0;
+
+  async reload(): Promise<TemplateProblem[]> {
+    this.reloads++;
+    return [];
   }
 
   /** The size inspection reports for this media id. Others are 1280x853, the fixture photo's size. */

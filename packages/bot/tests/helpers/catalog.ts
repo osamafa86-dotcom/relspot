@@ -13,7 +13,7 @@ export function repositoryTemplates(): TemplateInfo[] {
       const dir = path.join(root, entry.name);
       const manifest = parseManifest(JSON.parse(readFileSync(path.join(dir, "template.json"), "utf8")));
       const preview = path.join(dir, "preview.jpg");
-      return { manifest, builtin: true, ...(existsSync(preview) ? { previewFile: preview } : {}) };
+      return { manifest, builtin: true, dir, ...(existsSync(preview) ? { previewFile: preview } : {}) };
     });
 }
 

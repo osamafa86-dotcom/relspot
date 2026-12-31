@@ -41,7 +41,7 @@ const reason = (error: unknown): string => {
 /**
  * The renderer as a service at `url` (see startRendererServer). The service must run the
  * version given here: paths pass between the two, and both must mean the same files.
- * Its templates are read once, now. `snapshotEdge` goes with every inspection.
+ * Its templates are read now, and again at each reload. `snapshotEdge` goes with every inspection.
  */
 export async function connectRenderer(opts: {
   url: string;
@@ -85,12 +85,18 @@ export async function connectRenderer(opts: {
     );
   }
 
-  return {
+  const service: RendererService = {
     problems: info.problems,
     concurrency: info.concurrency,
     imageScale: info.imageScale,
     brandDir: info.brandDir,
     templates: () => info.templates,
+    reload: async () => {
+      const fresh = await call<Pick<Info, "templates" | "problems">>("/v1/reload", {});
+      info.templates = fresh.templates;
+      service.problems = fresh.problems;
+      return fresh.problems;
+    },
     inspect: async (jobDir, media, options = {}) => {
       const snapshotEdge = options.snapshotEdge ?? opts.snapshotEdge;
       const { inspections } = await call<{ inspections: Inspection[] }>("/v1/inspect", {
@@ -159,4 +165,5 @@ export async function connectRenderer(opts: {
     // The service is not this process's to close.
     close: async () => {},
   };
+  return service;
 }

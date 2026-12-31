@@ -154,6 +154,11 @@ export async function startRendererServer(opts: {
         problems: service.problems,
       });
     }
+    if (route === "POST /v1/reload") {
+      await readBody(req);
+      const problems = await service.reload();
+      return json(res, 200, { templates: service.templates(), problems });
+    }
     if (route === "POST /v1/inspect") return inspect(req, res);
     if (route === "POST /v1/render") return render(req, res);
     json(res, 404, { error: { name: "NotFound", message: `the renderer has no ${route}` } });

@@ -14,13 +14,20 @@ export async function rendererService(
   concurrency: number,
   opts: { templates?: boolean } = {},
 ): Promise<RendererServer> {
-  const templates = opts.templates ? builtinManifests().map((manifest) => ({ manifest, builtin: true })) : [];
+  const templates = opts.templates
+    ? builtinManifests().map((manifest) => ({
+        manifest,
+        builtin: true,
+        dir: path.join(repoRoot, "templates", manifest.id),
+      }))
+    : [];
   const service: RendererService = {
     problems: [],
     concurrency,
     imageScale: 2,
     brandDir: path.join(repoRoot, "brand"),
     templates: () => templates,
+    reload: async () => [],
     inspect: async () => [],
     render: async () => {
       throw new Error("this service draws nothing");

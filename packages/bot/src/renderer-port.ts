@@ -7,4 +7,5 @@ export {
   type RendererService,
   type RenderOptions,
   type TemplateInfo,
+  type TemplateProblem,
 } from "@relspot/renderer";

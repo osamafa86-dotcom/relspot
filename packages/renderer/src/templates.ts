@@ -16,7 +16,8 @@ export type TemplateProblemCode =
   | "file_not_allowed"
   | "too_large"
   | "duplicate_id"
-  | "reserved_id";
+  | "reserved_id"
+  | "preview_failed";
 
 export interface TemplateProblem {
   dir: string;

@@ -57,9 +57,11 @@ function fakeService(over: Partial<RendererService> = {}) {
       {
         manifest: { id: "news", name: "خبر" } as unknown as TemplateManifest,
         builtin: true,
+        dir: "/app/templates/news",
         previewFile: "/app/templates/news/preview.jpg",
       },
     ],
+    reload: async () => [],
     inspect: async (_jobDir, items) =>
       items.map(
         (item, index): Inspection =>

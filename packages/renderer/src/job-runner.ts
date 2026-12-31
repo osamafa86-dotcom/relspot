@@ -249,9 +249,10 @@ export async function renderJob(
   // A check is a preview without its moving clip.
   const moving = opts.quality === "preview";
   const own = await ownTemplate(jobDir, deps);
-  if (own !== undefined && !(own instanceof Error)) {
-    deps = { ...deps, catalog: new Map(deps.catalog).set(OWN_TEMPLATE_ID, own) };
-  }
+  // The catalogue as it is now, with the job's own template: a reload does not reach this render.
+  const catalog = new Map(deps.catalog);
+  if (own !== undefined && !(own instanceof Error)) catalog.set(OWN_TEMPLATE_ID, own);
+  deps = { ...deps, catalog };
   const mediaById = new Map(spec.media.map((item) => [item.id, item]));
   const clipsOf = (piece: Piece): string[] =>
     mediaIdsOf(piece).filter((id) => mediaById.get(id)?.kind === "video");

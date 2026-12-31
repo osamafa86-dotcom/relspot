@@ -10,7 +10,8 @@ import {
   renderJob,
 } from "./job-runner.ts";
 import { inspectImage, MediaError, type MediaErrorCode } from "./media.ts";
-import type { TemplateProblem } from "./templates.ts";
+import { writePreview } from "./previews.ts";
+import { loadCatalog, type TemplateProblem } from "./templates.ts";
 import { probeVideo, snapshotVideo } from "./video-probe.ts";
 
 export interface TemplateInfo {
@@ -19,6 +20,8 @@ export interface TemplateInfo {
   previewFile?: string;
   /** Built-in templates ship with the repository; the others were saved by the team. */
   builtin: boolean;
+  /** The template's folder. */
+  dir: string;
 }
 
 /** What the renderer found in one incoming file. `snapshot` is relative to the job folder. */
@@ -52,6 +55,11 @@ export interface RenderOptions {
  */
 export interface RendererPort {
   templates(): TemplateInfo[];
+  /**
+   * Reads the template folders again: what the team saved or deleted since. A team
+   * template without a preview picture gets one. Resolves with what could not be loaded.
+   */
+  reload(): Promise<TemplateProblem[]>;
   /**
    * Reads each file of the job's input folder: its upright size, and a small copy for Claude
    * to look at, whose longer edge is `snapshotEdge` when one is given. Of a clip the copy
@@ -98,21 +106,59 @@ export async function createLocalRenderer(
     maxPixels: config.maxInputPixels,
     timeoutMs: config.mediaTimeoutMs,
   };
-  const templates: TemplateInfo[] = [...deps.catalog.values()].map((template) => {
-    const preview = path.join(template.dir, "preview.jpg");
-    return {
-      manifest: template.manifest,
-      builtin: template.builtin,
-      ...(existsSync(preview) ? { previewFile: preview } : {}),
-    };
-  });
+  let templates: TemplateInfo[] = [];
+  /** Lists the catalogue as it is, drawing the previews the team's templates lack. */
+  const list = async (found: TemplateProblem[]): Promise<TemplateProblem[]> => {
+    const problems = [...found];
+    const listed: TemplateInfo[] = [];
+    for (const template of deps.catalog.values()) {
+      let preview: string | undefined = path.join(template.dir, "preview.jpg");
+      if (!existsSync(preview)) {
+        preview = undefined;
+        // A built-in template's preview ships with it; a saved one's is drawn here, once.
+        if (!template.builtin) {
+          try {
+            preview = await writePreview(deps, template);
+          } catch (error) {
+            problems.push({
+              dir: template.dir,
+              code: "preview_failed",
+              message: `its preview could not be drawn: ${error instanceof Error ? error.message : String(error)}`,
+            });
+          }
+        }
+      }
+      listed.push({
+        manifest: template.manifest,
+        builtin: template.builtin,
+        dir: template.dir,
+        ...(preview === undefined ? {} : { previewFile: preview }),
+      });
+    }
+    templates = listed;
+    service.problems = problems;
+    return problems;
+  };
+  let reloading: Promise<unknown> = Promise.resolve();
+  const reload = async (): Promise<TemplateProblem[]> => {
+    const loaded = await loadCatalog(config.templateRoots, config.templateLimits);
+    // Swapped in one go: a render that started before sees the catalogue it started with.
+    deps.catalog.clear();
+    for (const [id, template] of loaded.templates) deps.catalog.set(id, template);
+    return list(loaded.problems);
+  };
 
-  return {
+  const service: RendererService = {
     problems: deps.problems,
     concurrency: config.concurrency,
     imageScale: config.imageScale,
     brandDir: config.brandDir,
     templates: () => templates,
+    reload: () => {
+      const next = reloading.then(reload, reload);
+      reloading = next.catch(() => undefined);
+      return next;
+    },
     inspect: (jobDir, media, options = {}) =>
       mapLimited(media, config.concurrency, async (item): Promise<Inspection> => {
         const edge = options.snapshotEdge ?? snapshotEdge;
@@ -154,4 +200,6 @@ export async function createLocalRenderer(
     render: (jobDir, quality, options = {}) => renderJob(deps, jobDir, { quality, ...options }),
     close: () => deps.pool.close(),
   };
+  await list(deps.problems);
+  return service;
 }

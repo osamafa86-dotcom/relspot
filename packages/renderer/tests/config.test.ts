@@ -83,6 +83,17 @@ describe("loadRendererConfig", () => {
     expect(cfg().chromiumPath).toBeUndefined();
   });
 
+  it("takes the team's templates from the data folder when it is given one", () => {
+    expect(cfg({ RELSPOT_DATA_DIR: "/data" }).templateRoots).toEqual([
+      { dir: path.join(repoRoot, "templates"), builtin: true },
+      { dir: "/data/templates", builtin: false },
+    ]);
+    // Named roots are the whole list.
+    expect(cfg({ RELSPOT_DATA_DIR: "/data", RELSPOT_TEMPLATE_ROOTS: "/a/builtin" }).templateRoots).toEqual([
+      { dir: "/a/builtin", builtin: true },
+    ]);
+  });
+
   it("treats the first template root as built-in and the rest as saved", () => {
     const roots = cfg({
       RELSPOT_TEMPLATE_ROOTS: ["/a/builtin", "/b/saved"].join(path.delimiter),

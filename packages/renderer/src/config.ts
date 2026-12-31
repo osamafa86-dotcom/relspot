@@ -177,10 +177,15 @@ export function loadRendererConfig(
   // One render is one browser page plus image encoding: about two cores and 2 GiB at peak.
   const derived = Math.max(1, Math.floor(Math.min(cores / 2, memoryBytes / (2 * GiB))));
 
+  // The team's own templates are saved in the data folder, beside the built-in ones.
+  const dataDir = text(env, "RELSPOT_DATA_DIR");
   const roots = text(env, "RELSPOT_TEMPLATE_ROOTS")
     ?.split(path.delimiter)
     .map((dir) => dir.trim())
-    .filter((dir) => dir !== "") ?? [path.join(repoRoot, "templates")];
+    .filter((dir) => dir !== "") ?? [
+    path.join(repoRoot, "templates"),
+    ...(dataDir === undefined ? [] : [path.join(dataDir, "templates")]),
+  ];
   if (roots.length === 0) throw new ConfigError("RELSPOT_TEMPLATE_ROOTS names no folder");
 
   const format = text(env, "RELSPOT_IMAGE_FORMAT") ?? "jpeg";
