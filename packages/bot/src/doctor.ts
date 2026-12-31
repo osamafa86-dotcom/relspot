@@ -25,6 +25,7 @@ import { envSecrets, maskOf } from "./log.ts";
 import { M } from "./messages.ts";
 import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
 import { SCHEMA_VERSION } from "./store/schema.ts";
+import { localRendererEnv } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
 
 /** One thing the doctor looked at, and what it found. */
@@ -412,7 +413,9 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
   await look("settings", () => {
     try {
       const read = loadBotConfig(env, { renderConcurrency: 1 });
-      if (read.rendererUrl === undefined) rendererConfig = loadRendererConfig(env);
+      if (read.rendererUrl === undefined) {
+        rendererConfig = loadRendererConfig(localRendererEnv(env, read.dataDir));
+      }
       config = read;
     } catch (error) {
       if (error instanceof BotConfigError || error instanceof ConfigError) {

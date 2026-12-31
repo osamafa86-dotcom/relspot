@@ -17,6 +17,7 @@ import { BotConfigError, loadBotConfig } from "./config.ts";
 import { createGemini } from "./gemini/client.ts";
 import { createLogger, envSecrets } from "./log.ts";
 import { Store } from "./store/store.ts";
+import { localRendererEnv } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
 
 /**
@@ -28,7 +29,9 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
   // Every setting is read before anything is opened. How many renders run at once is the
   // renderer's to say, so the settings are read again once the renderer is there.
   const named = loadBotConfig(env, { renderConcurrency: 1 });
-  const rendererConfig = named.rendererUrl === undefined ? loadRendererConfig(env) : undefined;
+  // The renderer inside this process reads the team's templates from the bot's data folder.
+  const rendererConfig =
+    named.rendererUrl === undefined ? loadRendererConfig(localRendererEnv(env, named.dataDir)) : undefined;
   const log = createLogger({ secrets: [named.token, ...envSecrets(env)] });
 
   // A renderer service draws in a container of its own: no browser is started here.

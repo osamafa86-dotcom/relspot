@@ -9,6 +9,7 @@ export const B = {
   go: "تنفيذ",
   otherTemplate: "قالب آخر",
   newStyle: "نمط جديد",
+  saveStyle: "حفظ النمط كقالب",
   cancel: "إلغاء",
   approve: "اعتماد",
   edit: "تعديل",
@@ -19,6 +20,8 @@ export const B = {
   remove: "إزالة",
   back: "رجوع",
 } as const;
+
+const TEAM_TEMPLATE = "قالب الفريق";
 
 /** Who a message about a user is about. */
 export interface Person {
@@ -234,10 +237,24 @@ export const M = {
     users: "المصرّح لهم",
   },
   /** Under a template's picture. Telegram takes a caption of 1024 characters. */
-  templateCaption: (name: string, description: string): string => {
+  /** Under a template's picture. A template the team saved is marked as the team's. */
+  templateCaption: (name: string, description: string, team = false): string => {
+    const mark = team ? `\n${TEAM_TEMPLATE}` : "";
+    const room = 1024 - mark.length;
     const caption = `«${name}» — ${description}`;
-    return caption.length > 1024 ? `${caption.slice(0, 1023)}…` : caption;
+    return `${caption.length > room ? `${caption.slice(0, room - 1)}…` : caption}${mark}`;
   },
+  teamTemplate: TEAM_TEMPLATE,
+  typeTemplateName: (jobId: number): string =>
+    `اكتب اسماً لقالب الطلب #${jobId} في رسالة (حتى 40 حرفاً). يظهر به لكل الفريق في قائمة القوالب.`,
+  templateSaved: (name: string): string =>
+    `حُفظ القالب «${name}». صار متاحاً لكل الفريق: في زر «قالب آخر» وفي /templates.`,
+  templateNameEmpty: "الاسم فارغ. اكتب اسماً للقالب في رسالة.",
+  templateNameLong: (max: number): string => `الاسم أطول من ${max} حرفاً. اكتب اسماً أقصر.`,
+  templateNameTaken: (name: string): string => `يوجد قالب باسم «${short(name, 40)}». اكتب اسماً آخر.`,
+  templateGone: (jobId: number): string => `لم يعد في الطلب #${jobId} نمط ينتظر الحفظ.`,
+  templateSaveFailed: (jobId: number): string =>
+    `الطلب #${jobId}: تعذّر حفظ النمط كقالب. حاول مرة أخرى بالزر نفسه.`,
   noTemplates: "لا قوالب متاحة الآن.",
   /** Where a job stands, in a list. Worded for whoever reads the list: the owner or an admin. */
   state: {

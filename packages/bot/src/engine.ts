@@ -20,6 +20,7 @@ import type { AppDeps } from "./app.ts";
 import { ArchiveError, archiveKeys } from "./archive.ts";
 import {
   type Card,
+  deliveredCard,
   failureCard,
   proposalCard,
   questionCard,
@@ -63,6 +64,12 @@ import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "
 import { B, M } from "./messages.ts";
 import { RenderQueue } from "./queue.ts";
 import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
+import {
+  checkTemplateName,
+  cleanTemplateName,
+  layOutTeamTemplate,
+  teamTemplatesDir,
+} from "./team-templates.ts";
 import { DownloadError, type TelegramFiles, transferLimits } from "./telegram-files.ts";
 
 export type EngineDeps = AppDeps & {
@@ -745,6 +752,100 @@ export class JobEngine {
     const asked = await api.sendMessage(job.chatId, M.typeStyle(jobId));
     store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
     return true;
+  }
+
+  /**
+   * The files of the job's own template, when its draft is made in it and the team has not
+   * saved it as it is.
+   */
+  #unsavedStyle(job: JobRow): StoredFile[] | undefined {
+    const { store } = this.#deps;
+    if (draftSchema.safeParse(job.draft).data?.templateId !== OWN_TEMPLATE_ID) return undefined;
+    const own = store.ownTemplate(job.id);
+    if (own === undefined) return undefined;
+    const files = JSON.stringify(own);
+    const saved = store
+      .teamTemplates()
+      .some((template) => template.jobId === job.id && JSON.stringify(template.files) === files);
+    return saved ? undefined : own;
+  }
+
+  /** Asks for the name. False unless the job was delivered with its own template and that is not saved yet. */
+  async askTemplateName(jobId: number): Promise<boolean> {
+    const { store, api } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "delivered" || this.#unsavedStyle(job) === undefined) return false;
+    store.setAwaiting(job.chatId, { kind: "name", jobId });
+    const asked = await api.sendMessage(job.chatId, M.typeTemplateName(jobId));
+    store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
+    return true;
+  }
+
+  /**
+   * Saves the delivered job's own template as a template of the team, under this name.
+   * "gone": the job has no style waiting to be saved. "failed": the renderer could not
+   * load it; nothing of it is kept, and the editor was told.
+   */
+  async nameTemplate(
+    jobId: number,
+    name: string,
+    by: number,
+  ): Promise<"saved" | "empty" | "long" | "taken" | "gone" | "failed"> {
+    const { store, api, renderer, config, clock, log } = this.#deps;
+    const job = store.getJob(jobId);
+    const own = job?.state === "delivered" ? this.#unsavedStyle(job) : undefined;
+    if (job === undefined || own === undefined) return "gone";
+    const taken = [
+      ...renderer.templates().map((template) => template.manifest.name),
+      ...store.teamTemplates().map((template) => template.name),
+    ];
+    const check = checkTemplateName(name, taken);
+    if (check !== "ok") return check;
+    const clean = cleanTemplateName(name);
+
+    // The first id of the job's that is free: a job can save one style after another.
+    let id = `team-${jobId}`;
+    const row = { name: clean, files: own, jobId, savedBy: by, savedAt: clock.now() };
+    for (let n = 2; !store.saveTeamTemplate({ id, ...row }); n++) {
+      if (n > 99) return "gone";
+      id = `team-${jobId}-${n}`;
+    }
+    const waited = (): void => {
+      if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    };
+    try {
+      await layOutTeamTemplate(config.dataDir, { id, name: clean, files: own });
+      const problems = await renderer.reload();
+      if (!renderer.templates().some((template) => template.manifest.id === id)) {
+        throw new Error(
+          `the renderer does not list "${id}": ${problems.map((problem) => problem.message).join("; ") || "no reason given"}`,
+        );
+      }
+    } catch (error) {
+      // Nothing of it stays: neither a row without a folder nor a folder no menu shows.
+      log.error("a style could not be saved as a template", { jobId, id, error });
+      store.deleteTeamTemplate(id);
+      await rm(path.join(teamTemplatesDir(config.dataDir), id), { recursive: true, force: true }).catch(
+        (failure: unknown) => log.warn("a template's folder could not be removed", { id, error: failure }),
+      );
+      await renderer
+        .reload()
+        .catch((failure: unknown) => log.warn("the templates could not be read again", { error: failure }));
+      waited();
+      await api.sendMessage(job.chatId, M.templateSaveFailed(jobId));
+      return "failed";
+    }
+    waited();
+    log.info("a style was saved as a template of the team", { jobId, id, name: clean, by });
+    // The button did its work.
+    if (job.statusMessageId !== null) {
+      await api
+        .editMessageReplyMarkup(job.chatId, job.statusMessageId)
+        .catch((error: unknown) => log.warn("a used button could not be removed", { jobId, error }));
+    }
+    const told = await api.sendMessage(job.chatId, M.templateSaved(clean));
+    store.linkMessage(job.chatId, told.message_id, jobId, "status", job.specRev);
+    return "saved";
   }
 
   /** A text sent for this job: the answer to its question, or a change to make. */
@@ -2378,8 +2479,9 @@ export class JobEngine {
     // The files are out: they and what they were made from are kept, the working copies are not.
     await removeJobMedia(dir, "work");
     const bytes = await folderBytes(dir);
-    await this.#show(jobId, { text: M.delivered(jobId, files) }).catch((error: unknown) =>
-      log.warn("the status could not be updated", { jobId, error }),
+    // A style of the request's own can be kept for the team from here.
+    await this.#show(jobId, deliveredCard(jobId, files, this.#unsavedStyle(job) !== undefined)).catch(
+      (error: unknown) => log.warn("the status could not be updated", { jobId, error }),
     );
     store.moveJob(
       jobId,

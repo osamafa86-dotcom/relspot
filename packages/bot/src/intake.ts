@@ -309,12 +309,16 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
           return "no_room";
         }
       }
-      job ??= store.createJob({
-        ownerId: msg.from?.id ?? chatId,
-        chatId,
-        ...(groupId === undefined ? {} : { mediaGroupId: groupId }),
-        now: clock.now(),
-      });
+      if (job === undefined) {
+        // The editor has moved on: the next text is this request's, not a template's name.
+        if (store.awaiting(chatId)?.kind === "name") store.setAwaiting(chatId, null);
+        job = store.createJob({
+          ownerId: msg.from?.id ?? chatId,
+          chatId,
+          ...(groupId === undefined ? {} : { mediaGroupId: groupId }),
+          now: clock.now(),
+        });
+      }
       store.addMedia({
         jobId: job.id,
         chatId,

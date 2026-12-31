@@ -65,6 +65,12 @@ export function failureCard(jobId: number, text: string, retry: boolean): Card {
   return retry ? { text, buttons: new InlineKeyboard().text(B.retry, `j:${jobId}:retry`) } : { text };
 }
 
+/** The request was delivered. A style of its own that the team has not saved can be saved from here. */
+export function deliveredCard(jobId: number, files: number, saveStyle: boolean): Card {
+  const text = M.delivered(jobId, files);
+  return saveStyle ? { text, buttons: new InlineKeyboard().text(B.saveStyle, `j:${jobId}:save`) } : { text };
+}
+
 /** The job waits for a render or is being rendered. It can still be called off. */
 export function renderingCard(jobId: number, text: string): Card {
   return { text, buttons: new InlineKeyboard().text(B.cancel, `j:${jobId}:cancel`) };

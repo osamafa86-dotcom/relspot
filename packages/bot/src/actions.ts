@@ -3,6 +3,7 @@ import type { AppDeps } from "./app.ts";
 import type { JobEngine, Said } from "./engine.ts";
 import type { IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
+import { cleanTemplateName, TEMPLATE_NAME_MAX } from "./team-templates.ts";
 
 /**
  * The buttons under a job's messages: `j:<job>:<action>`, with the template for `set`.
@@ -62,6 +63,9 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
     switch (action) {
       case "style":
         done = await engine.askStyle(jobId);
+        break;
+      case "save":
+        done = await engine.askTemplateName(jobId);
         break;
       case "go":
         done = await engine.go(jobId, by);
@@ -153,13 +157,19 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
     // A reply to any message of a job is for that job: the answer to its question, or a change to make.
     const replied = ctx.message?.reply_to_message;
     const linked = replied === undefined ? undefined : store.jobOfMessage(chatId, replied.message_id)?.jobId;
-    // A reply to the bot's question about the style describes the style: it is no change to make.
+    // A reply to the bot's own question answers it: it is no change to make.
+    const question =
+      awaited?.kind === "style"
+        ? M.typeStyle(awaited.jobId)
+        : awaited?.kind === "name"
+          ? M.typeTemplateName(awaited.jobId)
+          : undefined;
     const describes =
-      awaited?.kind === "style" &&
-      linked === awaited.jobId &&
+      question !== undefined &&
+      linked === awaited?.jobId &&
       replied !== undefined &&
       "text" in replied &&
-      replied.text === M.typeStyle(awaited.jobId);
+      replied.text === question;
     if (linked !== undefined && !describes) {
       const said = await engine.say(linked, text, by);
       if (said !== "none") {
@@ -175,6 +185,18 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
       // What the chat was awaited for is over.
       store.setAwaiting(chatId, null);
       return false;
+    }
+    if (awaited.kind === "name") {
+      const outcome = await engine.nameTemplate(awaited.jobId, text, by);
+      // Saved, or not to be saved: the engine said so. Another name is waited for otherwise.
+      if (outcome === "empty") await ctx.reply(M.templateNameEmpty);
+      else if (outcome === "long") await ctx.reply(M.templateNameLong(TEMPLATE_NAME_MAX));
+      else if (outcome === "taken") await ctx.reply(M.templateNameTaken(cleanTemplateName(text)));
+      else if (outcome === "gone") {
+        store.setAwaiting(chatId, null);
+        await ctx.reply(M.templateGone(awaited.jobId));
+      }
+      return true;
     }
     const said =
       awaited.kind === "style"

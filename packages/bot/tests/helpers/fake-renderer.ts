@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -101,10 +101,43 @@ export class FakeRenderer implements RendererPort {
 
   /** How many times the template folders were read again. */
   reloads = 0;
+  /** Where the team's templates lie as folders. Without it there are none. */
+  teamDir: string | undefined;
+  #refuseTeam = false;
 
+  /** From now on no template of the team can be loaded. */
+  refuseTeamTemplates(): void {
+    this.#refuseTeam = true;
+  }
+
+  /** Like the real one: reads the team's folders again, and gives each a preview picture. */
   async reload(): Promise<TemplateProblem[]> {
     this.reloads++;
-    return [];
+    const problems: TemplateProblem[] = [];
+    const team: TemplateInfo[] = [];
+    const root = this.teamDir;
+    if (root !== undefined && existsSync(root)) {
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const dir = path.join(root, entry.name);
+        try {
+          if (this.#refuseTeam) throw new Error("the test refuses the team's templates");
+          const manifest = parseManifest(JSON.parse(readFileSync(path.join(dir, "template.json"), "utf8")));
+          if (manifest.id !== entry.name) {
+            problems.push({ dir, code: "id_mismatch", message: `"${manifest.id}" is not the folder's name` });
+            continue;
+          }
+          const preview = path.join(dir, "preview.jpg");
+          if (!existsSync(preview)) await copyFile(tiny, preview);
+          team.push({ manifest, builtin: false, dir, previewFile: preview });
+        } catch (error) {
+          problems.push({ dir, code: "manifest_invalid", message: String(error) });
+        }
+      }
+    }
+    this.#templates = [...repositoryTemplates(), ...team];
+    this.#manifests = new Map(this.#templates.map((t) => [t.manifest.id, t.manifest]));
+    return problems;
   }
 
   /** The size inspection reports for this media id. Others are 1280x853, the fixture photo's size. */

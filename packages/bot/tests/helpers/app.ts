@@ -1,3 +1,4 @@
+import path from "node:path";
 import { onTestFinished } from "vitest";
 import { type App, createApp } from "../../src/app.ts";
 import type { Archive } from "../../src/archive.ts";
@@ -77,6 +78,8 @@ export async function makeApp(
   const clock = opts.clock ?? new FakeClock();
   const claude = opts.claude ?? new FakeClaude();
   const renderer = opts.renderer ?? new FakeRenderer();
+  // The stand-in reads the team's templates from where the bot lays them out.
+  renderer.teamDir ??= path.join(dataDir, "templates");
   const disk = new FakeDisk();
   const logs: string[] = [];
   const log = createLogger({ secrets: [config.token], write: (line) => logs.push(line) });

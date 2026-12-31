@@ -19,6 +19,7 @@ import { M } from "./messages.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
+import { layOutTeamTemplates } from "./team-templates.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
 import { VERSION } from "./version.ts";
 
@@ -336,6 +337,19 @@ export function createApp(deps: AppDeps): App {
       // Who the bot is. Asked directly: grammY's own way of asking tries for ever, in
       // silence, while Telegram cannot be reached. A start that fails is seen and repeated.
       if (!bot.isInited()) bot.botInfo = await bot.api.getMe();
+      // The templates the team saved are kept in the database: their folders are made from
+      // it, and the renderer reads them, before any request is taken up.
+      try {
+        await layOutTeamTemplates(store, config.dataDir);
+      } catch (error) {
+        log.error("a template of the team could not be laid out", { error });
+      }
+      try {
+        const problems = await deps.renderer.reload();
+        if (problems.length > 0) log.warn("templates could not be loaded", { problems });
+      } catch (error) {
+        log.error("the templates could not be read again", { error });
+      }
       await engine.recover();
       intake.recover();
       await publishCommands(bot.api, config.adminIds, log);

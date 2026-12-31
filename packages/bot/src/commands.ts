@@ -59,13 +59,15 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
   });
 
   bot.command("templates", async (ctx) => {
-    const templates = renderer.templates();
+    // Those the bot ships with first, then those the team saved.
+    const listed = renderer.templates();
+    const templates = [...listed.filter((t) => t.builtin), ...listed.filter((t) => !t.builtin)];
     if (templates.length === 0) {
       await ctx.reply(M.noTemplates);
       return;
     }
     const caption = (t: (typeof templates)[number]): string =>
-      M.templateCaption(t.manifest.name, t.manifest.description);
+      M.templateCaption(t.manifest.name, t.manifest.description, !t.builtin);
     const pictured = templates.filter((t) => t.previewFile !== undefined);
     for (let at = 0; at < pictured.length; at += ALBUM) {
       const group = pictured.slice(at, at + ALBUM);
