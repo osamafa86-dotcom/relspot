@@ -9,6 +9,7 @@ export {
 } from "./brand.ts";
 export { BrowserPool, launchChromium } from "./browser.ts";
 export { captureOverlay, type OverlayFrames } from "./capture.ts";
+export { composeStill, composeVideo, type EncodeSettings, filterGraph } from "./compose.ts";
 export {
   ConfigError,
   loadRendererConfig,
@@ -16,6 +17,7 @@ export {
   type VideoSettings,
   X264_PRESETS,
 } from "./config.ts";
+export { FfmpegError, runFfmpeg } from "./ffmpeg.ts";
 export { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 export {
   createRenderDeps,

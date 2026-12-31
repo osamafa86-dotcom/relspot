@@ -25,6 +25,8 @@ export interface OverlayFrames {
   /** The size of every picture in `dir`. */
   width: number;
   height: number;
+  /** Output pixels to one page pixel. */
+  scale: number;
   report: PageReport;
 }
 
@@ -178,6 +180,7 @@ export async function captureOverlay(
           },
           width: size.width,
           height: size.height,
+          scale: input.scale,
           report: first.report,
         };
       } catch (error) {

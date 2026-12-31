@@ -191,6 +191,8 @@ export interface Frame {
   at(x: number, y: number): [r: number, g: number, b: number];
   /** How much a patch of the picture varies: the variance of its brightness. */
   variance(x: number, y: number, width: number, height: number): number;
+  /** The mean colour of a patch. */
+  mean(x: number, y: number, width: number, height: number): [r: number, g: number, b: number];
 }
 
 /** One frame of a clip, upright, in ordinary colours. */
@@ -247,6 +249,20 @@ export async function frameAt(file: string, atSec: number): Promise<Frame> {
     width,
     height,
     at,
+    mean(x, y, w, h) {
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      for (let row = y; row < y + h; row++) {
+        for (let col = x; col < x + w; col++) {
+          const [r, g, b] = at(col, row);
+          red += r;
+          green += g;
+          blue += b;
+        }
+      }
+      return [red / (w * h), green / (w * h), blue / (w * h)];
+    },
     variance(x, y, w, h) {
       let sum = 0;
       let squares = 0;

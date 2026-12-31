@@ -36,7 +36,7 @@ const VIDEO_EXTENSIONS = new Set([
  * tone-mapped, and back to BT.709.
  */
 export const TONEMAP =
-  "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+  "zscale=min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 
 interface ProbedStream {
   codec_type?: string;
@@ -47,6 +47,7 @@ interface ProbedStream {
   r_frame_rate?: string;
   sample_aspect_ratio?: string;
   color_transfer?: string;
+  color_space?: string;
   disposition?: { attached_pic?: number };
   tags?: { rotate?: string };
   side_data_list?: { rotation?: number }[];
@@ -57,6 +58,14 @@ function fraction(text: string | undefined): { num: number; den: number } | unde
   if (num === undefined || den === undefined) return undefined;
   if (!Number.isInteger(num) || !Number.isInteger(den) || num <= 0 || den <= 0) return undefined;
   return { num, den };
+}
+
+/** The matrix a clip's colours are stored with. A clip that does not say is read as players read it: by its size. */
+function matrixOf(space: string | undefined, width: number, height: number): PreparedVideo["matrix"] {
+  if (space === "bt709") return "bt709";
+  if (space === "bt2020nc" || space === "bt2020c") return "bt2020";
+  if (space === "smpte170m" || space === "bt470bg") return "bt601";
+  return Math.max(width, height) >= 1280 || Math.min(width, height) >= 720 ? "bt709" : "bt601";
 }
 
 /**
@@ -133,6 +142,7 @@ export async function probeVideo(
     fps,
     hasAudio: streams.some((stream) => stream.codec_type === "audio"),
     hdr: video.color_transfer === "smpte2084" || video.color_transfer === "arib-std-b67",
+    matrix: matrixOf(video.color_space, width, height),
   };
 }
 

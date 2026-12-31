@@ -31,6 +31,8 @@ export interface PreparedVideo {
   hasAudio: boolean;
   /** PQ or HLG footage: brought to ordinary colours when it is composited. */
   hdr: boolean;
+  /** The matrix its colours are stored with. */
+  matrix: "bt709" | "bt601" | "bt2020";
 }
 
 export type PreparedMedia = PreparedImage | PreparedVideo;

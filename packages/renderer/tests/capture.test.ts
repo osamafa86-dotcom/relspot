@@ -22,6 +22,7 @@ const video: PreparedVideo = {
   fps,
   hasAudio: true,
   hdr: false,
+  matrix: "bt709",
 };
 const piece: Piece = {
   id: "p1",

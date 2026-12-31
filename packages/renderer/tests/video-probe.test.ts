@@ -37,6 +37,7 @@ describe("reading a clip", () => {
       fps: { num: 30, den: 1 },
       hasAudio: true,
       hdr: false,
+      matrix: "bt709",
     });
     expect(video.durationSec).toBeCloseTo(2, 1);
     expect(video.file).toBe(path.join(jobDir, "input", "plain.mp4"));
@@ -77,6 +78,31 @@ describe("reading a clip", () => {
       limits,
     );
     expect(video.hdr).toBe(true);
+    expect(video.matrix).toBe("bt2020");
+  });
+
+  it("reads a small clip that does not say how its colours are stored as players do", async () => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const file = path.join(jobDir, "input", "untagged.mp4");
+    await promisify(execFile)("ffmpeg", [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=gray:size=320x240:rate=25:duration=0.4",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      file,
+    ]);
+    const small = await probeVideo(jobDir, { id: "untagged", kind: "video", file: "untagged.mp4" }, limits);
+    expect(small.matrix).toBe("bt601");
   });
 
   it("reads WebM", async () => {
