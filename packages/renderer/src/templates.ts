@@ -56,8 +56,12 @@ export interface TemplateLimits {
 const MB = 1024 * 1024;
 export const DEFAULT_TEMPLATE_LIMITS: TemplateLimits = { maxFiles: 40, maxBytes: 5 * MB };
 
-/** Lists a template's files, refusing links, unexpected file types and oversized folders. */
-async function scanFiles(dir: string, limits: TemplateLimits): Promise<string[]> {
+/**
+ * Lists a template's files, refusing links, unexpected file types and oversized folders. Only a
+ * built-in template may hold code: one a designer wrote or the team saved runs the shared runtime
+ * and nothing else.
+ */
+async function scanFiles(dir: string, builtin: boolean, limits: TemplateLimits): Promise<string[]> {
   const files: string[] = [];
   let bytes = 0;
   const fail = (code: TemplateProblemCode, message: string): never => {
@@ -75,12 +79,12 @@ async function scanFiles(dir: string, limits: TemplateLimits): Promise<string[]>
         await walk(full);
         continue;
       }
-      if (
-        !info.isFile() ||
-        name.startsWith(".") ||
-        !ALLOWED_EXTENSIONS.has(path.extname(name).toLowerCase())
-      ) {
+      const extension = path.extname(name).toLowerCase();
+      if (!info.isFile() || name.startsWith(".") || !ALLOWED_EXTENSIONS.has(extension)) {
         fail("file_not_allowed", `${rel} is not a kind of file a template may hold`);
+      }
+      if (extension === ".js" && !builtin) {
+        fail("file_not_allowed", `${rel} is code; only a built-in template may hold a script`);
       }
       files.push(rel);
       bytes += info.size;
@@ -102,7 +106,7 @@ export async function loadTemplate(
   builtin: boolean,
   limits: TemplateLimits = DEFAULT_TEMPLATE_LIMITS,
 ): Promise<LoadedTemplate> {
-  const files = await scanFiles(dir, limits);
+  const files = await scanFiles(dir, builtin, limits);
 
   let manifest: TemplateManifest;
   try {

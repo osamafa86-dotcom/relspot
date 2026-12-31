@@ -148,13 +148,13 @@ Your answer has these parts:
 
 - \`template.json\` and \`index.html\` are required. Add style sheets (\`name.css\`) and drawings (\`name.svg\`) as the design needs them. A name is small letters, digits and hyphens, and all files lie in one folder.
 - These are the only kinds of file you write. You cannot add a photo, a font or a script. Shapes that belong to the look are drawn in CSS or as SVG. The brand's typefaces and logo come through the contract's variables and \`data-logo\`. A template you are asked to change may hold picture files of its own: they stay in the folder, and the page may go on naming them.
-- The page loads one script, the shared runtime, in the three head lines the contract gives, in that order. The contract speaks of a template's own script: a template written here has none. No other \`<script>\`, no inline handler such as \`onload=\`, no \`javascript:\` address, no \`<iframe>\`, \`<object>\` or \`<embed>\`. The program refuses a design that has one.
+- The page loads one script, the shared runtime, in the three head lines the contract gives, in that order and written exactly as given: the runtime's tag carries its address and \`defer\` and nothing else. The contract speaks of a template's own script: a template written here has none. No other \`<script>\`, no inline handler such as \`onload=\`, no \`javascript:\` address, no \`<iframe>\`, \`<object>\` or \`<embed>\`. The program refuses a design that has one.
 - The page reaches nothing outside its own folder, \`/brand/\` and \`/shared/\`.
 
 ### The description (template.json)
 
 - \`id\`: write "custom". \`version\`: 1.
-- \`name\`: a short name for the style, in the editor's language. \`description\`: one or two sentences, in the editor's language, on what content the style suits. Later requests are matched to templates by this description, so describe the kind of content, not this one request.
+- \`name\`: a short name for the style, in the editor's language, at most 40 characters. \`description\`: one or two sentences, at most 300 characters, in the editor's language, on what content the style suits. Later requests are matched to templates by this description, so describe the kind of content, not this one request.
 - \`sizes\`: every size the request lists, at least. The layout has to hold in each of them: use the contract's per-size attributes and the \`data-size\` selectors where a size needs its own arrangement.
 - \`kinds\`, and \`accepts\` of the media slot: both "image" and "video" unless the editor's request rules one of them out, so that the style serves pictures and clips alike. Over a clip the contract's section on motion applies: whatever moves is a CSS animation, and the page without \`data-motion\` is the finished, still design.
 - \`fields\`: the pieces of text the design shows, each with a sensible \`maxChars\`. Mark as required only what the design cannot do without.

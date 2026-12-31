@@ -14,7 +14,30 @@ export interface Mount {
   dir?: string;
   /** Entries that are not files in `dir`. Consulted first. */
   resolve?: (relPath: string) => Served | undefined;
+  /** Sent with everything this mount serves. */
+  headers?: Record<string, string>;
 }
+
+/**
+ * What a page that is not the repository's own is held to: the shared runtime is the only
+ * code it runs (no script of its own in the page, in a file, in an address or in a handler),
+ * it embeds nothing, and a file is what its name says it is.
+ *
+ * 'unsafe-eval' is for the renderer itself, which asks the page its questions as strings. It
+ * opens nothing to the page's own files: only code that already runs can evaluate a string,
+ * and the one script that runs is the runtime.
+ */
+export const UNTRUSTED_PAGE_HEADERS: Record<string, string> = {
+  "content-security-policy": [
+    `script-src ${ORIGIN}/shared/runtime.js 'unsafe-eval'`,
+    "object-src 'none'",
+    "frame-src 'none'",
+    "worker-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; "),
+  "x-content-type-options": "nosniff",
+};
 
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -33,9 +56,13 @@ const CONTENT_TYPES: Record<string, string> = {
  * Finds what a URL path refers to, or nothing. A path can never name a file
  * outside its mount: dot segments are refused and the real location is checked.
  */
-export async function resolveMounted(mounts: Mount[], urlPath: string): Promise<Served | undefined> {
+export async function resolveMounted(
+  mounts: Mount[],
+  urlPath: string,
+): Promise<(Served & { headers?: Record<string, string> }) | undefined> {
   const mount = mounts.find((m) => urlPath.startsWith(m.prefix));
   if (!mount) return undefined;
+  const headers = mount.headers === undefined ? {} : { headers: mount.headers };
 
   let relPath: string;
   try {
@@ -48,7 +75,7 @@ export async function resolveMounted(mounts: Mount[], urlPath: string): Promise<
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) return undefined;
 
   const virtual = mount.resolve?.(relPath);
-  if (virtual) return virtual;
+  if (virtual) return { ...virtual, ...headers };
   if (!mount.dir) return undefined;
 
   try {
@@ -56,7 +83,7 @@ export async function resolveMounted(mounts: Mount[], urlPath: string): Promise<
     const file = await realpath(path.join(root, ...segments));
     if (!file.startsWith(root + path.sep)) return undefined;
     if (!(await stat(file)).isFile()) return undefined;
-    return { file };
+    return { file, ...headers };
   } catch {
     return undefined;
   }
@@ -100,9 +127,14 @@ export async function attachRouter(context: BrowserContext, mounts: Mount[]): Pr
     if ("file" in served) {
       const contentType =
         CONTENT_TYPES[path.extname(served.file).toLowerCase()] ?? "application/octet-stream";
-      return route.fulfill({ status: 200, path: served.file, contentType });
+      return route.fulfill({ status: 200, path: served.file, contentType, headers: served.headers });
     }
-    return route.fulfill({ status: 200, body: served.body, contentType: served.contentType });
+    return route.fulfill({
+      status: 200,
+      body: served.body,
+      contentType: served.contentType,
+      headers: served.headers,
+    });
   };
 
   await context.route("**/*", (route) =>

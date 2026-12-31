@@ -111,6 +111,54 @@ describe("a job's own template", () => {
   });
 });
 
+describe("a template that is not built in", () => {
+  // Each of these would paint the page magenta if it ran. The picture stays the fixture's.
+  const PAINT =
+    "document.documentElement.style.background='rgb(255,0,255)';document.body.style.display='none'";
+  const smuggled: [string, (own: string) => Promise<string>][] = [
+    ["a script inside the page", async () => `<script>${PAINT}</script>`],
+    [
+      "a style sheet loaded as a script",
+      async (own) => {
+        await writeFile(path.join(own, "a.css"), PAINT);
+        return '<script src="/template/a.css"></script>';
+      },
+    ],
+    ["a script in a data: address", async () => `<script src="data:text/javascript,${PAINT}"></script>`],
+    ["a handler", async () => `<svg onload="${PAINT}"></svg>`],
+  ];
+
+  it.each(smuggled)("runs no code of its own: %s", async (_, tag) => {
+    const dir = await makeJob(job([piece()]));
+    const own = path.join(dir, OWN_TEMPLATE_ID);
+    await cp(path.join(fixtures, "rt-basic"), own, { recursive: true });
+    const manifest = JSON.parse(await readFile(path.join(own, "template.json"), "utf8"));
+    await writeFile(path.join(own, "template.json"), JSON.stringify({ ...manifest, id: OWN_TEMPLATE_ID }));
+    const html = await readFile(path.join(own, "index.html"), "utf8");
+    await writeFile(path.join(own, "index.html"), html.replace("</body>", `${await tag(own)}</body>`));
+
+    await renderJob(deps, dir, { quality: "preview" });
+    const drawn = path.join(dir, "output/preview/p1-1x1.jpg");
+    // A page whose code was refused may fail to draw; what matters is that nothing was painted.
+    if (existsSync(drawn)) {
+      const [red = 0, green = 0, blue = 0] = await pixel(drawn);
+      expect([red > 200, green < 60, blue > 200], `${red},${green},${blue}`).not.toEqual([true, true, true]);
+    }
+    const control = await makeJob(job([piece()]));
+    await giveOwnTemplate(control);
+    expect(await renderJob(deps, control, { quality: "preview" })).toMatchObject({ ok: true });
+  });
+
+  it("may hold no script file", async () => {
+    const dir = await makeJob(job([piece()]));
+    await giveOwnTemplate(dir);
+    await writeFile(path.join(dir, OWN_TEMPLATE_ID, "extra.js"), "x()");
+    const result = await renderJob(deps, dir, { quality: "preview" });
+    expect(result.failures).toMatchObject([{ pieceId: "p1" }]);
+    expect(result.failures[0]?.message).toMatch(/extra\.js/);
+  });
+});
+
 describe("the reserved name", () => {
   it("is not a template of a root", async () => {
     const root = await tempDir("relspot-root-");

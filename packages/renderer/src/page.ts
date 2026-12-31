@@ -2,7 +2,7 @@ import type { FieldDef, FieldValue, MediaFit, MediaKind, MotionForm, SizeId } fr
 import type { Browser, CDPSession, Page } from "playwright";
 import { type Brand, brandCss } from "./brand.ts";
 import { findMissingGlyphs, type GlyphIssue } from "./glyphs.ts";
-import { attachRouter, ORIGIN } from "./resources.ts";
+import { attachRouter, ORIGIN, UNTRUSTED_PAGE_HEADERS } from "./resources.ts";
 import type { LoadedTemplate } from "./templates.ts";
 
 /** "image" draws the whole picture; "overlay" draws only what lies over a video. */
@@ -153,7 +153,12 @@ export async function openTemplatePage(
   try {
     const css = brandCss(opts.brand);
     const router = await attachRouter(context, [
-      { prefix: "/template/", dir: template.dir },
+      // A template a designer wrote, or the team saved, runs the shared runtime and nothing else.
+      {
+        prefix: "/template/",
+        dir: template.dir,
+        ...(template.builtin ? {} : { headers: UNTRUSTED_PAGE_HEADERS }),
+      },
       { prefix: "/shared/", dir: opts.sharedDir },
       {
         prefix: "/brand/",

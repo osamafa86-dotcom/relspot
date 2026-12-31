@@ -48,10 +48,43 @@ const HEAD_LINES = [
     find: /<link\b[^>]*\bhref\s*=\s*["']\/shared\/base\.css["'][^>]*>/i,
   },
   {
+    // The whole tag, with these two attributes and nothing else: an address that only looks like
+    // the runtime's, a second address or anything more in the tag makes it another script.
     line: '<script src="/shared/runtime.js" defer></script>',
-    find: /<script\b[^>]*\bsrc\s*=\s*["']\/shared\/runtime\.js["'][^>]*>\s*<\/script\s*>/i,
+    find: /<script\s+(?:src=(["'])\/shared\/runtime\.js\1\s+defer|defer\s+src=(["'])\/shared\/runtime\.js\2)\s*>\s*<\/script\s*>/i,
   },
 ] as const;
+
+/**
+ * How long the words of a description may be. They are printed in the chat's cards, and a saved
+ * template's are read by the model with every later request: both must stay short.
+ */
+const WORDS = { name: 40, description: 300, label: 40, option: 40, fields: 20 } as const;
+
+/** Counted as a reader counts. */
+const count = (text: string): number => [...text].length;
+
+/** What a description says at greater length than a card and a later request can carry. */
+function tooLong(manifest: TemplateManifest): string[] {
+  const problems: string[] = [];
+  const hold = (what: string, text: string, limit: number): void => {
+    if (count(text) > limit) {
+      problems.push(`${MANIFEST}: ${what} is ${count(text)} characters; the limit is ${limit}`);
+    }
+  };
+  hold("name", manifest.name, WORDS.name);
+  hold("description", manifest.description, WORDS.description);
+  if (manifest.fields.length > WORDS.fields) {
+    problems.push(`${MANIFEST}: describes ${manifest.fields.length} fields; the limit is ${WORDS.fields}`);
+  }
+  for (const field of manifest.fields) {
+    hold(`the label of the field "${field.key}"`, field.label, WORDS.label);
+    if (field.type === "enum") {
+      for (const option of field.options) hold(`an option of the field "${field.key}"`, option, WORDS.option);
+    }
+  }
+  return problems;
+}
 
 const FORBIDDEN_TAGS = /<\s*(iframe|frame|frameset|object|embed|applet|base|portal|fencedframe)\b/gi;
 
@@ -61,11 +94,11 @@ const utf8 = (file: StoredFile): string => Buffer.from(file.base64, "base64").to
 /** What a page or a drawing holds that could run code, or leave the page. */
 function unsafe(name: string, content: string): string[] {
   const problems: string[] = [];
-  // The shared runtime is the one script, loaded once, with nothing inside its tag.
+  // The shared runtime is the one script, loaded once, by exactly its line.
   const rest = name === PAGE ? content.replace(HEAD_LINES[2].find, "") : content;
   if (/<\s*script\b/i.test(rest)) {
     problems.push(
-      `${name}: holds a <script> of its own. The only script a template may load is /shared/runtime.js, once, with nothing inside its tag`,
+      `${name}: holds a <script> of its own. The only script a template may load is /shared/runtime.js, once, by exactly this line: ${HEAD_LINES[2].line}`,
     );
   }
   const handler = /[\s"'/](on[a-z]+)\s*=/i.exec(content);
@@ -111,10 +144,6 @@ function headLines(html: string): string[] {
   const problems: string[] = [];
   if (!((at[0] ?? 0) < (at[1] ?? 0) && (at[1] ?? 0) < (at[2] ?? 0))) {
     problems.push(`${PAGE}: its <head> must hold these three lines in this order:\n${wanted}`);
-  }
-  const runtime = HEAD_LINES[2].find.exec(head)?.[0] ?? "";
-  if (!/\sdefer(\s|=|>)/i.test(runtime)) {
-    problems.push(`${PAGE}: the runtime's <script> must carry defer: ${HEAD_LINES[2].line}`);
   }
   return problems;
 }
@@ -172,6 +201,7 @@ export function checkDesign(
       } else {
         // The id and the example are not the designer's to choose.
         manifest = parseManifest({ ...json, id: OWN_TEMPLATE_ID, example: { fields } });
+        problems.push(...tooLong(manifest));
       }
     } catch (error) {
       if (error instanceof ManifestError) {

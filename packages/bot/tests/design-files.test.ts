@@ -112,6 +112,79 @@ describe("what a designer writes", () => {
     expect(problems(filled).join("\n")).toMatch(/script/);
   });
 
+  it("refuses a script that dresses up as the runtime's", () => {
+    const RUNTIME = '<script src="/shared/runtime.js" defer></script>';
+    const dressed = [
+      // The runtime's address inside another attribute's value.
+      `<script src="/template/a.css" data-x=" src='/shared/runtime.js'" defer></script>`,
+      `<script src="data:text/javascript,x()" data-x=" src='/shared/runtime.js'" defer></script>`,
+      // Two addresses: the browser takes the first.
+      '<script src="/template/a.css" src="/shared/runtime.js" defer></script>',
+      // The runtime with something more in its tag.
+      '<script src="/shared/runtime.js" defer onload="x()"></script>',
+      '<script src="/shared/runtime.js" defer type="module"></script>',
+      '<script src="/shared/runtime.js?x" defer></script>',
+    ];
+    for (const tag of dressed) {
+      const instead = check([
+        ...withHtml((html) => html.replace(RUNTIME, tag)),
+        { name: "a.css", content: "x()" },
+      ]);
+      expect(problems(instead).join("\n"), tag).toMatch(/index\.html: holds a <script> of its own/);
+      const beside = check([
+        ...withHtml((html) => html.replace("</body>", `${tag}</body>`)),
+        { name: "a.css", content: "x()" },
+      ]);
+      expect(problems(beside).join("\n"), tag).toMatch(/index\.html: holds a <script> of its own/);
+    }
+    const twice = check(withHtml((html) => html.replace("</body>", `${RUNTIME}</body>`)));
+    expect(problems(twice).join("\n")).toMatch(/index\.html: holds a <script> of its own/);
+  });
+
+  it("takes the runtime's line with its two attributes in either order and either quotes", () => {
+    const RUNTIME = '<script src="/shared/runtime.js" defer></script>';
+    for (const tag of [
+      "<script src='/shared/runtime.js' defer></script>",
+      '<script defer src="/shared/runtime.js"></script>',
+      '<SCRIPT  src="/shared/runtime.js"  defer ></SCRIPT>',
+    ]) {
+      expect(problems(check(withHtml((html) => html.replace(RUNTIME, tag)))), tag).toEqual([]);
+    }
+  });
+
+  it("holds the words of a description to a length a card and a later request can carry", () => {
+    const long = (count: number): string => "ن".repeat(count);
+    const named = check(withManifest((manifest) => Object.assign(manifest, { name: long(41) })));
+    expect(problems(named).join("\n")).toMatch(/template\.json: name is 41 characters; the limit is 40/);
+    const described = check(withManifest((manifest) => Object.assign(manifest, { description: long(301) })));
+    expect(problems(described).join("\n")).toMatch(
+      /template\.json: description is 301 characters; the limit is 300/,
+    );
+    const labelled = check(
+      withManifest((manifest) => {
+        const fields = manifest.fields as { key: string; label: string }[];
+        (fields[0] as { label: string }).label = long(41);
+      }),
+    );
+    expect(problems(labelled).join("\n")).toMatch(
+      /template\.json: the label of the field "caption" is 41 characters; the limit is 40/,
+    );
+    const many = check(
+      withManifest((manifest) => {
+        const fields = manifest.fields as unknown[];
+        for (let index = 0; index < 20; index++) {
+          fields.push({ key: `extra${index}`, label: "حقل", required: false, type: "boolean" });
+        }
+      }),
+    );
+    expect(problems(many).join("\n")).toMatch(/template\.json: describes 2\d fields; the limit is 20/);
+    // At the limits it passes.
+    const atLimit = check(
+      withManifest((manifest) => Object.assign(manifest, { name: long(40), description: long(300) })),
+    );
+    expect(problems(atLimit)).toEqual([]);
+  });
+
   it("refuses an inline handler and a javascript: address", () => {
     const handler = check(withHtml((html) => html.replace("<body>", '<body onload="x()">')));
     expect(problems(handler).join("\n")).toMatch(/index\.html.*onload/);
