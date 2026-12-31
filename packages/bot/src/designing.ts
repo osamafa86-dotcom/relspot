@@ -53,7 +53,7 @@ export async function loadDesignerBasics(
 }
 
 const weightsOf = (family: FontFamily): string =>
-  [...new Set(family.faces.map((face) => String(face.weight)))].join(", ");
+  [...new Set(family.faces.map((face) => String(face.weight).replace(" ", " to ")))].join(", ");
 
 /** The variables of /brand/brand.css and the typefaces behind them, without the font files' own rules. */
 function brandInWords(brand: Brand): string {

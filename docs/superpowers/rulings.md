@@ -2,6 +2,16 @@
 
 Decisions taken while a plan was carried out, where the plan and the design left something open or a review finding was left as it is. Each says what was decided, why, and what it costs if it is wrong. They are kept here word for word as they were recorded, newest phase first.
 
+## The news template beside the reference
+
+Taken while the template was brought to the owner's reference clip, after the owner found the bot's first clip unlike it in movement, sharpness and the way its text moves.
+
+- Ruling: the reference's texts are set in Sofia Sans, found by laying each text of the reference over candidate typefaces, and the brand files carry it now; Arabic stays in IBM Plex Sans Arabic, since the reference has no Arabic — cost if wrong: one entry in `brand/brand.json`.
+- Ruling: the video made is 2.6 s longer than the clip, and the clip's last 0.8 s play under the end card's growing blur, as in the reference — cost if wrong: an editor whose clip ends on something that matters sees it covered; `tailSec` 3.4 leaves the footage clear to its end.
+- Ruling: a clip too short for the strip gets the entrance and the end card all the same, and one of a second or two is held still until both have played (8.2 s in all) — before, a short clip had no end card — cost if wrong: a very short clip is followed by a long still.
+- Ruling: a first draft that leaves the red box empty has its headline cut in two by the program, at a joining word or a pause; an editor's own later wish to empty the box is respected — cost if wrong: a cut in an odd place, which one edit in words mends.
+- Ruling: the moving preview is made at the full size and near the final's quality — the owner judged the bot by the preview — cost if wrong: a preview takes about two thirds longer; four settings bring the small one back.
+
 ## The free conversation
 
 Those that begin with "Final" were taken at the closing review: findings left as they are, and the questions the reviewer set aside.

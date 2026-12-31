@@ -172,17 +172,19 @@ describe("the design layer of a clip", () => {
       await link(path.join(dir, name(0)), path.join(dir, name(frame)));
 
     const { plan } = await captureOverlay(withNews, { ...input, dir });
-    expect(plan.frames).toBe(492);
+    // Thirteen seconds of footage and the 2.6 s the template adds, at 30 frames a second.
+    const frames = 468;
+    expect(plan.frames).toBe(frames);
     expect(plan.drawn.length).toBeGreaterThan(100);
-    expect(await readdir(dir)).toHaveLength(492);
+    expect(await readdir(dir)).toHaveLength(frames);
     // Every frame is the picture it shows, and none is the old one, which was twice as wide.
     const inodes = await Promise.all(
-      Array.from({ length: 492 }, async (_, frame) => (await stat(path.join(dir, name(frame)))).ino),
+      Array.from({ length: frames }, async (_, frame) => (await stat(path.join(dir, name(frame)))).ino),
     );
     expect(inodes.filter((inode, frame) => inode !== inodes[plan.shows[frame] as number])).toEqual([]);
     expect(new Set(inodes).size).toBe(plan.drawn.length);
     const widths = await Promise.all(
-      Array.from({ length: 492 }, async (_, frame) =>
+      Array.from({ length: frames }, async (_, frame) =>
         (await readFile(path.join(dir, name(frame)))).readUInt32BE(16),
       ),
     );
