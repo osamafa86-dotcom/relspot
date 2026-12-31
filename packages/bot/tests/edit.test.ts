@@ -54,7 +54,7 @@ describe("an edit by replying to the preview", () => {
     expect(record?.text).toContain("«افتتاح الخط»");
     expect(record?.buttons).toEqual([]);
     expect(fresh?.method).toBe("sendPhoto");
-    expect(datas(fresh as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(fresh as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
 
     expect(t.store.getJob(1)).toMatchObject({
       state: "preview_ready",
@@ -147,7 +147,7 @@ describe("an edit of the proposal", () => {
     expect(card.text).toBe(
       "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1\nالعنوان على التصميم: «افتتاح الخط»\nالتصنيف: «عاجل»",
     );
-    expect(labels(card)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(card)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.claude.inputs("edit")[0]).toMatchObject({ instruction: "اختصر العنوان", previews: [] });
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 2, draft: bigger, pending: null });
     expect(specOnDisk(t.dataDir).pieces[0]?.fields.headline).toBe("افتتاح الخط");
@@ -167,7 +167,7 @@ describe("an edit while the preview is being made", () => {
 
     const previews = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto");
     expect(previews).toHaveLength(1);
-    expect(datas(previews[0] as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(previews[0] as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.messagesOf(1, "preview")).toEqual([{ messageId: previews[0]?.id, rev: 2 }]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2, draft: bigger });
     expect(t.renderer.renders.map((r) => r.spec.pieces[0]?.fields.headline)).toEqual([
@@ -209,7 +209,7 @@ describe("an edit or a cancellation while the preview is on its way to Telegram"
 
     const previews = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto");
     expect(previews).toHaveLength(1);
-    expect(datas(previews[0] as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(previews[0] as never)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.messagesOf(1, "preview")).toEqual([{ messageId: previews[0]?.id, rev: 2 }]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2, draft: bigger });
   });
@@ -262,7 +262,7 @@ describe("an edit that changes nothing", () => {
     });
     expect(t.renderer.renders).toHaveLength(1);
     // The preview's buttons still work.
-    expect(datas(now(t, t.preview))).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    expect(datas(now(t, t.preview))).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
   };
 
   it("hands a change the fields do not cover to the designer, in the editor's own words", async () => {
@@ -282,7 +282,7 @@ describe("an edit that changes nothing", () => {
       draft: { templateId: "custom" },
     });
     expect(last(t).method).toBe("sendPhoto");
-    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(datas(now(t, t.preview))).toEqual([]);
   });
 
@@ -395,7 +395,7 @@ describe("[قالب آخر] under a preview", () => {
     const proposal = last(t);
     expect(proposal.id).toBe(menu.id);
     expect(proposal.text).toContain("القالب المقترح: «اقتباس»");
-    expect(labels(proposal)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(proposal)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 2 });
     expect(now(t, t.preview).buttons).toEqual([]);
     expect(await t.tg.press(t.editor, t.preview, B.approve)).toBe(M.stalePreview);
@@ -422,7 +422,7 @@ describe("an edit of a clip's preview", () => {
     expect(now(t, t.preview).buttons).toEqual([]);
     const sent = t.tg.to(t.editor.id).filter((m) => m.id > t.preview.id && m.method !== "sendMessage");
     expect(sent.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
-    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.messagesOf(1, "preview").filter((m) => m.rev === 2)).toHaveLength(3);
   });
 
@@ -443,7 +443,7 @@ describe("an edit of a clip's preview", () => {
     const shown = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto" || m.method === "sendVideo");
     expect(shown.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
     expect(t.store.messagesOf(1, "preview").every((m) => m.rev === 2)).toBe(true);
-    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
   });
 });

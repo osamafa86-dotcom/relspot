@@ -31,6 +31,8 @@ export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifes
     buttons: new InlineKeyboard()
       .text(B.go, `j:${jobId}:go`)
       .text(B.otherTemplate, `j:${jobId}:tpl`)
+      .row()
+      .text(B.newStyle, `j:${jobId}:style`)
       .text(B.cancel, `j:${jobId}:cancel`),
   };
 }
@@ -73,7 +75,9 @@ export function previewButtons(jobId: number, rev: number): InlineKeyboard {
   return new InlineKeyboard()
     .text(B.approve, `j:${jobId}:ok:${rev}`)
     .text(B.edit, `j:${jobId}:edit`)
-    .text(B.otherTemplate, `j:${jobId}:tpl`);
+    .row()
+    .text(B.otherTemplate, `j:${jobId}:tpl`)
+    .text(B.newStyle, `j:${jobId}:style`);
 }
 
 /** The card with a line of news above it. */

@@ -52,8 +52,17 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
       return;
     }
 
+    // A design in the making: what the buttons act on is about to change, or to come back as it was.
+    if (job.state === "designing" && action !== undefined && WAITS_FOR_DESIGN.has(action)) {
+      await ctx.answerCallbackQuery({ text: M.designingNow });
+      return;
+    }
+
     let done = false;
     switch (action) {
+      case "style":
+        done = await engine.askStyle(jobId);
+        break;
       case "go":
         done = await engine.go(jobId, by);
         break;
@@ -117,6 +126,9 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
   });
 }
 
+/** The buttons that wait while their request is being designed. [إلغاء] does not. */
+const WAITS_FOR_DESIGN = new Set(["go", "edit", "ok", "tpl", "back", "set", "style"]);
+
 /** What a text is answered with when its job cannot take it now. */
 const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
   busy: M.busyEditing,
@@ -137,10 +149,18 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
     const by = ctx.from?.id;
     if (chatId === undefined || by === undefined) return false;
 
+    const awaited = store.awaiting(chatId);
     // A reply to any message of a job is for that job: the answer to its question, or a change to make.
-    const repliedTo = ctx.message?.reply_to_message?.message_id;
-    const linked = repliedTo === undefined ? undefined : store.jobOfMessage(chatId, repliedTo)?.jobId;
-    if (linked !== undefined) {
+    const replied = ctx.message?.reply_to_message;
+    const linked = replied === undefined ? undefined : store.jobOfMessage(chatId, replied.message_id)?.jobId;
+    // A reply to the bot's question about the style describes the style: it is no change to make.
+    const describes =
+      awaited?.kind === "style" &&
+      linked === awaited.jobId &&
+      replied !== undefined &&
+      "text" in replied &&
+      replied.text === M.typeStyle(awaited.jobId);
+    if (linked !== undefined && !describes) {
       const said = await engine.say(linked, text, by);
       if (said !== "none") {
         const reply = TURNED_AWAY[said];
@@ -149,7 +169,6 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
       }
     }
 
-    const awaited = store.awaiting(chatId);
     if (awaited === undefined) return false;
     if (awaited.kind === "answer") {
       if (await engine.answer(awaited.jobId, text)) return true;
@@ -157,12 +176,39 @@ export function textRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["text"
       store.setAwaiting(chatId, null);
       return false;
     }
-    const said = await engine.requestEdit(awaited.jobId, text, by);
+    const said =
+      awaited.kind === "style"
+        ? await engine.requestStyle(awaited.jobId, { words: text }, by)
+        : await engine.requestEdit(awaited.jobId, text, by);
     if (said === "started") return true;
     store.setAwaiting(chatId, null);
     const reply = TURNED_AWAY[said];
     if (reply === undefined) return false;
     await ctx.reply(reply(awaited.jobId));
     return true;
+  };
+}
+
+/**
+ * Takes a picture the chat sent while it was asked for a new style: the reference of that
+ * style. It is no request of its own, whatever comes of it.
+ */
+export function referenceRouter(deps: AppDeps, engine: JobEngine): IntakeHooks["reference"] {
+  const { store } = deps;
+  return async (ctx, picture, words) => {
+    const chatId = ctx.chat?.id;
+    const by = ctx.from?.id;
+    const awaited = chatId === undefined ? undefined : store.awaiting(chatId);
+    if (chatId === undefined || by === undefined || awaited?.kind !== "style") return;
+    const said = await engine.requestStyleFrom(awaited.jobId, picture, words, by);
+    if (said === "started") return;
+    if (said === "unreadable") {
+      // The wait stays: another picture, or words, can follow.
+      await ctx.reply(M.referenceUnreadable);
+      return;
+    }
+    store.setAwaiting(chatId, null);
+    const reply = TURNED_AWAY[said];
+    if (reply !== undefined) await ctx.reply(reply(awaited.jobId));
   };
 }

@@ -90,7 +90,7 @@ function untouched(t: Previewed): void {
   expect(t.store.ownTemplate(1)).toBeUndefined();
   expect(existsSync(path.join(dirOf(t), "custom"))).toBe(false);
   expect(photos(t)).toHaveLength(1);
-  expect(datas(now(t, t.preview))).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+  expect(datas(now(t, t.preview))).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
 }
 
 describe("what the designer is given", () => {
@@ -171,7 +171,7 @@ describe("a change the fields do not cover", () => {
 
     const fresh = last(t);
     expect(fresh.method).toBe("sendPhoto");
-    expect(datas(fresh)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(fresh)).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     // What the designer says it did goes with the preview.
     expect(fresh.caption ?? fresh.text).toContain("جعلت الشريط أخضر");
     expect(datas(now(t, t.preview))).toEqual([]);
@@ -406,7 +406,7 @@ describe("a new style", () => {
       fields: { headline: "افتتاح الخط الجديد" },
     });
     expect(last(t).method).toBe("sendPhoto");
-    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl"]);
+    expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
   });
 
   it("shows the designer the editor's reference picture", async () => {
@@ -414,8 +414,38 @@ describe("a new style", () => {
     await copyFile(tiny, path.join(dirOf(t), "input", "reference.jpg"));
     await t.app.engine.requestStyle(1, { words: "", reference: "reference.jpg" }, t.editor.id);
     await t.app.settled();
-    expect(t.claude.inputs("design")[0]).toMatchObject({ brief: "", reference: picture });
+    // Without words of the editor's, the picture is the whole brief.
+    expect(t.claude.inputs("design")[0]).toMatchObject({
+      brief: "Follow the style of the reference picture.",
+      reference: picture,
+    });
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: { templateId: "custom" } });
+  });
+
+  it("asks for nothing when there is neither a word nor a picture", async () => {
+    const t = await requested({ env: ONE_SIZE });
+    expect(await t.app.engine.requestStyle(1, { words: "   " }, t.editor.id)).toBe("none");
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 1 });
+    expect(t.claude.inputs("design")).toHaveLength(0);
+  });
+
+  it("designs from the words alone when the picture that came with them cannot be read", async () => {
+    const t = await requested({ env: ONE_SIZE, setup: (app) => app.claude.reply("design", design()) });
+    await t.app.engine.requestStyle(1, { words: "بطاقة داكنة", reference: "gone.jpg" }, t.editor.id);
+    await t.app.settled();
+    const first = t.claude.inputs("design")[0];
+    expect(first).toMatchObject({ brief: "بطاقة داكنة" });
+    expect(first?.reference).toBeUndefined();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", draft: { templateId: "custom" } });
+  });
+
+  it("says that the design failed when the picture was all there was, and it cannot be read", async () => {
+    const t = await requested({ env: ONE_SIZE });
+    await t.app.engine.requestStyle(1, { words: "", reference: "gone.jpg" }, t.editor.id);
+    await t.app.settled();
+    expect(t.claude.inputs("design")).toHaveLength(0);
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", specRev: 1, pending: null });
+    expect(now(t, t.card).text).toBe(`${M.designFailed(1)}\n\n${t.card.text}`);
   });
 
   it("returns to the proposal with the reason when it cannot be designed", async () => {

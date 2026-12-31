@@ -28,6 +28,8 @@ async function setup(env: Record<string, string> = {}) {
   const offered: string[] = [];
   const work: Promise<unknown>[] = [];
   const hooks = { claim: false };
+  /** The pictures the intake handed over as the reference of a style, with their words. */
+  const references: { fileName: string | null; mime: string | null; words: string }[] = [];
   /** What the intake asked room for: the bytes and, for a clip, its seconds. */
   const admitted: [bytes: number, seconds: number | undefined][] = [];
   registerIntake(
@@ -45,6 +47,9 @@ async function setup(env: Record<string, string> = {}) {
         offered.push(text);
         return hooks.claim;
       },
+      reference: async (_ctx: Context, picture, words: string) => {
+        references.push({ fileName: picture.fileName, mime: picture.mime, words });
+      },
       admit: async (bytes: number, seconds?: number) => {
         admitted.push([bytes, seconds]);
         return "ok" as const;
@@ -58,7 +63,7 @@ async function setup(env: Record<string, string> = {}) {
     while (work.length > 0) await work.shift();
   };
   const said = () => tg.to(editor.id).map((m) => m.text);
-  return { tg, config, store, clock, ready, offered, hooks, admitted, pass, said };
+  return { tg, config, store, clock, ready, offered, hooks, admitted, references, pass, said };
 }
 
 describe("media with its text", () => {
@@ -634,5 +639,103 @@ describe("an update delivered twice", () => {
     // Something new is still answered.
     await second.tg.text(second.editor, "نص آخر");
     expect(second.tg.to(second.editor.id).map((m) => m.text)).toEqual([M.sendMedia]);
+  });
+});
+
+describe("what is sent while the chat is asked for a new style", () => {
+  /** A request of the editor's that the chat is asked about. */
+  async function awaited(env: Record<string, string> = {}) {
+    const t = await setup(env);
+    const job = t.store.createJob({ ownerId: editor.id, chatId: editor.id, now: t.clock.now() });
+    // It no longer gathers: a picture that is not the reference would begin a request of its own.
+    t.store.moveJob(job.id, "collecting", "understanding", { actor: "test", now: t.clock.now() });
+    t.store.setAwaiting(editor.id, { kind: "style", jobId: job.id });
+    return t;
+  }
+
+  it("is handed over as the reference, and begins no request", async () => {
+    const { tg, store, ready, references, admitted, said } = await awaited();
+    await tg.photo(editor, { file: photo, caption: "  بهذه الألوان  " });
+    await tg.document(editor, { file: photo, mime: "image/png", name: "look.png" });
+    expect(references).toEqual([
+      { fileName: null, mime: "image/jpeg", words: "بهذه الألوان" },
+      { fileName: "look.png", mime: "image/png", words: "" },
+    ]);
+    expect(store.listJobs({})).toHaveLength(1);
+    expect(store.listMedia(1)).toEqual([]);
+    expect(ready).toEqual([]);
+    // No room is asked for: it is no request.
+    expect(admitted).toEqual([]);
+    expect(said()).toEqual([]);
+  });
+
+  it("is refused when it is no picture, and the question stays", async () => {
+    const { tg, store, references, said } = await awaited();
+    await tg.video(editor, { caption: "نص" });
+    await tg.message(editor, { sticker: { file_id: "s", file_unique_id: "s" } });
+    expect(said()).toEqual([M.styleNeedsPicture, M.styleNeedsPicture]);
+    expect(references).toEqual([]);
+    expect(store.awaiting(editor.id)).toEqual({ kind: "style", jobId: 1 });
+    expect(store.listJobs({})).toHaveLength(1);
+  });
+
+  it("is one reference when it is an album: its first picture, with the album's words", async () => {
+    const { tg, store, references, pass, said } = await awaited();
+    await tg.video(editor, { groupId: "g" });
+    await tg.photo(editor, { file: photo, groupId: "g" });
+    await tg.document(editor, {
+      file: photo,
+      mime: "image/png",
+      name: "b.png",
+      groupId: "g",
+      caption: "هكذا",
+    });
+    expect(references).toEqual([]);
+    await pass(1500);
+    expect(references).toEqual([{ fileName: null, mime: "image/jpeg", words: "هكذا" }]);
+    expect(said()).toEqual([]);
+    expect(store.listJobs({})).toHaveLength(1);
+  });
+
+  it("keeps the rest of an album out even when the question was answered meanwhile", async () => {
+    const { tg, store, references, pass } = await awaited();
+    await tg.photo(editor, { file: photo, groupId: "g" });
+    // The question is answered in words while the album still arrives.
+    store.setAwaiting(editor.id, null);
+    await tg.photo(editor, { file: photo, groupId: "g" });
+    await pass(1500);
+    expect(references).toHaveLength(1);
+    expect(store.listJobs({})).toHaveLength(1);
+    expect(store.listMedia(1)).toEqual([]);
+  });
+
+  it("is refused when it is far larger than a picture is", async () => {
+    const cloud = await awaited();
+    await cloud.tg.document(editor, {
+      file: photo,
+      mime: "image/png",
+      name: "a.png",
+      bytes: 21 * 1024 * 1024,
+    });
+    expect(cloud.said()).toEqual([M.referenceTooBig(20)]);
+    expect(cloud.references).toEqual([]);
+
+    // A local Bot API server hands over files of any size: a reference is still a picture.
+    const local = await awaited({ RELSPOT_TG_API_ROOT: "http://tg-api:8081" });
+    await local.tg.document(editor, {
+      file: photo,
+      mime: "image/png",
+      name: "a.png",
+      bytes: 50 * 1024 * 1024,
+    });
+    await local.tg.document(editor, {
+      file: photo,
+      mime: "image/png",
+      name: "b.png",
+      bytes: 50 * 1024 * 1024 + 1,
+    });
+    expect(local.references).toEqual([{ fileName: "a.png", mime: "image/png", words: "" }]);
+    expect(local.said()).toEqual([M.referenceTooBig(50)]);
+    expect(local.store.awaiting(editor.id)).toEqual({ kind: "style", jobId: 1 });
   });
 });

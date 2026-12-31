@@ -135,7 +135,7 @@ describe("a job left unfinished because Telegram took nothing", () => {
     t.clock.advance(1);
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("proposed");
-    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     // Nothing is said about a restart: there was none.
     expect(said(t)).not.toContain(M.resumed(1));
     expect(warnings(t, "a job was left unfinished")).toMatchObject([
@@ -183,7 +183,7 @@ describe("a job left unfinished because Telegram took nothing", () => {
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
     expect(t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto")).toHaveLength(1);
-    expect(labels(last(t))).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(last(t))).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
     const back = t.store.events(1).find((e) => e.from === "previewing" && e.to === "preview_queued");
     expect(back).toMatchObject({ actor: "bot", note: "taken up again after a failure" });
     expect(said(t)).not.toContain(M.resumed(1));

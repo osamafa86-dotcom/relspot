@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -53,6 +53,8 @@ import {
   type DesignerBasics,
   designFields,
   loadDesignerBasics,
+  REFERENCE_ID,
+  STYLE_OF_REFERENCE,
   storedManifest,
 } from "./designing.ts";
 import { buildJobSpec } from "./draft.ts";
@@ -734,6 +736,17 @@ export class JobEngine {
     return true;
   }
 
+  /** Asks for the new style: in words, by a picture, or both. */
+  async askStyle(jobId: number): Promise<boolean> {
+    const { store, api } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined || !EDITABLE.includes(job.state)) return false;
+    store.setAwaiting(job.chatId, { kind: "style", jobId });
+    const asked = await api.sendMessage(job.chatId, M.typeStyle(jobId));
+    store.linkMessage(job.chatId, asked.message_id, jobId, "status", job.specRev);
+    return true;
+  }
+
   /** A text sent for this job: the answer to its question, or a change to make. */
   async say(jobId: number, text: string, by: number): Promise<Said> {
     if (await this.answer(jobId, text)) return "answered";
@@ -802,9 +815,12 @@ export class JobEngine {
     const taking = this.#taking(job.state);
     if ("said" in taking) return taking.said;
     const { origin } = taking;
+    const words = asked.words.trim();
+    // Neither a word nor a picture: there is nothing to design from.
+    if (words === "" && asked.reference === undefined) return "none";
     const design: DesignAsk = {
       kind: "style",
-      brief: asked.words.trim(),
+      brief: words === "" ? STYLE_OF_REFERENCE : words,
       ...(asked.reference === undefined ? {} : { reference: asked.reference }),
     };
     const event = { actor: `user:${by}`, now: clock.now(), note: "new style", data: { origin } };
@@ -813,12 +829,53 @@ export class JobEngine {
     this.#queue.abort(jobId);
     this.#saidToWait.delete(jobId);
     if (store.awaiting(job.chatId)?.jobId === jobId) store.setAwaiting(job.chatId, null);
+    const working = M.designWorking(jobId);
     try {
-      await this.#show(jobId, { text: M.designWorking(jobId) });
+      // The editor sees that the picture was taken for this request, and began none.
+      await this.#show(jobId, {
+        text: asked.reference === undefined ? working : `${working}\n${M.styleFromPicture}`,
+      });
     } finally {
       this.#deps.track(this.exclusive(jobId, () => this.#designing(jobId)));
     }
     return "started";
+  }
+
+  /**
+   * A new style after a picture the editor sent, with the words that came with it. The
+   * picture is kept among the job's inputs and is no medium of it. "unreadable": it could
+   * not be fetched or read, and nothing changed.
+   */
+  async requestStyleFrom(
+    jobId: number,
+    sent: { fileId: string; mime: string | null; fileName: string | null },
+    words: string,
+    by: number,
+  ): Promise<Said | "unreadable"> {
+    const { store, files, config, log } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined) return "none";
+    const taking = this.#taking(job.state);
+    if ("said" in taking) return taking.said;
+    const input = path.join(jobDir(config.dataDir, jobId), "input");
+    const name = inputName(REFERENCE_ID, sent.mime, sent.fileName);
+    // Fetched beside the one in use: a picture that cannot be read replaces nothing.
+    const incoming = `incoming-${name}`;
+    try {
+      await mkdir(input, { recursive: true });
+      await files.fetch(sent.fileId, path.join(input, incoming));
+      if ((await this.#shownReference(job, incoming)) === undefined)
+        throw new Error("not a readable picture");
+      for (const old of await readdir(input)) {
+        if (old.startsWith(`${REFERENCE_ID}.`)) await rm(path.join(input, old), { force: true });
+      }
+      await rename(path.join(input, incoming), path.join(input, name));
+    } catch (error) {
+      log.warn("a reference picture could not be taken", { jobId, error });
+      await rm(path.join(input, incoming), { force: true }).catch(() => undefined);
+      return "unreadable";
+    }
+    return this.requestStyle(jobId, { words, reference: name }, by);
   }
 
   /** False when the job was already finished. Work in hand notices and lets go. */
@@ -1897,7 +1954,7 @@ export class JobEngine {
     const reference =
       ask.reference === undefined ? undefined : await this.#referencePicture(job, ask.reference);
     // A picture that cannot be shown, and no word beside it: there is nothing to design from.
-    if (ask.reference !== undefined && reference === undefined && ask.brief === "") {
+    if (ask.reference !== undefined && reference === undefined && ask.brief === STYLE_OF_REFERENCE) {
       return { kind: "note", text: M.designFailed(job.id) };
     }
     const asked = current.sizes.length > 0 ? current.sizes : config.defaultSizes;
@@ -2091,20 +2148,28 @@ export class JobEngine {
 
   /** The editor's reference picture, as the designer is shown it. Nothing when it cannot be shown. */
   async #referencePicture(job: JobRow, name: string): Promise<Picture | undefined> {
-    const { config, log } = this.#deps;
-    const input = path.join(jobDir(config.dataDir, job.id), "input");
-    try {
-      const file = path.resolve(input, name);
-      if (!file.startsWith(`${input}${path.sep}`)) throw new Error("not a file of the job's input folder");
-      const bytes = await readFile(file);
-      // Like every picture a step is shown, it is a JPEG.
-      if (!(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff))
-        throw new Error("not a JPEG picture");
-      return { mediaType: "image/jpeg", base64: bytes.toString("base64") };
-    } catch (error) {
-      log.warn("a reference picture could not be read", { jobId: job.id, name, error });
+    const picture = await this.#shownReference(job, name).catch((error: unknown) => {
+      this.#deps.log.warn("a reference picture could not be read", { jobId: job.id, name, error });
       return undefined;
-    }
+    });
+    if (picture === undefined)
+      this.#deps.log.warn("a reference picture cannot be shown", { jobId: job.id, name });
+    return picture;
+  }
+
+  /**
+   * Has the renderer read a picture of the job's input folder like any input, and gives the
+   * small copy it made: whatever kind of picture came, the model sees a JPEG of a size it
+   * takes. Nothing when the renderer cannot read it.
+   */
+  async #shownReference(job: JobRow, name: string): Promise<Picture | undefined> {
+    const { renderer, config } = this.#deps;
+    if (path.basename(name) !== name) return undefined;
+    const dir = jobDir(config.dataDir, job.id);
+    const [seen] = await renderer.inspect(dir, [{ id: REFERENCE_ID, kind: "image", file: name }]);
+    if (seen === undefined || !seen.ok) return undefined;
+    const copy = await readFile(path.join(dir, seen.snapshot));
+    return { mediaType: "image/jpeg", base64: copy.toString("base64") };
   }
 
   /**

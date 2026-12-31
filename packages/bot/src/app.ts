@@ -4,7 +4,7 @@ import { autoRetry } from "@grammyjs/auto-retry";
 import { Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
-import { registerJobActions, textRouter } from "./actions.ts";
+import { referenceRouter, registerJobActions, textRouter } from "./actions.ts";
 import type { Archive } from "./archive.ts";
 import { Backups } from "./backups.ts";
 import type { ClaudePort } from "./claude/client.ts";
@@ -256,7 +256,12 @@ export function createApp(deps: AppDeps): App {
   const intake = registerIntake(
     bot,
     { ...deps, track },
-    { ready: (jobId) => engine.accept(jobId), text: textRouter(deps, engine), admit },
+    {
+      ready: (jobId) => engine.accept(jobId),
+      text: textRouter(deps, engine),
+      reference: referenceRouter(deps, engine),
+      admit,
+    },
   );
 
   // A button nothing above knows is one of an older version, or not one of the bot's.

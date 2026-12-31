@@ -66,6 +66,7 @@ describe("a request", () => {
     expect(proposal.buttons.flat()).toEqual([
       { label: B.go, data: "j:1:go" },
       { label: B.otherTemplate, data: "j:1:tpl" },
+      { label: B.newStyle, data: "j:1:style" },
       { label: B.cancel, data: "j:1:cancel" },
     ]);
     // The receipt was edited: no second message followed it.
@@ -157,7 +158,7 @@ describe("a request", () => {
     gate.release();
     await t.app.settled();
     expect(t.tg.to(t.editor.id)).toHaveLength(1);
-    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", receiptMessageId: last(t).id });
   });
 
@@ -182,7 +183,7 @@ describe("a request with a clip", () => {
     expect(last(t).text).toBe(
       "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · فيديو\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
     );
-    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)?.state).toBe("proposed");
     const dir = jobDir(t.dataDir, 1);
     const spec = parseJobSpec(JSON.parse(readFileSync(path.join(dir, "job.json"), "utf8")));
@@ -296,7 +297,7 @@ describe("a question", () => {
     const messages = t.tg.to(t.editor.id);
     expect(messages).toHaveLength(2);
     expect(messages[0]).toMatchObject({ text: M.question(1, "من القائل؟"), buttons: [] });
-    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", editorText: "نص الخبر" });
     expect(t.store.awaiting(t.editor.id)).toBeUndefined();
     expect(t.store.events(1).map((e) => e.to)).toEqual([
@@ -374,7 +375,7 @@ describe("a draft the catalog refuses", () => {
     expect(last(t).text).toBe(M.receiptWorking(1));
     await t.app.settled();
     expect(last(t).id).toBe(t.card.id);
-    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.claude.inputs("understand")).toHaveLength(3);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", failure: null });
 

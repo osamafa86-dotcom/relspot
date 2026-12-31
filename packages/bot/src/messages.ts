@@ -8,6 +8,7 @@ import type { JobState } from "./job-states.ts";
 export const B = {
   go: "تنفيذ",
   otherTemplate: "قالب آخر",
+  newStyle: "نمط جديد",
   cancel: "إلغاء",
   approve: "اعتماد",
   edit: "تعديل",
@@ -363,6 +364,16 @@ export const M = {
     `الطلب #${jobId}: لم يغيّر هذا التعديل شيئاً في التصميم. أعد صياغته وأرسله.`,
   editRefused: (jobId: number, ai = "Claude"): string =>
     `الطلب #${jobId}: اعتذر ${ai} عن تطبيق هذا التعديل، والتصميم باقٍ كما هو. أعد صياغته وأرسله.`,
+  typeStyle: (jobId: number): string =>
+    `صِف النمط الجديد للطلب #${jobId} في رسالة، أو أرسل صورة مرجعية تريد تصميماً على غرارها (ومعها وصف إن شئت).`,
+  /** Under the working line, when a picture was taken as the reference. */
+  styleFromPicture: "أخذت الصورة مرجعاً للنمط، وليست طلباً جديداً.",
+  styleNeedsPicture: "المرجع صورة لا مقطع فيديو. أرسل صورة، أو صِف النمط المطلوب بالكلمات.",
+  referenceUnreadable: "تعذّرت قراءة هذه الصورة. أرسل صورة أخرى، أو صِف النمط المطلوب بالكلمات.",
+  referenceTooBig: (limitMb: number): string =>
+    `هذه الصورة أكبر من ${limitMb} ميغابايت. أرسل نسخة أصغر، أو صِف النمط المطلوب بالكلمات.`,
+  /** The answer to a button of a request that is being designed. */
+  designingNow: "التصميم جارٍ… انتظر المعاينة.",
   designWorking: (jobId: number): string => `الطلب #${jobId} · أصمّم المطلوب… قد يستغرق ذلك بضع دقائق.`,
   /** `round` counts the corrections from one. */
   designRound: (jobId: number, round: number, rounds: number): string =>

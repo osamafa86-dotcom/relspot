@@ -43,7 +43,7 @@ describe("after a restart, a job whose work was cut off", () => {
     expect(t.store.getJob(1)?.state).toBe("proposed");
     expect(said(t).filter((text) => text === M.resumed(1))).toHaveLength(1);
     const card = t.tg.to(t.editor.id).find((m) => m.id === t.store.getJob(1)?.receiptMessageId);
-    expect(labels(card as never)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(card as never)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.claude.inputs("understand")).toHaveLength(1);
     expect(M.resumed(1)).toContain("#1");
     // A reply to the note is a word about its job.
@@ -66,7 +66,7 @@ describe("after a restart, a job whose work was cut off", () => {
     expect(said(t)).toContain(M.resumed(1));
     const back = t.store.events(1).find((e) => e.from === "previewing" && e.to === "preview_queued");
     expect(back).toMatchObject({ actor: "bot", note: "resumed after a restart" });
-    expect(labels(last(t))).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(last(t))).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
   });
 
   it("keeps its place in the queue", async () => {
@@ -206,7 +206,7 @@ describe("after a restart, a job whose work was cut off", () => {
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("proposed");
     const card = t.tg.to(t.editor.id).find((m) => m.id === t.store.getJob(1)?.receiptMessageId);
-    expect(labels(card as never)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(card as never)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
   });
 });
 
@@ -220,7 +220,7 @@ describe("after a restart, a job that waits for its editor", () => {
     await t.app.settled();
     const sent = t.tg.to(t.editor.id).slice(before);
     expect(sent).toHaveLength(1);
-    expect(labels(sent[0] as never)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(sent[0] as never)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", receiptMessageId: sent[0]?.id });
     await t.tg.press(t.editor, sent[0] as never, B.go);
     await t.app.settled();

@@ -38,8 +38,8 @@ describe("[تنفيذ]", () => {
     expect(t.preview.files[0]?.path).toMatch(/output\/preview\/p1-1x1\.jpg$/);
     expect(t.preview.caption).toBe(M.preview(1, []));
     expect(t.preview.caption).toContain("معاينة سريعة");
-    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
-    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
+    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
 
     expect(t.store.getJob(1)).toMatchObject({
       state: "preview_ready",
@@ -130,7 +130,7 @@ describe("[تنفيذ]", () => {
     ]);
     expect(sent.slice(0, 4).flatMap((m) => m.buttons)).toEqual([]);
     expect(t.preview.text).toBe(M.preview(1, []));
-    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.tg.calls("sendMediaGroup")).toHaveLength(1);
     // Every message of the preview leads back to the job.
     expect(t.store.messagesOf(1, "preview").map((m) => m.messageId)).toEqual(sent.map((m) => m.id));
@@ -150,7 +150,7 @@ describe("[تنفيذ]", () => {
     const t = await previewed({ pictures: 6 });
     const groups = t.tg.calls("sendMediaGroup").map((call) => (call.media as unknown[]).length);
     expect(groups).toEqual([10, 2]);
-    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
   });
 
@@ -417,7 +417,7 @@ describe("a preview of a clip", () => {
     expect(M.previewClip(1, 2)).toContain("شريحة 2");
     // The buttons are under the last message, and nothing follows them.
     expect(closing).toMatchObject({ id: t.preview.id, text: M.preview(1, []) });
-    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    expect(datas(t.preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
     // Every message of the preview leads back to the job.
     expect(t.store.messagesOf(1, "preview").map((m) => m.messageId)).toEqual(sent.map((m) => m.id));
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
@@ -441,7 +441,7 @@ describe("a preview of a clip", () => {
     ]);
     expect(sent.slice(0, 2).map((m) => m.caption)).toEqual([M.pictureLabel("9:16"), M.pictureLabel("1:1")]);
     expect(sent[2]).toMatchObject({ caption: M.previewClip(1), video: { width: 540, height: 960 } });
-    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(t.preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
   });
 
   it("keeps the pictures together and names the slide of each moving preview", async () => {

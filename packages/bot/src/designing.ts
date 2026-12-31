@@ -13,6 +13,11 @@ import { type DesignFile, readTemplateFolder, type StoredFile, textFiles } from 
 import type { RendererPort } from "./renderer-port.ts";
 
 /** What every designer request carries, whatever the job: read once. */
+/** What the designer is asked for when the editor sent a picture and no words. */
+export const STYLE_OF_REFERENCE = "Follow the style of the reference picture.";
+/** The name of the reference picture among a job's inputs. It is no medium of the job. */
+export const REFERENCE_ID = "reference";
+
 export interface DesignerBasics {
   /** The team's guide to writing a template. */
   contract: string;

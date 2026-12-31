@@ -105,7 +105,7 @@ describe("a whole conversation, with the real renderer and the repository's temp
     const card = last(t, newcomer);
     expect(card.text).toContain("#1");
     expect(card.text).toContain("«خبر»");
-    expect(labels(card)).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(labels(card)).toEqual([B.go, B.otherTemplate, B.newStyle, B.cancel]);
     expect(t.claude.inputs("understand")[0]?.editorText).toBe(NEWS);
 
     // [تنفيذ]: a preview, one picture for each size.
@@ -113,7 +113,7 @@ describe("a whole conversation, with the real renderer and the repository's temp
     await t.app.settled();
     expect(await shapes(pictures(t, newcomer))).toEqual(["jpeg 1080x1920", "jpeg 1080x1080"]);
     const preview = last(t, newcomer);
-    expect(labels(preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
     expect(datas(preview)).toContain("j:1:ok:1");
 
     // A change in plain words, as a reply to the preview: a second preview.
@@ -222,7 +222,7 @@ describe("a clip, with the real renderer and the repository's templates and bran
     expect(small.video).toBe("h264 High yuv420p 540x960");
     expect(Math.abs(small.seconds - length)).toBeLessThan(0.1);
     const preview = last(t);
-    expect(labels(preview)).toEqual([B.approve, B.edit, B.otherTemplate]);
+    expect(labels(preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
     expect(preview.id).toBeGreaterThan(moving[0]?.id ?? 0);
 
     // [اعتماد]: four files, each a whole video at its published size.

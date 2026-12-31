@@ -216,7 +216,7 @@ describe("[إعادة فتح]", () => {
 
     const preview = last(t);
     expect(preview).toMatchObject({ method: "sendPhoto", caption: M.preview(1, []) });
-    expect(datas(preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl"]);
+    expect(datas(preview)).toEqual(["j:1:ok:1", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.getJob(1)).toMatchObject({
       state: "preview_ready",
       round: 2,

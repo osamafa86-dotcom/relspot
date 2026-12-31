@@ -15,6 +15,15 @@ export interface IntakeHooks {
   /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
   text(ctx: Context, text: string): Promise<boolean>;
   /**
+   * A picture sent while the chat is asked for a new style, with the words that came with
+   * it: the reference of that style. It begins no request.
+   */
+  reference(
+    ctx: Context,
+    picture: { fileId: string; mime: string | null; fileName: string | null },
+    words: string,
+  ): Promise<void>;
+  /**
    * Whether the disk has room for a new request whose first file is this large; for a clip,
    * with how many seconds it runs.
    */
@@ -38,6 +47,8 @@ const MAY_CONTINUE = 2000;
 const PICTURE_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|heic|heif)$/i;
 const CLIP_NAME = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g|3gp|ts|wmv|flv)$/i;
 const MB = 1024 * 1024;
+/** A reference picture is looked at, not published: one far larger than a picture is, is not fetched. */
+export const REFERENCE_MAX_BYTES = 50 * MB;
 
 /** A picture or a clip, as Telegram describes it when it arrives. */
 interface Taken {
@@ -140,6 +151,18 @@ function clipSeconds(clip: Taken): number {
   return clip.seconds ?? Math.max(1, Math.ceil((clip.bytes ?? 0) / MB));
 }
 
+/** An album sent in answer to "which style": one picture of it is the reference. */
+interface Look {
+  ctx: Context;
+  /** The first picture of it that can be taken. */
+  picture?: Taken;
+  /** Its words, whichever of its files carried them. */
+  words: string;
+  /** A picture of it was too large to take. */
+  tooBig: boolean;
+  cancel(): void;
+}
+
 interface Album {
   chatId: number;
   jobId?: number;
@@ -171,6 +194,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const albums = new Map<string, Album>();
   /** Jobs waiting for the rest of a text Telegram split. */
   const waits = new Map<number, () => void>();
+  /** Albums that answer "which style", still arriving, by chat and group. */
+  const looks = new Map<string, Look>();
+  const referenceBytes = Math.min(downloadBytes, REFERENCE_MAX_BYTES);
+  const referenceMb = Math.floor(referenceBytes / MB);
+  const takenAsReference = (file: Incoming): file is Taken =>
+    file.kind === "image" && (file.bytes === null || file.bytes <= referenceBytes);
 
   const busy = (jobId: number): boolean =>
     waits.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
@@ -326,9 +355,50 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     await settle(album.jobId);
   }
 
+  /** The album that answers "which style" is whole: its first picture is the reference. */
+  async function lookDone(key: string): Promise<void> {
+    const look = looks.get(key);
+    if (look === undefined) return;
+    looks.delete(key);
+    if (look.picture !== undefined) await hooks.reference(look.ctx, look.picture, look.words);
+    else await look.ctx.reply(look.tooBig ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
+  }
+
+  /**
+   * What is sent while the chat is asked for a new style is the answer: a picture is the
+   * reference, and anything else is turned away while the question stays. Nothing of it
+   * begins a request.
+   */
+  async function onLook(ctx: Context, msg: Message, incoming: Incoming): Promise<void> {
+    const groupId = msg.media_group_id;
+    const words = msg.caption?.trim() ?? "";
+    const large = incoming.kind === "image" && !takenAsReference(incoming);
+    if (groupId === undefined) {
+      if (takenAsReference(incoming)) await hooks.reference(ctx, incoming, words);
+      else await ctx.reply(large ? M.referenceTooBig(referenceMb) : M.styleNeedsPicture);
+      return;
+    }
+    const key = `${msg.chat.id}:${groupId}`;
+    const look: Look = looks.get(key) ?? { ctx, words: "", tooBig: false, cancel: () => {} };
+    looks.set(key, look);
+    look.cancel();
+    look.cancel = clock.after(config.albumWaitMs, () => deps.track(lookDone(key)));
+    if (look.words === "") look.words = words;
+    if (large) look.tooBig = true;
+    if (look.picture === undefined && takenAsReference(incoming)) look.picture = incoming;
+  }
+
   async function onMedia(ctx: Context, msg: Message): Promise<void> {
     const incoming = classify(msg);
     const groupId = msg.media_group_id;
+
+    const answersStyle =
+      store.awaiting(msg.chat.id)?.kind === "style" ||
+      (groupId !== undefined && looks.has(`${msg.chat.id}:${groupId}`));
+    if (answersStyle) {
+      await onLook(ctx, msg, incoming);
+      return;
+    }
 
     if (groupId === undefined) {
       if (incoming.kind === "other") {
@@ -419,6 +489,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     stop() {
       for (const album of albums.values()) album.cancel();
       albums.clear();
+      for (const look of looks.values()) look.cancel();
+      looks.clear();
       for (const cancel of waits.values()) cancel();
       waits.clear();
     },
