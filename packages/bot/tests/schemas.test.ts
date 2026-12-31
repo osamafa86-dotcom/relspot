@@ -1,6 +1,13 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { describe, expect, it } from "vitest";
-import { type Draft, draftSchema, editSchema, textsSchema, toEditOutcome } from "../src/claude/schemas.ts";
+import {
+  chatSchema,
+  type Draft,
+  draftSchema,
+  editSchema,
+  textsSchema,
+  toEditOutcome,
+} from "../src/claude/schemas.ts";
 
 const draft: Draft = {
   outcome: "proposal",
@@ -28,7 +35,7 @@ function nodes(node: unknown, found: Node[] = []): Node[] {
 }
 
 describe("what the API is given as the output's shape", () => {
-  const schemas = { draft: draftSchema, edit: editSchema, texts: textsSchema };
+  const schemas = { draft: draftSchema, edit: editSchema, texts: textsSchema, chat: chatSchema };
 
   for (const [name, schema] of Object.entries(schemas)) {
     it(`${name}: closed objects, every property required, no keyword the API refuses`, () => {

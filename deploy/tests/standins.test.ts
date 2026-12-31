@@ -232,6 +232,7 @@ describe("the stand-in for Claude", () => {
       client: new Anthropic({ apiKey: "test-key", baseURL: root, maxRetries: 0 }),
       settings,
       design: { timeoutMs: 20_000, maxTokens: 4000 },
+      chat: { timeoutMs: 20_000 },
     });
     const { output, usage } = await claude.design({
       brief: "بطاقة داكنة",

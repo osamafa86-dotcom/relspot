@@ -153,6 +153,7 @@ describe("what the Gemini client sends its requests with", () => {
       apiKey: "AIza-TEST-key",
       settings: settings(url),
       design: { timeoutMs: 600_000 },
+      chat: { timeoutMs: 60_000 },
     });
     expect((await port.understand(input)).output).toEqual(draft);
   });
@@ -171,6 +172,7 @@ describe("what the Gemini client sends its requests with", () => {
         apiKey: "AIza-TEST-key",
         settings: settings(url, { RELSPOT_GEMINI_TIMEOUT_MS: "400000" }),
         design: { timeoutMs: 400_000 },
+        chat: { timeoutMs: 60_000 },
       });
       const started = Date.now();
       expect((await port.understand(input)).output).toEqual(draft);

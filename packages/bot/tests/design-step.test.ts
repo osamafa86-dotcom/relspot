@@ -192,7 +192,7 @@ function stub(...script: Scripted[]) {
 
 const claude = (client: Pick<Anthropic, "beta">, env: Record<string, string> = {}) => {
   const read = config(env);
-  return createClaude({ client, settings: read.claude, design: read.design });
+  return createClaude({ client, settings: read.claude, design: read.design, chat: read.chat });
 };
 const caught = async (work: Promise<unknown>): Promise<ClaudeError> => {
   const error = await work.then(
@@ -360,7 +360,13 @@ describe("the designer on Gemini", () => {
       ...env,
     });
     return {
-      port: createGemini({ apiKey: KEY, settings: read.gemini, design: read.design, fetch: fake }),
+      port: createGemini({
+        apiKey: KEY,
+        settings: read.gemini,
+        design: read.design,
+        chat: read.chat,
+        fetch: fake,
+      }),
       seen,
     };
   }

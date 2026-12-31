@@ -342,6 +342,7 @@ function provider(
       apiKey: (env.GEMINI_API_KEY ?? "").trim(),
       settings: config.gemini,
       design: config.design,
+      chat: config.chat,
       ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
     };
     const model = config.gemini.designModel;
@@ -372,7 +373,8 @@ function provider(
       shared: steps.some((step) => config.claude.models[step] === model),
       check: () => checkClaude(client(), config.claude, ["design"]),
     },
-    port: () => createClaude({ client: client(), settings: config.claude, design: config.design }),
+    port: () =>
+      createClaude({ client: client(), settings: config.claude, design: config.design, chat: config.chat }),
   };
 }
 

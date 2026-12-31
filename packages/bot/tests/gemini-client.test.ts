@@ -107,7 +107,13 @@ function gemini(script: Scripted[], env: Record<string, string> = {}) {
     });
   };
   return {
-    port: createGemini({ apiKey: KEY, settings: settings(env), design: { timeoutMs: 600_000 }, fetch: fake }),
+    port: createGemini({
+      apiKey: KEY,
+      settings: settings(env),
+      design: { timeoutMs: 600_000 },
+      chat: { timeoutMs: 60_000 },
+      fetch: fake,
+    }),
     seen,
   };
 }

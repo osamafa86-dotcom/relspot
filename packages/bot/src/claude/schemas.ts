@@ -163,3 +163,65 @@ export function toEditOutcome(raw: RawEdit): EditOutcome {
   if (outcome === "needs_designer") return { outcome, brief: designerBrief ?? "" };
   return { outcome, ...draft };
 }
+
+/** What a conversation may have the bot do. Each is something a button or a command already does. */
+export const CHAT_ACTIONS = [
+  "start",
+  "create",
+  "go",
+  "approve",
+  "edit",
+  "answer",
+  "template",
+  "style",
+  "stop",
+  "save",
+  "cancel",
+  "retry",
+  "reopen",
+  "withdraw",
+  "templates",
+  "delete_template",
+] as const;
+export type ChatDo = (typeof CHAT_ACTIONS)[number];
+
+/** One thing to do. The parts an action does not use are null. */
+export interface ChatAction {
+  do: ChatDo;
+  jobId: number | null;
+  text: string | null;
+  templateId: string | null;
+}
+
+/** A conversation's answer: what the person reads, and what the bot does first. */
+export interface ChatAnswer {
+  reply: string;
+  actions: ChatAction[];
+}
+
+export const chatSchema: z.ZodType<ChatAnswer> = z.strictObject({
+  reply: z
+    .string()
+    .describe(
+      "What the person reads, in the language they write in. Empty only when the bot's own message says everything.",
+    ),
+  actions: z
+    .array(
+      z.strictObject({
+        do: z.enum(CHAT_ACTIONS).describe("The action, by its name in the instructions."),
+        jobId: z
+          .number()
+          .nullable()
+          .describe("The number of the request the action is for; null for an action that names none."),
+        text: z
+          .string()
+          .nullable()
+          .describe("The words the action carries, in the person's own wording; null when it carries none."),
+        templateId: z
+          .string()
+          .nullable()
+          .describe("A template's id, exactly as the state lists it; null when the action names none."),
+      }),
+    )
+    .describe("What the bot does now, in this order. Empty when there is only something to say."),
+});

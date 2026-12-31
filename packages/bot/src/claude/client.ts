@@ -4,6 +4,8 @@ import type { z } from "zod";
 import { type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
 import {
+  type ChatInput,
+  chatRequest,
   type DesignInput,
   designRequest,
   type EditInput,
@@ -15,6 +17,8 @@ import {
   understandRequest,
 } from "./prompts.ts";
 import {
+  type ChatAnswer,
+  chatSchema,
   type DesignOutcome,
   type Draft,
   designSchema,
@@ -61,6 +65,8 @@ export interface ClaudePort {
    * minutes: `signal` gives it up, when nobody waits for its answer any more.
    */
   design(input: DesignInput, signal?: AbortSignal): Promise<StepResult<DesignOutcome>>;
+  /** One round of a conversation: what to say to the person, and what the bot is to do first. */
+  chat(input: ChatInput): Promise<StepResult<ChatAnswer>>;
 }
 
 /** What asking a provider about its key and its models found. */
@@ -145,6 +151,7 @@ export function createClaude(opts: {
   client: Pick<Anthropic, "beta">;
   settings: BotConfig["claude"];
   design: Pick<BotConfig["design"], "timeoutMs" | "maxTokens">;
+  chat: Pick<BotConfig["chat"], "timeoutMs">;
 }): ClaudePort {
   const { client, settings } = opts;
 
@@ -181,7 +188,8 @@ export function createClaude(opts: {
           long === undefined
             ? await client.beta.messages.create(
                 { ...body, output_config: { effort: settings.effort[step], format } },
-                { timeout: settings.timeoutMs },
+                // A person waits for a conversation's answer: it has a shorter time of its own.
+                { timeout: step === "chat" ? opts.chat.timeoutMs : settings.timeoutMs },
               )
             : await client.beta.messages
                 .stream(
@@ -254,5 +262,6 @@ export function createClaude(opts: {
       });
       return { output: toDesignOutcome(output), usage };
     },
+    chat: (input) => run("chat", chatRequest(input), chatSchema),
   };
 }

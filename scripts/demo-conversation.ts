@@ -102,7 +102,12 @@ const config = loadBotConfig(
 );
 const live = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 const claude: ClaudePort = live
-  ? createClaude({ client: new Anthropic(), settings: config.claude, design: config.design })
+  ? createClaude({
+      client: new Anthropic(),
+      settings: config.claude,
+      design: config.design,
+      chat: config.chat,
+    })
   : scriptedClaude();
 
 const logLines: string[] = [];

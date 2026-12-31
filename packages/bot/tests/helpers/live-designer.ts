@@ -68,6 +68,7 @@ export async function designsANewStyle(opts: {
     understand: (input) => stand.understand(input),
     edit: (input) => stand.edit(input),
     platformTexts: (input) => stand.platformTexts(input),
+    chat: (input) => stand.chat(input),
     async design(input, signal) {
       const started = performance.now();
       const seconds = (): number => (performance.now() - started) / 1000;

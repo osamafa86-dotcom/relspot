@@ -27,7 +27,12 @@ describe.skipIf(!live)("Claude, for real", () => {
     { renderConcurrency: 1 },
   );
   const claude = live
-    ? createClaude({ client: new Anthropic(), settings: config.claude, design: config.design })
+    ? createClaude({
+        client: new Anthropic(),
+        settings: config.claude,
+        design: config.design,
+        chat: config.chat,
+      })
     : undefined;
   const templates = builtinManifests();
   const media: MediaItem[] = [{ id: "m1", kind: "image", file: "m1.jpg" }];

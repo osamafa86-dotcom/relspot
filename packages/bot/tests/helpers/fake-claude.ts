@@ -4,8 +4,14 @@ import {
   type ClaudePort,
   type StepResult,
 } from "../../src/claude/client.ts";
-import type { DesignInput, EditInput, TextsInput, UnderstandInput } from "../../src/claude/prompts.ts";
-import type { DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
+import type {
+  ChatInput,
+  DesignInput,
+  EditInput,
+  TextsInput,
+  UnderstandInput,
+} from "../../src/claude/prompts.ts";
+import type { ChatAnswer, DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
 import type { ClaudeStep } from "../../src/config.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
@@ -15,6 +21,7 @@ interface Steps {
   edit: { input: EditInput; output: EditOutcome };
   texts: { input: TextsInput; output: Texts };
   design: { input: DesignInput; output: DesignOutcome };
+  chat: { input: ChatInput; output: ChatAnswer };
 }
 type Answer<S extends ClaudeStep> =
   Steps[S]["output"] | ClaudeError | ((input: Steps[S]["input"]) => Steps[S]["output"]);
@@ -49,13 +56,20 @@ export const usageEntry = (step: ClaudeStep): StepUsage => ({
  * Stands in for Claude. Each step answers from its script, in order; once the script is
  * used up it gives its usual answer: a news proposal (or the pinned template), the draft
  * unchanged for an edit, and one line for each platform. Its designer hands back the files
- * it was given with the draft's text, and keeps that design in a correction round.
+ * it was given with the draft's text, and keeps that design in a correction round. In a
+ * conversation it says a word and does nothing.
  */
 export class FakeClaude implements ClaudePort {
   readonly calls: ClaudeCall[] = [];
   /** The signal each designer request came with, call by call. */
   readonly designSignals: (AbortSignal | undefined)[] = [];
-  #script: { [S in ClaudeStep]: Answer<S>[] } = { understand: [], edit: [], texts: [], design: [] };
+  #script: { [S in ClaudeStep]: Answer<S>[] } = {
+    understand: [],
+    edit: [],
+    texts: [],
+    design: [],
+    chat: [],
+  };
   #gates = new Map<ClaudeStep, Promise<void>>();
   #waiting = new Map<ClaudeStep, number>();
   #heldWaiters = new Map<ClaudeStep, (() => void)[]>();
@@ -139,6 +153,10 @@ export class FakeClaude implements ClaudePort {
         ? { outcome: "keep" }
         : { outcome: "design", files: input.base.files, fields: input.current.fields, note: "تصميم جديد" },
     );
+  }
+
+  chat(input: ChatInput): Promise<StepResult<ChatAnswer>> {
+    return this.#answer("chat", input, () => ({ reply: "حاضر", actions: [] }));
   }
 
   async #answer<S extends ClaudeStep>(

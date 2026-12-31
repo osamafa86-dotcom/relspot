@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type AiCheck, ClaudeError, type ClaudePort, type StepResult } from "../claude/client.ts";
 import {
+  chatRequest,
   designRequest,
   editRequest,
   type StepRequest,
@@ -8,6 +9,7 @@ import {
   understandRequest,
 } from "../claude/prompts.ts";
 import {
+  chatSchema,
   designSchema,
   draftSchema,
   editSchema,
@@ -145,6 +147,7 @@ export function createGemini(opts: {
   apiKey: string;
   settings: BotConfig["gemini"];
   design: Pick<BotConfig["design"], "timeoutMs">;
+  chat: Pick<BotConfig["chat"], "timeoutMs">;
   fetch?: typeof fetch;
 }): ClaudePort {
   const { apiKey, settings } = opts;
@@ -164,7 +167,10 @@ export function createGemini(opts: {
     usage: StepUsage[],
     signal?: AbortSignal,
   ): Promise<Reply | undefined> {
-    const time = AbortSignal.timeout(step === "design" ? opts.design.timeoutMs : settings.timeoutMs);
+    // The designer may take minutes; a conversation's answer is waited for by a person.
+    const time = AbortSignal.timeout(
+      step === "design" ? opts.design.timeoutMs : step === "chat" ? opts.chat.timeoutMs : settings.timeoutMs,
+    );
     let response: Response;
     try {
       response = await send(
@@ -273,5 +279,6 @@ export function createGemini(opts: {
       const { output, usage } = await run("design", designRequest(input), designSchema, signal);
       return { output: toDesignOutcome(output), usage };
     },
+    chat: (input) => run("chat", chatRequest(input), chatSchema),
   };
 }

@@ -3,7 +3,7 @@ import { SIZE_IDS, type SizeId } from "@relspot/core";
 import { PLATFORMS, type Platform } from "./platforms.ts";
 
 /** The things the bot asks Claude for. Each has its own model and effort setting. */
-export const CLAUDE_STEPS = ["understand", "edit", "texts", "design"] as const;
+export const CLAUDE_STEPS = ["understand", "edit", "texts", "design", "chat"] as const;
 export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
 
 /** Who writes the drafts and the texts. The instructions were written for the first. */
@@ -48,6 +48,19 @@ export interface BotConfig {
     effort: Record<ClaudeStep, Effort>;
     /** The time one request to Claude may take. */
     timeoutMs: number;
+  };
+  /** The conversation: an editor writes to the bot in plain words, and it answers and acts. */
+  chat: {
+    /** Off: every message is handled by its place alone, as before there was a conversation. */
+    enabled: boolean;
+    /** How many times the model is asked in one turn: once, and again after actions it asked for. */
+    rounds: number;
+    /** How many earlier turns of the chat the model is shown. */
+    memory: number;
+    /** The time one request of the conversation may take. */
+    timeoutMs: number;
+    /** How long a turn waits for a request that is on its way before the next thing asked of it. */
+    waitMs: number;
   };
   /** The designer: the step that writes a template for one request. */
   design: {
@@ -196,6 +209,7 @@ function perStep<T>(read: (suffix: string, step: ClaudeStep) => T): Record<Claud
     edit: read("EDIT", "edit"),
     texts: read("TEXTS", "texts"),
     design: read("DESIGN", "design"),
+    chat: read("CHAT", "chat"),
   };
 }
 
@@ -286,9 +300,11 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
           text(env, `RELSPOT_MODEL_${suffix}`) ??
           (step === "design" ? "claude-fable-5-2" : "claude-opus-5-6"),
       ),
-      effort: perStep((suffix) => {
+      // A conversation is answered while the editor waits: it thinks less than the steps
+      // that write a design.
+      effort: perStep((suffix, step) => {
         const name = `RELSPOT_EFFORT_${suffix}`;
-        const raw = text(env, name) ?? "high";
+        const raw = text(env, name) ?? (step === "chat" ? "medium" : "high");
         const effort = EFFORTS.find((level) => level === raw);
         if (effort === undefined) {
           throw new BotConfigError(`${name} must be one of ${EFFORTS.join(", ")}, got "${raw}"`);
@@ -296,6 +312,13 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
         return effort;
       }),
       timeoutMs: integer(env, "RELSPOT_CLAUDE_TIMEOUT_MS", 120_000, 1000),
+    },
+    chat: {
+      enabled: flag(env, "RELSPOT_CHAT", true),
+      rounds: integer(env, "RELSPOT_CHAT_ROUNDS", 4, 1, 10),
+      memory: integer(env, "RELSPOT_CHAT_MEMORY", 12, 0, 100),
+      timeoutMs: integer(env, "RELSPOT_CHAT_TIMEOUT_MS", 60_000, 1000),
+      waitMs: integer(env, "RELSPOT_CHAT_WAIT_SECONDS", 120, 0, 3600) * 1000,
     },
     design: {
       rounds: integer(env, "RELSPOT_DESIGN_ROUNDS", 3, 0, 10),
