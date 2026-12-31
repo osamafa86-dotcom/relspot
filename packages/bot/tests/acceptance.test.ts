@@ -286,12 +286,12 @@ describe("a clip, with the real renderer and the repository's templates and bran
     expect(moving).toHaveLength(1);
     expect(moving[0]).toMatchObject({
       caption: M.previewClip(1),
-      // The end card comes after the footage: 3.4 s more than the clip.
+      // The footage ends under the end card: the video is 2.6 s longer than the clip.
       video: { width: 1080, height: 1920, duration: 16, streaming: true },
     });
     const shown = await probe(moving[0]?.files[0]?.path ?? "");
     expect(shown.video).toBe("h264 High yuv420p 1080x1920");
-    expect(Math.abs(shown.seconds - length - 3.4)).toBeLessThan(0.1);
+    expect(Math.abs(shown.seconds - length - 2.6)).toBeLessThan(0.1);
     const preview = last(t);
     expect(labels(preview)).toEqual([B.approve, B.edit, B.otherTemplate, B.newStyle]);
     expect(preview.id).toBeGreaterThan(moving[0]?.id ?? 0);
@@ -316,14 +316,14 @@ describe("a clip, with the real renderer and the repository's templates and bran
     for (const file of read) {
       expect(file.audio).toBe("aac 48000 Hz 2 ch");
       // As long as the clip and the end card, within a frame.
-      expect(Math.abs(file.seconds - length - 3.4)).toBeLessThan(1 / 24 + 0.03);
+      expect(Math.abs(file.seconds - length - 2.6)).toBeLessThan(1 / 24 + 0.03);
     }
     // The three states of the news template are in every file: the card, then the red strip
     // under the logo, then the end card, where nothing red is left at the edge.
     for (const file of files) {
       const where = file.files[0]?.path ?? "";
       expect(await redRun(where, 8.6), `${file.files[0]?.name}: the strip at 8.6 s`).toBeGreaterThan(40);
-      expect(await redRun(where, 15.6), `${file.files[0]?.name}: the end card`).toBeLessThan(10);
+      expect(await redRun(where, 15.2), `${file.files[0]?.name}: the end card`).toBeLessThan(10);
     }
     expect(posts(t)).toHaveLength(4);
     expect(t.store.getJob(1)).toMatchObject({ state: "delivered", specRev: 1 });

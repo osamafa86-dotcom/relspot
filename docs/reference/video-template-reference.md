@@ -60,7 +60,7 @@ of the brand has one cap height (`sizeAdjust` 109.8% in `brand/brand.json`):
 
 | Element | Position and size |
 |---|---|
-| Background | the video, blurred by 20 px and darkened to 88% black |
+| Background | the video, blurred by 13 px under 84.5% of a near black: black footage ends at about 6 of 255, white at about 46 |
 | Logo | centred. Wordmark about 291 wide (1.7× the compact size), top about 715 |
 | Red square | 30×30, radius 4, centred, top 940 |
 
@@ -94,15 +94,16 @@ those tracks. Times are seconds from the start, `T` is the total duration.
 | 9.15 | | hold |
 | T−4.10 | 0.35 | the strip's source fades out |
 | T−4.02 | 0.63 | the strip's words slide out |
-| T−3.73 | 1.44 | the video blurs and darkens |
+| T−3.73 | 1.44 | the video blurs and darkens; the shade at the top fades out with it |
 | T−3.70 | 0.45 | the strip closes to a square |
 | T−3.35 | 1.20 | the logo goes to the centre and grows to 1.7× |
 | T−3.30 | 1.05 | the square goes to the centre and shrinks to 30 px |
 | T−1.55 | 0.60 | the square beats once: 30 to 35 px and back |
 | T−0.95 | | the end card holds |
 
-The sound is silent from T−2.4: the reference's own footage ends there, and
-its last frame stands still under the end card.
+The footage moves until T−2.6: the first 0.8 s of the end card play over moving
+pictures, and the last frame stands still under the rest. The sound is silent
+from T−2.4.
 
 `packages/renderer/tests/template-news-reference.test.ts` holds the template to
 these tracks: on average within 1.5 px of the reference over all frames of a
@@ -110,11 +111,11 @@ part's motion, and never more than 6 px away on one frame.
 
 ### Clips of other lengths
 
-The end card belongs after the footage, as in the reference: the video made
-from a clip is 3.4 s longer than the clip (`tailSec` in
-`templates/news/template.json`), and at least 8.2 s, the time the entrance and
-the end take together. The clip's last frame is held and its sound fades out
-over the last 0.35 s of the clip.
+The footage runs on for 0.8 s under the end card and then stands still, as in
+the reference: the video made from a clip is 2.6 s longer than the clip
+(`tailSec` in `templates/news/template.json`), and at least 8.2 s, the time the
+entrance and the end take together. The clip's last frame is held and its
+sound fades out over the last 0.35 s of the clip.
 
 | Length of the video made | Form | What plays |
 |---|---|---|
@@ -126,8 +127,8 @@ to a square; without a chip too it starts from the small red mark of the still
 design. A slide that carries the brand only plays the logo and the end card.
 
 The strip's text is the headline and the highlight on one line. A text too
-long for the line shrinks first (down to 20 px in the brand's measure), then takes a second line, and
-the strip grows with it.
+long for the line shrinks first (down to 20 px in the brand's measure), then
+takes a second line, and the strip grows with it.
 
 ## File properties
 

@@ -37,7 +37,7 @@
       "defaultFit": "cover"
     }
   ],
-  "motion": { "inSec": 2.95, "outSec": 5.25, "fullSec": 14, "tailSec": 3.4 },
+  "motion": { "inSec": 2.95, "outSec": 5.25, "fullSec": 14, "tailSec": 2.6 },
   "example": {
     "fields": {
       "category": "Gündem",

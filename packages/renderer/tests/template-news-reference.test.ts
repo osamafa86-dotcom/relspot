@@ -129,6 +129,29 @@ describe("the news template beside the owner's reference, frame by frame", () =>
     expect(await drawn(".strip-source")).toBeCloseTo(30, 0);
   });
 
+  it("covers the footage at the end as much as the reference does", async () => {
+    // In the reference black footage ends at about 6 and white at about 46 of 255, blurred by
+    // 13 px, at the top of the picture as much as below: the shade behind the logo is gone.
+    const { png, videoBlur } = await o.frame(840 / reference.fps);
+    expect(videoBlur).toBeCloseTo(13, 1);
+    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (const y of [4, 200, 1500, 1900]) {
+      const [r = 0, g = 0, b = 0, a = 0] = data.subarray((y * info.width + 1000) * 4);
+      const clear = 1 - a / 255;
+      for (const level of [r, g, b]) {
+        const [black, white] = [level * (a / 255), level * (a / 255) + 255 * clear];
+        expect(black, `black footage at y ${y}`).toBeGreaterThan(4);
+        expect(black, `black footage at y ${y}`).toBeLessThan(8);
+        expect(white, `white footage at y ${y}`).toBeGreaterThan(43);
+        expect(white, `white footage at y ${y}`).toBeLessThan(49);
+      }
+    }
+  });
+
+  it("lets the footage run on under the cover, and stand still 2.6 s before the end", () => {
+    expect(harness.deps().catalog.get("news")?.manifest.motion?.tailSec).toBe(2.6);
+  });
+
   it("lets the square of the end card beat once", async () => {
     // The side of the square in the reference: at rest, twice on the way up, at its largest, and back.
     const sides: [frame: number, side: number][] = [

@@ -121,15 +121,15 @@ describe('template "news" over a clip', () => {
     }
   };
 
-  // A clip of 20 s plays for 23.4 s: the end card comes when the footage is over.
+  // A clip of 20 s plays for 22.6 s: the footage ends under the end card.
   it("moves only where the reference does: the entrance, the fold into the strip, and the end", async () => {
     const o = await open(20);
     expect(await o.page.locator("html").getAttribute("data-motion")).toBe("full");
     expectStretches(o.timeline, [
       [0, 2.92],
       [6.22, 9.15],
-      [19.3, 21.25],
-      [21.85, 22.45],
+      [18.5, 20.45],
+      [21.05, 21.65],
     ]);
   });
 
@@ -169,14 +169,14 @@ describe('template "news" over a clip', () => {
     expect(strip.white(72, 289, 250, 340).count, "the logo").toBeGreaterThan(300);
     expect(strip.videoBlur).toBe(0);
 
-    const end = await picture(o, 22.9);
+    const end = await picture(o, 22.1);
     expect(end.isRed(540, 955), "the square in the middle").toBe(true);
     expect(end.isRed(80, 433), "the strip's place").toBe(false);
     const logo = end.white(0, 715, 1080, 800);
     expect(logo.count, "the logo in the middle").toBeGreaterThan(1500);
     expect(end.white(72, 289, 250, 340).count, "the corner logo's place").toBe(0);
     const [r, g, b, a] = end.at(4, 4);
-    expect(a / 255, "the darkening of the end card").toBeGreaterThanOrEqual(0.85);
+    expect(a / 255, "the darkening of the end card").toBeGreaterThanOrEqual(0.84);
     expect(Math.max(r, g, b)).toBeLessThan(40);
     expect(end.videoBlur).toBeGreaterThan(0);
   });
@@ -205,14 +205,14 @@ describe('template "news" over a clip', () => {
     expect(await o.page.locator("html").getAttribute("data-motion")).toBe("short");
     expectStretches(o.timeline, [
       [0, 2.92],
-      [7.17, 9.25],
-      [9.85, 10.45],
+      [6.37, 8.45],
+      [9.05, 9.65],
     ]);
-    for (const at of [3, 7.5, 8, 9, 10]) {
+    for (const at of [3, 6.7, 7.2, 8.2, 9.2]) {
       expect((await picture(o, at)).isRed(80, 433), `the strip's place at ${at} s`).toBe(false);
     }
     expect((await picture(o, 3)).white(72, 851, 700, 925).count, "the headline at 3 s").toBeGreaterThan(3000);
-    const end = await picture(o, 10.9);
+    const end = await picture(o, 10.1);
     expect(end.isRed(540, 955)).toBe(true);
     expect(end.white(0, 715, 1080, 800).count).toBeGreaterThan(1500);
     expect(end.videoBlur).toBeGreaterThan(0);
@@ -301,14 +301,14 @@ describe('template "news" over a clip', () => {
     const o = await open(20, { fields: {}, identityOnly: true });
     expectStretches(o.timeline, [
       [0.21, 0.98],
-      [19.67, 21.25],
-      [21.85, 22.45],
+      [18.87, 20.45],
+      [21.05, 21.65],
     ]);
     const middle = await picture(o, 10);
     expect(middle.white(72, 289, 250, 340).count).toBeGreaterThan(300);
     expect(middle.isRed(80, 433)).toBe(false);
     expect(middle.at(540, 1800)[3]).toBe(0);
-    const end = await picture(o, 22.9);
+    const end = await picture(o, 22.1);
     expect(end.isRed(540, 955)).toBe(true);
     expect(end.white(0, 715, 1080, 800).count).toBeGreaterThan(1500);
   });
@@ -316,7 +316,7 @@ describe('template "news" over a clip', () => {
   for (const size of Object.keys(SIZES) as SizeId[]) {
     it(`centres the end card at ${size}`, async () => {
       const o = await open(20, { fields: REFERENCE }, size);
-      const end = await picture(o, 22.9);
+      const end = await picture(o, 22.1);
       const logo = end.white(0, 0, end.width, Math.round(end.height * 0.62));
       expect(logo.count).toBeGreaterThan(1500);
       expect(Math.abs(logo.left + logo.right + 1 - end.width), "the logo's margins").toBeLessThanOrEqual(4);

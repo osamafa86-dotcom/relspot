@@ -256,8 +256,9 @@ html[data-identity-only] :is(.card, .shade) {
    clip ends on the logo in the middle of the blurred, darkened footage. Every start, length,
    distance and curve below was measured on the owner's reference, frame by frame
    (docs/reference/video-template-reference.md), and template-news-reference.test.ts holds the
-   template to it. The end card plays after the footage (template.json, tailSec). "short", for
-   a clip with no time for the strip, goes from the card straight to the end card.
+   template to it. The footage runs on for 0.8 s under the end card, and its last frame stands
+   still under the rest of it (template.json, tailSec). "short", for a clip with no time for
+   the strip, goes from the card straight to the end card.
    --------------------------------------------------------------------------------------- */
 
 /* How much of a red bar is cut away from its far end. */
@@ -403,7 +404,7 @@ html[data-motion="full"] .compact {
   display: none;
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--shade) 88%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--shade), black 60%) 84.5%, transparent);
 }
 
 html:is([data-motion="full"], [data-motion="short"]) :is(.square, .veil) {
@@ -464,7 +465,9 @@ html[data-motion] .logo {
 /* --- The entrance and the card's leaving. --- */
 
 html:is([data-motion="full"], [data-motion="short"]) .shade {
-  animation: fade-in 0.55s linear both;
+  animation:
+    fade-in 0.55s linear both,
+    fade-out 1.44s var(--rs-glide) calc(var(--close) + 0.37s) forwards;
 }
 
 html:is([data-motion="full"], [data-motion="short"]) .logo {
@@ -890,6 +893,6 @@ html[data-identity-only]:is([data-motion="full"], [data-motion="short"]) .square
 
 @keyframes blur-in {
   to {
-    --video-blur: 28px;
+    --video-blur: 13px;
   }
 }
