@@ -329,6 +329,49 @@ describe("approve", () => {
     expect(stateOf(t)).toBe("preview_ready");
   });
 
+  it("refuses a reply to an older preview, which the button under it refuses too", async () => {
+    const t = await previewed({ env: ONE_SIZE });
+    const older = t.store.messagesOf(1, "preview").map((message) => message.messageId);
+    expect(older.length).toBeGreaterThan(0);
+    t.claude.reply("edit", withHeadline("عنوان آخر"));
+    await t.app.engine.requestEdit(1, "غيّر العنوان", t.editor.id);
+    await t.app.settled();
+    expect(stateOf(t)).toBe("preview_ready");
+    const rev = t.store.getJob(1)?.specRev;
+    const newest = t.store
+      .messagesOf(1, "preview")
+      .filter((message) => message.rev === rev)
+      .map((message) => message.messageId);
+    expect(newest.length).toBeGreaterThan(0);
+    expect(newest.some((id) => older.includes(id))).toBe(false);
+
+    // The newest preview is before the person, and they answered the one it replaced.
+    const before = snapshot(t);
+    for (const repliedTo of older) {
+      expect(await run(t, { do: "approve", jobId: 1 }, { repliedTo })).toMatchObject({
+        done: false,
+        result: expect.stringMatching(/replied to an older preview/),
+      });
+    }
+    expect(snapshot(t)).toBe(before);
+
+    // A reply to the newest one approves it.
+    expect(await run(t, { do: "approve", jobId: 1 }, { repliedTo: newest[0] as number })).toMatchObject({
+      done: true,
+    });
+    expect(stateOf(t)).not.toBe("preview_ready");
+    await t.app.settled();
+    expect(stateOf(t)).toBe("delivered");
+  });
+
+  it("approves on a reply to a message that is no preview of the request", async () => {
+    const t = await previewed({ env: ONE_SIZE });
+    await t.tg.text(t.editor, "/status");
+    expect(await run(t, { do: "approve", jobId: 1 }, { repliedTo: last(t).id })).toMatchObject({
+      done: true,
+    });
+  });
+
   it("does not wait for a preview that is still being drawn", async () => {
     const t = await requested({ env: ONE_SIZE });
     const gate = t.renderer.hold();
@@ -337,6 +380,34 @@ describe("approve", () => {
     gate.release();
     await t.app.settled();
     expect(stateOf(t)).toBe("preview_ready");
+  });
+});
+
+describe("a request whose finished files are on their way", () => {
+  it("turns a change away at once: nothing is waited for that could only end in a refusal", async () => {
+    const t = await previewed({ env: ONE_SIZE });
+    const gate = t.renderer.hold();
+    expect(await run(t, { do: "approve", jobId: 1 })).toMatchObject({ done: true });
+    expect(["final_queued", "rendering_final"]).toContain(stateOf(t));
+
+    const changes: (Partial<ChatAction> & { do: ChatDo })[] = [
+      { do: "go" },
+      { do: "edit", text: "غيّر العنوان" },
+      { do: "template", templateId: "quote" },
+      { do: "style", text: "خلفية داكنة" },
+    ];
+    for (const change of changes) {
+      const waited = new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 300));
+      expect(await Promise.race([run(t, { ...change, jobId: 1 }), waited])).toMatchObject({
+        do: change.do,
+        done: false,
+        result: expect.stringMatching(/finished files are on their way/),
+      });
+    }
+
+    gate.release();
+    await t.app.settled();
+    expect(stateOf(t)).toBe("delivered");
   });
 });
 

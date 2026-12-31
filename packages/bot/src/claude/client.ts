@@ -135,7 +135,7 @@ function failure(error: unknown, step: ClaudeStep, usage: StepUsage[]): unknown 
     error instanceof Anthropic.RateLimitError ||
     error instanceof Anthropic.APIConnectionError ||
     error instanceof Anthropic.InternalServerError ||
-    // A streamed request that outlasted the time it was given is cut off here.
+    // A request that outlasted the time it was given is cut off here.
     error instanceof Anthropic.APIUserAbortError
   ) {
     return new ClaudeError("unavailable", `Claude could not be reached (${step})`, usage, error);
@@ -170,6 +170,9 @@ export function createClaude(opts: {
     const model = settings.models[step];
     const format = zodOutputFormat(schema);
     const usage: StepUsage[] = [];
+    // A person waits for a conversation's answer. Its time is one time for the whole step:
+    // the SDK's own retries and a second try here all end with it.
+    const deadline = step === "chat" ? AbortSignal.timeout(opts.chat.timeoutMs) : undefined;
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
       let message: Anthropic.Beta.BetaMessage;
       const body = {
@@ -188,8 +191,9 @@ export function createClaude(opts: {
           long === undefined
             ? await client.beta.messages.create(
                 { ...body, output_config: { effort: settings.effort[step], format } },
-                // A person waits for a conversation's answer: it has a shorter time of its own.
-                { timeout: step === "chat" ? opts.chat.timeoutMs : settings.timeoutMs },
+                deadline === undefined
+                  ? { timeout: settings.timeoutMs }
+                  : { timeout: opts.chat.timeoutMs, signal: deadline },
               )
             : await client.beta.messages
                 .stream(

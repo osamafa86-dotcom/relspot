@@ -1,13 +1,16 @@
+import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { ChatState } from "../src/chat/state.ts";
 import { ClaudeError } from "../src/claude/client.ts";
 import type { ChatInput } from "../src/claude/prompts.ts";
 import type { ChatAction, ChatAnswer, ChatDo } from "../src/claude/schemas.ts";
 import { M } from "../src/messages.ts";
+import { Store } from "../src/store/store.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { FakeUser } from "./helpers/fake-telegram.ts";
 import { last, ONE_SIZE, previewed, requested, restarted, withHeadline } from "./helpers/flow.ts";
 import { photo } from "./helpers/paths.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** The bot with its conversation on, as it is on a server. */
 const CHAT = { ...ONE_SIZE, RELSPOT_CHAT: "on" };
@@ -183,6 +186,30 @@ describe("what the model asks the bot to do", () => {
     const [turn] = t.store.turns(t.editor.id, 10);
     expect(turn).toMatchObject({ reply: "لا توجد معاينة بعد. أنفّذ التصميم أولاً؟", acts: [{ done: false }] });
     expect(turn?.usage).toHaveLength(2);
+  });
+
+  it("is not approved on a reply to a preview that a newer one replaced", async () => {
+    const t = await previewed({ env: CHAT });
+    t.claude.reply("edit", withHeadline("عنوان آخر"));
+    await t.app.engine.requestEdit(1, "غيّر العنوان", t.editor.id);
+    await t.app.settled();
+    expect(stateOf(t)).toBe("preview_ready");
+
+    t.claude.reply(
+      "chat",
+      say("تم الاعتماد ✅", { do: "approve", jobId: 1 }),
+      say("هذه معاينة قديمة وحلّت محلها معاينة أحدث. أيهما تقصد؟"),
+    );
+    await t.tg.text(t.editor, "اعتمد هذه", { replyTo: t.preview.id });
+    await t.app.settled();
+
+    expect(stateOf(t)).toBe("preview_ready");
+    expect(texts(t)).not.toContain("تم الاعتماد ✅");
+    expect(last(t).text).toBe("هذه معاينة قديمة وحلّت محلها معاينة أحدث. أيهما تقصد؟");
+    expect(stateGiven(asked(t)[0]).repliesTo).toEqual({ jobId: 1, message: "preview", newestPreview: false });
+    expect(asked(t)[1]?.done).toEqual([
+      { do: "approve", jobId: 1, done: false, result: expect.stringMatching(/replied to an older preview/) },
+    ]);
   });
 
   it("stops at the first action that was turned away, and says which were not tried", async () => {
@@ -403,6 +430,39 @@ describe("messages that come close together", () => {
     expect(texts(t).filter((text) => text === M.chatBusy)).toHaveLength(1);
   });
 
+  it("leave what the cut turn did not do to the next one, which is told of it and can do it", async () => {
+    const t = await makeApp({ env: CHAT });
+    const understanding = t.claude.hold("understand");
+    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+    await t.claude.held("understand");
+    const answer = byWords({
+      "نفّذه فور جهوزه": say("أنفّذه الآن", { do: "go", jobId: 1 }),
+      "بسرعة لو سمحت": say("حالاً، أنفّذه فور جهوزه.", { do: "go", jobId: 1 }),
+    });
+    t.claude.reply("chat", answer, answer);
+
+    await t.tg.text(t.editor, "نفّذه فور جهوزه");
+    await until(() => asked(t).length === 1, "the first message is asked about");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // A second message that takes nothing back.
+    await t.tg.text(t.editor, "بسرعة لو سمحت");
+    await until(() => asked(t).length === 2, "the second message is asked about");
+    expect(asked(t)[1]?.history).toEqual([
+      expect.objectContaining({
+        said: "نفّذه فور جهوزه",
+        reply: "",
+        acts: [{ do: "go", jobId: 1, done: false, result: expect.stringMatching(/wrote again/) }],
+      }),
+    ]);
+
+    // Nothing else is written: the second turn waits for the request, and draws it.
+    understanding.release();
+    await t.app.settled();
+    expect(stateOf(t)).toBe("preview_ready");
+    expect(texts(t)).toContain("حالاً، أنفّذه فور جهوزه.");
+    expect(texts(t)).not.toContain("أنفّذه الآن");
+  });
+
   it("end the wait of the turn in hand, which says nothing and is remembered as it stopped", async () => {
     const t = await makeApp({ env: CHAT });
     const understanding = t.claude.hold("understand");
@@ -512,10 +572,149 @@ describe("when the model cannot be asked", () => {
   });
 });
 
+describe("an answer with nothing in it", () => {
+  it("does not leave the person without a word: the message is handled as before", async () => {
+    const t = await makeApp({ env: CHAT });
+    t.claude.reply("chat", say(""), say("   "));
+    await t.tg.text(t.editor, "مرحبا");
+    await t.app.settled();
+    expect(texts(t)).toEqual([M.chatDown]);
+    expect(t.store.turns(t.editor.id, 10)).toEqual([]);
+
+    // A text that the bot was waiting for is taken, as it was before the bot could talk.
+    await t.tg.photo(t.editor, { file: photo });
+    await t.app.settled();
+    await t.tg.text(t.editor, "نص الخبر العاجل");
+    await t.app.settled();
+    expect(stateOf(t)).toBe("proposed");
+  });
+});
+
+describe("a turn that waits for a request", () => {
+  it("shows that the bot is writing for as long as it waits, and no longer", async () => {
+    const t = await makeApp({ env: CHAT });
+    const understanding = t.claude.hold("understand");
+    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+    await t.claude.held("understand");
+    t.claude.reply("chat", say("أنفّذه الآن", { do: "go", jobId: 1 }));
+    await t.tg.text(t.editor, "نفّذه فور جهوزه");
+    await until(() => asked(t).length === 1, "the message is asked about");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // The model has answered and the turn waits for the request: the person still sees it.
+    const typing = (): number => t.tg.calls("sendChatAction").length;
+    const before = typing();
+    t.clock.advance(4000);
+    await until(() => typing() > before, "the bot still shows that it is writing");
+
+    understanding.release();
+    await t.app.settled();
+    expect(texts(t)).toContain("أنفّذه الآن");
+    const after = typing();
+    t.clock.advance(60_000);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(typing()).toBe(after);
+  });
+});
+
+/** The log's lines about turns, as the objects they are. */
+const turnLines = (t: TestApp): Record<string, unknown>[] =>
+  t.logs
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((entry) => entry.msg === "a turn of a conversation");
+
+describe("the log of a conversation", () => {
+  it("has one line for each turn: its rounds, its actions and what it cost, and none of its words", async () => {
+    const t = await requested({ env: CHAT });
+    t.claude.reply(
+      "chat",
+      say("تم الاعتماد ✅", { do: "approve", jobId: 1 }),
+      say("لا توجد معاينة بعد. أنفّذ التصميم أولاً؟"),
+    );
+    await t.tg.text(t.editor, "اعتمد الطلب لو سمحت");
+    await t.app.settled();
+
+    expect(turnLines(t)).toEqual([
+      expect.objectContaining({
+        level: "info",
+        chatId: t.editor.id,
+        userId: t.editor.id,
+        heard: "text",
+        rounds: 2,
+        ended: "answered",
+        actions: [{ do: "approve", jobId: 1, done: false }],
+        inputTokens: 200,
+        outputTokens: 40,
+      }),
+    ]);
+    const log = t.logs.join("\n");
+    for (const said of ["اعتمد الطلب", "تم الاعتماد", "لا توجد معاينة", "no preview"]) {
+      expect(log).not.toContain(said);
+    }
+  });
+
+  it("has a line also for a turn the model never answered, with what asking cost", async () => {
+    const t = await makeApp({ env: CHAT });
+    t.claude.fail("chat", "unavailable");
+    await t.tg.text(t.editor, "مرحبا");
+    await t.app.settled();
+    expect(texts(t)).toEqual([M.chatDown]);
+    expect(turnLines(t)).toEqual([
+      expect.objectContaining({
+        rounds: 1,
+        ended: "as before",
+        actions: [],
+        inputTokens: 100,
+        outputTokens: 20,
+      }),
+    ]);
+  });
+
+  it("says how a turn ended that the person cut short, and one that did what it was asked", async () => {
+    const t = await makeApp({ env: CHAT });
+    const understanding = t.claude.hold("understand");
+    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+    await t.claude.held("understand");
+    const answer = byWords({
+      "نفّذه فور جهوزه": say("أنفّذه الآن", { do: "go", jobId: 1 }),
+      "بسرعة لو سمحت": say("حالاً.", { do: "go", jobId: 1 }),
+    });
+    t.claude.reply("chat", answer, answer);
+    await t.tg.text(t.editor, "نفّذه فور جهوزه");
+    await until(() => asked(t).length === 1, "the first message is asked about");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await t.tg.text(t.editor, "بسرعة لو سمحت");
+    await until(() => asked(t).length === 2, "the second message is asked about");
+    understanding.release();
+    await t.app.settled();
+
+    expect(turnLines(t).map((line) => [line.ended, line.actions])).toEqual([
+      ["the person wrote again", [{ do: "go", jobId: 1, done: false }]],
+      ["answered", [{ do: "go", jobId: 1, done: true }]],
+    ]);
+  });
+
+  it("holds no word of it when Telegram refuses the reply", async () => {
+    const t = await makeApp({ env: CHAT });
+    t.claude.reply("chat", say("ردّ خاصّ لا يُكتب في السجل"));
+    t.tg.failNext("sendMessage", { code: 400, description: "Bad Request: message is too long" });
+    await t.tg.text(t.editor, "رسالة خاصّة من المحرّر");
+    await t.app.settled();
+
+    expect(last(t).text).toBe(M.unexpected);
+    const log = t.logs.join("\n");
+    expect(log).toContain("a turn of a conversation failed");
+    expect(log).toContain("Bad Request: message is too long");
+    expect(log).not.toContain("ردّ خاصّ");
+    expect(log).not.toContain("رسالة خاصّة");
+  });
+});
+
 describe("a bot that stops", () => {
-  it("lets go of what waits in a chat", async () => {
+  it("lets go of what waits in a chat, and tells it that it was not read", async () => {
     const t = await makeApp({ env: CHAT });
     const gate = t.claude.holdSaid("أولى");
+    t.claude.reply("chat", say("جواب الأولى"));
     await t.tg.text(t.editor, "أولى");
     await gate.reached;
     await t.tg.text(t.editor, "ثانية");
@@ -523,5 +722,40 @@ describe("a bot that stops", () => {
     gate.release();
     await stopping;
     expect(asked(t).map((input) => input.said)).toEqual(["أولى"]);
+    // The message in hand is answered, and the one that waited is not left without a word.
+    expect(texts(t)).toEqual(expect.arrayContaining(["جواب الأولى", M.chatDown]));
+    expect(texts(t).filter((text) => text === M.chatDown)).toHaveLength(1);
+  });
+
+  it("tells a turn that was waiting for a request that it did not finish, and remembers why", async () => {
+    const dataDir = await tempDir();
+    const file = path.join(dataDir, "relspot.db");
+    const t = await makeApp({ env: CHAT, dataDir, store: new Store(file) });
+    const understanding = t.claude.hold("understand");
+    await t.tg.photo(t.editor, { file: photo, caption: "نص الخبر" });
+    await t.claude.held("understand");
+    t.claude.reply("chat", say("أنفّذه الآن", { do: "go", jobId: 1 }));
+    await t.tg.text(t.editor, "نفّذه فور جهوزه");
+    await until(() => asked(t).length === 1, "the message is asked about");
+    // The turn now waits for the request to be understood.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const stopping = t.app.stop();
+    understanding.release();
+    await stopping;
+
+    expect(texts(t)).not.toContain("أنفّذه الآن");
+    expect(texts(t)).toContain(M.chatCut);
+    // The bot closed its database: what it remembered is read from the file.
+    const after = new Store(file);
+    onTestFinished(() => after.close());
+    const [kept] = after.turns(t.editor.id, 10);
+    expect(kept).toMatchObject({
+      said: "نفّذه فور جهوزه",
+      reply: M.chatCut,
+      acts: [{ do: "go", jobId: 1, done: false, result: expect.stringMatching(/The bot was stopped/) }],
+    });
+    // Nobody wrote again: the memory does not say so.
+    expect(kept?.acts[0]?.result).not.toMatch(/wrote again/);
   });
 });

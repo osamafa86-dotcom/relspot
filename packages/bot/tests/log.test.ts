@@ -1,3 +1,4 @@
+import { GrammyError } from "grammy";
 import { describe, expect, it } from "vitest";
 import { createLogger, envSecrets } from "../src/log.ts";
 
@@ -70,6 +71,43 @@ describe("createLogger", () => {
     expect(entry.cause.stack).toContain("outer");
     expect(entry.cause.cause).toMatchObject({ name: "TypeError", message: "inner ***" });
     expect(lines[0]).not.toContain("s3cr3t");
+  });
+
+  it("keeps which call Telegram refused and to whom, and never what the call said", () => {
+    const { lines, log } = capture([]);
+    const blocked = {
+      ok: false as const,
+      error_code: 403,
+      description: "Forbidden: bot was blocked by the user",
+    };
+    const message = new GrammyError("Call to 'sendMessage' failed!", blocked, "sendMessage", {
+      chat_id: 2001,
+      text: "نص من محادثة المحرّر",
+      reply_markup: { inline_keyboard: [[{ text: "زرّ الطلب", callback_data: "go:7" }]] },
+    });
+    const card = new GrammyError("Call to 'sendPhoto' failed!", blocked, "sendPhoto", {
+      chat_id: 2001,
+      message_id: 44,
+      caption: "نص الخبر على البطاقة",
+    });
+    log.error("a turn of a conversation failed", { chatId: 2001, error: message });
+    log.warn("a card could not be sent", { error: new Error("no card", { cause: card }) });
+
+    const all = lines.join("\n");
+    for (const said of ["نص من محادثة المحرّر", "زرّ الطلب", "go:7", "نص الخبر على البطاقة"]) {
+      expect(all).not.toContain(said);
+    }
+    expect(JSON.parse(lines[0] as string).error).toMatchObject({
+      name: "GrammyError",
+      method: "sendMessage",
+      error_code: 403,
+      description: "Forbidden: bot was blocked by the user",
+      payload: { chat_id: 2001, parts: ["chat_id", "reply_markup", "text"] },
+    });
+    expect(JSON.parse(lines[1] as string).error.cause).toMatchObject({
+      method: "sendPhoto",
+      payload: { chat_id: 2001, message_id: 44, parts: ["caption", "chat_id", "message_id"] },
+    });
   });
 
   it("survives values JSON cannot carry", () => {

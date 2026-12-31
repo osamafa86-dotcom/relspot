@@ -122,9 +122,9 @@ npm run bot
 | `RELSPOT_CHAT`                 | المحادثة الحرة. `off`: تُعالج كل رسالة بموضعها، والرسالة الصوتية تُردّ كأي ملف               | `on`                              |
 | `RELSPOT_MODEL_CHAT`           | نموذج Claude للمحادثة. مع Gemini تستخدم المحادثة `RELSPOT_GEMINI_MODEL`                   | `claude-opus-5-6`                 |
 | `RELSPOT_EFFORT_CHAT`          | مقدار تفكيره في الرسالة الواحدة                                                           | `medium`                          |
-| `RELSPOT_CHAT_ROUNDS`          | كم مرة يُسأل النموذج عن رسالة واحدة: مرة، ومرة بعد كل ما طلب تنفيذه                        | `4`                               |
+| `RELSPOT_CHAT_ROUNDS`          | أقصى ما يُسأل النموذج عن رسالة واحدة: مرة، ومرة أخرى كلما رُفض فعل مما طلبه                 | `4`                               |
 | `RELSPOT_CHAT_MEMORY`          | كم دورة سابقة من المحادثة يراها النموذج                                                   | `12`                              |
-| `RELSPOT_CHAT_TIMEOUT_MS`      | الزمن المتاح لجواب واحد في المحادثة                                                       | `60000`                           |
+| `RELSPOT_CHAT_TIMEOUT_MS`      | أقصى زمن لسؤال النموذج مرة واحدة في المحادثة، بكل محاولاته                                 | `60000`                           |
 | `RELSPOT_CHAT_WAIT_SECONDS`    | أقصى انتظار لطلب حتى يجهز للشيء التالي في الجملة («اعمله ونفّذه»). `0` لا ينتظر             | `120`                             |
 | `ELEVENLABS_API_KEY`           | مفتاح ElevenLabs للرسائل الصوتية. **سرّ**. يكفي مفتاح مقصور على Speech to Text             | — (لا صوت)                         |
 | `RELSPOT_VOICE_MODEL`          | نموذج كتابة الكلام                                                                         | `scribe_v3`                       |

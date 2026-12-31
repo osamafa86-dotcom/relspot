@@ -6,6 +6,7 @@ import { sendTemplates } from "../commands.ts";
 import { misfit } from "../draft.ts";
 import type { JobEngine, Said } from "../engine.ts";
 import type { Intake } from "../intake.ts";
+import type { JobState } from "../job-states.ts";
 import type { JobRow } from "../store/store.ts";
 import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
 import { askDeleteTemplate } from "../template-actions.ts";
@@ -19,6 +20,12 @@ export interface ActionOps {
 }
 
 /** The message a turn answers, as far as an action needs it. */
+/** Approved, and its finished files not yet with the person. */
+const APPROVED: readonly JobState[] = ["final_queued", "rendering_final", "delivering"];
+
+/** Why a turn's waits were ended when the bot itself is stopping, and not because the person wrote again. */
+export const STOPPED = "stopped";
+
 export interface TurnContext {
   chatId: number;
   by: number;
@@ -28,6 +35,8 @@ export interface TurnContext {
   rawLength: number;
   /** The previews the speaker had been shown when the message arrived: request → revision. */
   shown: Map<number, number>;
+  /** The message of the bot's that the person's message replies to. */
+  repliedTo?: number;
   /** Fires when the chat's next message arrives: a wait ends. */
   hurry: AbortSignal;
 }
@@ -140,9 +149,8 @@ async function carryOut(
       );
     }
     if (turn.hurry.aborted) {
-      return no(
-        `The person wrote again before request #${job.id} was ready, so this was not done. ${stands(job.id)}`,
-      );
+      const why = turn.hurry.reason === STOPPED ? "The bot was stopped" : "The person wrote again";
+      return no(`${why} before request #${job.id} was ready, so this was not done. ${stands(job.id)}`);
     }
     if (config.chat.waitMs <= 0) {
       return no(`Not done yet: request #${job.id} is on its way. ${stands(job.id)}`);
@@ -150,6 +158,16 @@ async function carryOut(
     return no(
       `Request #${job.id} was not ready after ${config.chat.waitMs / 1000} seconds, so this was not done. ${stands(job.id)} It can be asked for again once the bot posts its next message.`,
     );
+  };
+
+  /**
+   * The same for an action that changes the request. Once a request is approved nothing
+   * changes it until its finished files have arrived, and then only by opening it again:
+   * waiting for them could only end in a refusal, so the refusal is given at once.
+   */
+  const changeable = async (job: JobRow): Promise<JobRow | ChatDone> => {
+    const now = store.getJob(job.id) ?? job;
+    return APPROVED.includes(now.state) ? no(turnedAway("late", now)) : settled(job);
   };
 
   /** Why a change, in words or in looks, was not taken. */
@@ -240,7 +258,7 @@ async function carryOut(
     case "go": {
       const job = owned();
       if (isRefusal(job)) return job;
-      const ready = await settled(job);
+      const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       return (await engine.go(job.id, turn.by))
         ? yes(`The preview of request #${job.id} is being drawn. The bot posts it when it is ready.`)
@@ -257,6 +275,15 @@ async function carryOut(
           store.getJob(job.id)?.state === "preview_ready"
             ? `The preview of request #${job.id} appeared after the person wrote, so they cannot have approved it. Ask them to look at it and say so.`
             : `Request #${job.id} has no preview to approve. ${stands(job.id)}`,
+        );
+      }
+      // The button under an older preview approves nothing, and neither does a reply to it.
+      const answered = store
+        .messagesOf(job.id, "preview")
+        .find((message) => message.messageId === turn.repliedTo);
+      if (answered !== undefined && answered.rev !== rev) {
+        return no(
+          `The person replied to an older preview of request #${job.id}; a newer one has replaced it, and only the newest can be approved. Nothing was approved. Ask whether they mean the newest preview; if they want the older design back, that is a change (edit).`,
         );
       }
       switch (await engine.approve(job.id, rev, turn.by)) {
@@ -277,7 +304,7 @@ async function carryOut(
       const job = owned();
       if (isRefusal(job)) return job;
       if (text === "") return no("`text` must hold the change, in the person's words.");
-      const ready = await settled(job);
+      const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       const said = await engine.requestEdit(job.id, text, turn.by);
       return said === "started"
@@ -304,7 +331,7 @@ async function carryOut(
       if (templateId === "") return no("`templateId` must name the template.");
       const chosen = renderer.templates().find((template) => template.manifest.id === templateId);
       if (chosen === undefined) return no(`There is no template "${templateId}". ${templatesLine()}`);
-      const ready = await settled(job);
+      const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       const wrong = misfit(
         chosen.manifest,
@@ -330,7 +357,7 @@ async function carryOut(
     case "style": {
       const job = owned();
       if (isRefusal(job)) return job;
-      const ready = await settled(job);
+      const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
       if (text === "") {
         return (await engine.askStyle(job.id))

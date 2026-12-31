@@ -11,6 +11,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { SCHEMA_VERSION } from "../../packages/bot/src/store/schema.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8");
@@ -87,6 +88,39 @@ describe("the runbook", () => {
     expect(section).toMatch(/^ok {3}voice live {4}/m);
     // Turning the conversation off is one setting.
     expect(section).toContain("RELSPOT_CHAT=off");
+
+    // What it says is what the code does. The provider is asked again only after an action
+    // was turned away, and the conversation's time is one time for all tries of one asking.
+    for (const text of [section, read("README.md")]) {
+      expect(text).not.toContain("بعد كل دفعة أفعال");
+      expect(text).not.toContain("بعد كل ما طلب تنفيذه");
+    }
+    expect(section).toMatch(/يُسأل مرة أخرى فقط حين يُرفض فعل/);
+    expect(read("deploy/env.example")).toMatch(
+      /again only when\s+#?\s*an action it asked for was turned away/,
+    );
+    expect(section).toMatch(/`RELSPOT_CHAT_TIMEOUT_MS`[^\n]*بكل محاولاته/);
+    // This version changes the shape of the database: going back costs what came after it,
+    // and turning the conversation off, which costs nothing, is named before it.
+    expect(section).toContain(`الإصدار ${SCHEMA_VERSION}`);
+    expect(section).toContain("rollback --restore-backup");
+    expect(section.indexOf("RELSPOT_CHAT=off")).toBeLessThan(section.indexOf("rollback --restore-backup"));
+    // An approval written as a reply to an older preview, and a turn that was cut.
+    expect(section).toContain("ردًّا على معاينة قديمة");
+    expect(section).toContain("حين استلم البوت رسالته");
+    // The log has a line for each turn; trouble has lines of its own.
+    for (const line of [
+      "a turn of a conversation",
+      "the conversation's model could not be asked",
+      "the conversation's model answered with nothing",
+      "a voice message could not be heard",
+    ]) {
+      expect(section, line).toContain(`\`${line}\``);
+    }
+    // The live check names a sound the service will not take, and the admins hear of
+    // refusals that go on.
+    expect(section).toContain("the voice service refused the sound");
+    expect(section).toMatch(/ثلاث رسائل متتالية/);
 
     const trial = section.slice(section.indexOf("**قائمة التجربة**"));
     const rows = trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line));

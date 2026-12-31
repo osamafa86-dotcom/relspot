@@ -461,11 +461,19 @@ export const M = {
   voiceTooLong: (maxSeconds: number): string =>
     `الرسالة الصوتية أطول من ${span(maxSeconds)}، وهو أقصى ما أسمعه. أرسل رسالة أقصر أو اكتب ما تريده.`,
   voiceEmpty: "لم أسمع كلاماً في الرسالة الصوتية. أعد تسجيلها بصوت أوضح أو اكتب ما تريده.",
+  /** The service did not answer, or is busy: the same message may be heard a little later. */
   voiceFailed: "تعذّر عليّ سماع الرسالة الصوتية الآن. أعد إرسالها بعد قليل أو اكتب ما تريده.",
+  /** The service refuses the bot's key: sending the message again would change nothing. */
+  voiceDown: "الرسائل الصوتية متوقفة الآن لخلل في إعداد الخدمة، وقد نُبّه المسؤول. اكتب لي ما تريده نصاً.",
+  /** The service would not take this sound. */
+  voiceRefused: "لم تقبل خدمة التفريغ هذه الرسالة الصوتية. أعد تسجيلها، وإن تكرر ذلك فاكتب ما تريده نصاً.",
   /** What was heard, shown before anything is done with it: a mishearing is seen at once. */
   heard: (text: string): string => `🎤 ${text}`,
   adminVoiceAuth:
     "تنبيه للمسؤولين: مفتاح خدمة تفريغ الصوت (ElevenLabs) مرفوض (غير صالح أو بلا صلاحية Speech to Text). الرسائل الصوتية متوقفة حتى يُصحَّح في إعداد السيرفر.",
+  /** `said` is the service's own account of why, in its words. */
+  adminVoiceRefused: (said: string): string =>
+    `تنبيه للمسؤولين: خدمة تفريغ الصوت (ElevenLabs) ترفض الرسائل الصوتية واحدة بعد أخرى (${said}). راجع إعداد الخدمة على السيرفر: النموذج RELSPOT_VOICE_MODEL ورصيد الاشتراك، ثم شغّل الفحص doctor --live.`,
   /** A turn ended before everything asked for was done. */
   chatCut: "لم أُكمل كل ما طلبته. انظر الرسائل أعلاه لترى أين وصل الطلب، ثم اكتب لي ما تريده.",
   /** More messages wait in the chat than the bot keeps. */

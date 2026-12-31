@@ -1,4 +1,4 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { ClaudeError, createClaude } from "../src/claude/client.ts";
 import { CHAT_RULES, type ChatInput, chatRequest } from "../src/claude/prompts.ts";
@@ -45,6 +45,25 @@ const answer: ChatAnswer = {
 
 const textOf = (request: { content: { type: string }[] }): string =>
   (request.content.find((block) => block.type === "text") as unknown as { text: string }).text;
+
+describe("the conversation's instructions", () => {
+  const { system } = chatRequest(input);
+
+  it("say that a reply to a preview a newer one replaced is no approval of the newest", () => {
+    expect(system).toContain("`repliesTo.newestPreview` is false");
+    expect(system).toMatch(/replied to a preview that a newer one has replaced[\s\S]{0,160}Do not approve/);
+  });
+});
+
+describe("the conversation's instructions, on a turn that was cut", () => {
+  it("say that what it left undone is still wanted unless the new message takes it back", () => {
+    const { system } = chatRequest(input);
+    expect(system).toMatch(
+      /not carried out because the person wrote again[\s\S]{0,400}still wanted unless this message takes it back/,
+    );
+    expect(system).toMatch(/or because the bot was stopped/);
+  });
+});
 
 describe("the shape of a conversation's answer", () => {
   it("takes a reply alone, and a reply with any of the actions", () => {
@@ -174,6 +193,97 @@ const claude = (client: Pick<Anthropic, "beta">, env: Record<string, string> = {
   return createClaude({ client, settings: read.claude, design: read.design, chat: read.chat });
 };
 
+/** A provider that never answers: only the caller's own time ends the wait. */
+const silent = (signal: AbortSignal | null | undefined): Promise<Response> =>
+  new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  });
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const failed = (work: Promise<unknown>): Promise<ClaudeError> =>
+  work.then(
+    () => {
+      throw new Error("the step did not fail");
+    },
+    (error: unknown) => error as ClaudeError,
+  );
+
+describe("the time a conversation's answer is waited for on Claude", () => {
+  /** The SDK itself over a fetch of the test's: its own retries and time limits are at work. */
+  function sdk(fetch: typeof globalThis.fetch, env: Record<string, string>) {
+    const read = config(env);
+    const client = new Anthropic({
+      apiKey: "sk-ant-test-key-of-the-chat-step",
+      baseURL: "http://claude.test",
+      fetch,
+    });
+    return createClaude({ client, settings: read.claude, design: read.design, chat: read.chat });
+  }
+
+  it("is over once, and does not start anew for each of the SDK's retries", async () => {
+    let calls = 0;
+    const port = sdk(
+      (_address, init) => {
+        calls += 1;
+        return silent(init?.signal);
+      },
+      { RELSPOT_CHAT_TIMEOUT_MS: "1000" },
+    );
+    const started = Date.now();
+    const error = await failed(port.chat(input));
+    expect(error).toBeInstanceOf(ClaudeError);
+    expect(error.code).toBe("unavailable");
+    expect(calls).toBe(1);
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  it("also ends the retries of a failure that comes at once", async () => {
+    let calls = 0;
+    const port = sdk(
+      async () => {
+        calls += 1;
+        return json({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, 529);
+      },
+      { RELSPOT_CHAT_TIMEOUT_MS: "1000" },
+    );
+    const error = await failed(port.chat(input));
+    expect(error).toBeInstanceOf(ClaudeError);
+    expect(error.code).toBe("unavailable");
+    // The SDK waits about half a second and then about a second between its tries: the
+    // third try would begin after the conversation's one second, and is not made.
+    expect(calls).toBe(2);
+  });
+
+  it("is one time for both tries when the first answer is not the shape", async () => {
+    let calls = 0;
+    const port = sdk(
+      async (_address, init) => {
+        calls += 1;
+        if (calls > 1) return silent(init?.signal);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return json({
+          id: "msg_1",
+          type: "message",
+          role: "assistant",
+          model: "claude-opus-5-6",
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          content: [{ type: "text", text: "not json" }],
+          usage: { input_tokens: 2100, output_tokens: 90 },
+        });
+      },
+      { RELSPOT_CHAT_TIMEOUT_MS: "1600" },
+    );
+    const started = Date.now();
+    const error = await failed(port.chat(input));
+    expect(error).toBeInstanceOf(ClaudeError);
+    expect(error.code).toBe("unavailable");
+    expect(calls).toBe(2);
+    // Not the first answer's 1.2 s and then a whole 1.6 s more.
+    expect(Date.now() - started).toBeLessThan(2400);
+  });
+});
+
 describe("the conversation on Claude", () => {
   it("is one request with no tools, on its own model, effort and time", async () => {
     const { client, sent } = stub(JSON.stringify(answer));
@@ -292,12 +402,30 @@ describe("the conversation on Gemini", () => {
     expect(body.tools).toBeUndefined();
   });
 
+  it("has one time for both tries when the first answer is not the shape", async () => {
+    let calls = 0;
+    const { port } = gemini(
+      { RELSPOT_CHAT_TIMEOUT_MS: "1600", RELSPOT_GEMINI_TIMEOUT_MS: "600000" },
+      async (signal) => {
+        calls += 1;
+        if (calls > 1) return silent(signal);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return json({
+          candidates: [{ content: { parts: [{ text: "not json" }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 2100, candidatesTokenCount: 90 },
+          modelVersion: "gemini-chat-001",
+        });
+      },
+    );
+    const started = Date.now();
+    const error = await failed(port.chat(input));
+    expect(error).toBeInstanceOf(ClaudeError);
+    expect(error.code).toBe("unavailable");
+    expect(calls).toBe(2);
+    expect(Date.now() - started).toBeLessThan(2400);
+  });
+
   it("waits for an answer as long as the conversation's own setting says", async () => {
-    // A provider that never answers: only the request's own time ends the wait.
-    const silent = (signal: AbortSignal | null): Promise<Response> =>
-      new Promise((_, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason));
-      });
     const { port } = gemini({ RELSPOT_CHAT_TIMEOUT_MS: "1000", RELSPOT_GEMINI_TIMEOUT_MS: "600000" }, silent);
     const started = Date.now();
     const error = await port.chat(input).then(

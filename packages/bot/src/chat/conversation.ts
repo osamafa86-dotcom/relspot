@@ -6,7 +6,7 @@ import type { ChatAction, ChatAnswer, ChatDo } from "../claude/schemas.ts";
 import type { Intake, IntakeHooks } from "../intake.ts";
 import { M } from "../messages.ts";
 import type { StepUsage } from "../store/store.ts";
-import { type ActionOps, runAction, shownPreviews, type TurnContext } from "./actions.ts";
+import { type ActionOps, runAction, STOPPED, shownPreviews, type TurnContext } from "./actions.ts";
 import { chatState } from "./state.ts";
 
 /** The bot's conversations: every message is a turn, one at a time in each chat. */
@@ -70,6 +70,9 @@ interface Waiting {
   shown: Map<number, number>;
   at: number;
 }
+
+/** How a turn ended. "failed" is a turn that threw: its error has a line of its own. */
+type Ended = "answered" | "as before" | "cut" | "the person wrote again" | "the bot stopped" | "failed";
 
 interface Line {
   waiting: Waiting[];
@@ -160,6 +163,7 @@ export function createConversation(
       rawLength: item.rawLength,
       shown: item.shown,
       hurry,
+      ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
     };
     const keep = (reply: string): void => {
       store.addTurn({
@@ -201,71 +205,116 @@ export function createConversation(
       return refused;
     };
 
-    for (let round = 1; round <= config.chat.rounds; round++) {
-      // The last of several rounds only says where things stand.
-      const last = round > 1 && round === config.chat.rounds;
-      let answer: ChatAnswer;
-      const written = typing(chatId);
-      try {
-        const result = await claude.chat({
-          state: chatState(deps, ops.engine, {
+    // How the turn went, for its line in the log.
+    let rounds = 0;
+    let ended: Ended = "failed";
+    // The person sees that the bot is at work for the whole turn: while the model is asked,
+    // and while a request is waited for.
+    const written = typing(chatId);
+    try {
+      for (let round = 1; round <= config.chat.rounds; round++) {
+        rounds = round;
+        // The last of several rounds only says where things stand.
+        const last = round > 1 && round === config.chat.rounds;
+        let answer: ChatAnswer;
+        try {
+          const result = await claude.chat({
+            state: chatState(deps, ops.engine, {
+              chatId,
+              by,
+              voice: ops.voice,
+              ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
+            }),
+            history,
+            said: item.said,
+            heard: item.heard,
+            done: acts,
+            last,
+            timeZone: config.timeZone,
+          });
+          usage.push(...result.usage);
+          answer = result.output;
+        } catch (error) {
+          const known = error instanceof ClaudeError;
+          if (known) usage.push(...error.usage);
+          if (known && error.code === "auth") ops.engine.keyRefused();
+          // What the provider said can quote the message: only the kind of failure is logged.
+          log.warn("the conversation's model could not be asked", {
             chatId,
-            by,
-            voice: ops.voice,
-            ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
-          }),
-          history,
-          said: item.said,
-          heard: item.heard,
-          done: acts,
-          last,
-          timeZone: config.timeZone,
-        });
-        usage.push(...result.usage);
-        answer = result.output;
-      } catch (error) {
-        written();
-        const known = error instanceof ClaudeError;
-        if (known) usage.push(...error.usage);
-        if (known && error.code === "auth") ops.engine.keyRefused();
-        // What the provider said can quote the message: only the kind of failure is logged.
-        log.warn("the conversation's model could not be asked", {
-          chatId,
-          round,
-          ...(known ? { code: error.code } : { error }),
-        });
-        if (acts.some((act) => act.done)) {
-          // Something was already done for this message: it is not handled a second time.
-          await send(chatId, M.chatCut);
-          keep(M.chatCut);
-        } else {
-          await asBefore(item);
+            round,
+            ...(known ? { code: error.code } : { error }),
+          });
+          if (acts.some((act) => act.done)) {
+            // Something was already done for this message: it is not handled a second time.
+            await send(chatId, M.chatCut);
+            keep(M.chatCut);
+            ended = "cut";
+          } else {
+            await asBefore(item);
+            ended = "as before";
+          }
+          return;
         }
-        return;
-      }
-      written();
 
-      if (last || answer.actions.length === 0) {
-        // Silence after something was turned away would leave the person not knowing.
-        const reply = answer.reply.trim() === "" && acts.length > 0 ? M.chatCut : answer.reply.trim();
-        await send(chatId, reply);
-        keep(reply);
-        return;
+        // An answer with neither a word nor an action is no answer: the person is not left
+        // looking at nothing, and the message is taken as it was before the bot could talk.
+        if (acts.length === 0 && answer.actions.length === 0 && answer.reply.trim() === "") {
+          log.warn("the conversation's model answered with nothing", { chatId, round });
+          await asBefore(item);
+          ended = "as before";
+          return;
+        }
+        if (last || answer.actions.length === 0) {
+          // Silence after something was turned away would leave the person not knowing.
+          const reply = answer.reply.trim() === "" && acts.length > 0 ? M.chatCut : answer.reply.trim();
+          await send(chatId, reply);
+          keep(reply);
+          ended = reply === M.chatCut ? "cut" : "answered";
+          return;
+        }
+        if (!(await carry(answer.actions))) {
+          const reply = answer.reply.trim();
+          await send(chatId, reply);
+          keep(reply);
+          ended = "answered";
+          return;
+        }
+        if (hurry.aborted) {
+          // The person has written again: this turn says no more, and the next one knows what
+          // was done. A bot that is stopping has no next turn: it says that it did not finish.
+          const reply = hurry.reason === STOPPED ? M.chatCut : "";
+          if (reply !== "") {
+            await send(chatId, reply).catch((error: unknown) =>
+              log.warn("a chat could not be told that its turn was cut", { chatId, error }),
+            );
+          }
+          keep(reply);
+          ended = hurry.reason === STOPPED ? "the bot stopped" : "the person wrote again";
+          return;
+        }
       }
-      if (!(await carry(answer.actions))) {
-        const reply = answer.reply.trim();
-        await send(chatId, reply);
-        keep(reply);
-        return;
-      }
-      // The person has written again: this turn says no more, and the next one knows what was done.
-      if (hurry.aborted) {
-        keep("");
-        return;
-      }
+      await send(chatId, M.chatCut);
+      keep(M.chatCut);
+      ended = "cut";
+    } finally {
+      written();
+      const sum = (of: (use: StepUsage) => number): number =>
+        usage.reduce((total, use) => total + of(use), 0);
+      // What the turn took and what it did, also when the model never answered. Nothing of
+      // what was said: not the message, not the reply, not what an action answered.
+      log.info("a turn of a conversation", {
+        chatId,
+        userId: by,
+        heard: item.heard,
+        rounds,
+        ended,
+        actions: acts.map((act) => ({ do: act.do, jobId: act.jobId, done: act.done })),
+        inputTokens: sum((use) => use.inputTokens),
+        outputTokens: sum((use) => use.outputTokens),
+        cacheReadTokens: sum((use) => use.cacheReadTokens),
+        cacheWriteTokens: sum((use) => use.cacheWriteTokens),
+      });
     }
-    await send(chatId, M.chatCut);
-    keep(M.chatCut);
   }
 
   async function drain(chatId: number, line: Line): Promise<void> {
@@ -274,7 +323,8 @@ export function createConversation(
         const hurry = new AbortController();
         line.hurry = hurry;
         // A message already waits behind this one: nothing is waited for on this one's account.
-        if (line.waiting.length > 0 || stopped) hurry.abort();
+        if (stopped) hurry.abort(STOPPED);
+        else if (line.waiting.length > 0) hurry.abort();
         try {
           await turn(item, hurry.signal);
         } catch (error) {
@@ -325,7 +375,7 @@ export function createConversation(
     stop() {
       stopped = true;
       for (const [chatId, line] of lines) {
-        line.hurry?.abort();
+        line.hurry?.abort(STOPPED);
         // Nobody is left without a word: what waited is told that it was not read.
         for (const _ of line.waiting.splice(0)) {
           deps.track(

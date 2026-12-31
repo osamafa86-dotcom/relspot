@@ -30,9 +30,27 @@ export function maskOf(secrets: string[]): (text: string) => string {
   return (text) => sorted.reduce((out, secret) => out.replaceAll(secret, MASK), text);
 }
 
+/** What a call to Telegram was sent with that says whom it was for, and nothing of what it said. */
+const WHOM = ["chat_id", "message_id", "user_id"];
+
+/**
+ * What Telegram refused, as the log keeps it. The error of a refused call carries all the
+ * call was sent with: the text of a message, the caption of a card, the labels of its
+ * buttons. Those are people's words and are not written down; which call it was, for whom,
+ * and which parts it had are.
+ */
+function refusedCall(error: Error): { parts: string[] } | undefined {
+  const { method, payload } = error as { method?: unknown; payload?: unknown };
+  if (typeof method !== "string" || payload === null || typeof payload !== "object") return undefined;
+  const sent = payload as Record<string, unknown>;
+  const whom = WHOM.filter((key) => typeof sent[key] === "number" || typeof sent[key] === "string");
+  return { ...Object.fromEntries(whom.map((key) => [key, sent[key]])), parts: Object.keys(sent).sort() };
+}
+
 /**
  * A logger that writes one JSON object per line. Every secret it was given is masked
  * wherever it appears: in the message, in any field, and inside errors and their causes.
+ * Of a call that Telegram refused it keeps which call and for whom, never what it said.
  */
 export function createLogger(opts: { secrets: string[]; write?: (line: string) => void }): Logger {
   const write = opts.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
@@ -54,8 +72,9 @@ export function createLogger(opts: { secrets: string[]; write?: (line: string) =
       if (value.stack !== undefined) out.stack = mask(value.stack);
       if (value.cause !== undefined) out.cause = clean(value.cause, path);
     }
+    const call = value instanceof Error ? refusedCall(value) : undefined;
     for (const [key, item] of Object.entries(value)) {
-      const cleaned = clean(item, path);
+      const cleaned = clean(call !== undefined && key === "payload" ? call : item, path);
       if (cleaned !== undefined) out[mask(key)] = cleaned;
     }
     return out;

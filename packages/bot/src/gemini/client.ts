@@ -225,8 +225,16 @@ export function createGemini(opts: {
       generationConfig: { responseMimeType: "application/json", responseJsonSchema: shape },
     };
     const usage: StepUsage[] = [];
+    // A conversation's time is one time for the whole step, not for each try.
+    const within =
+      step === "chat"
+        ? AbortSignal.any([
+            AbortSignal.timeout(opts.chat.timeoutMs),
+            ...(signal === undefined ? [] : [signal]),
+          ])
+        : signal;
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-      const reply = (await ask(step, body, usage, signal)) ?? {};
+      const reply = (await ask(step, body, usage, within)) ?? {};
       const candidate = reply.candidates?.[0];
       const stopReason = candidate?.finishReason ?? reply.promptFeedback?.blockReason ?? "unknown";
       const used = reply.usageMetadata ?? {};

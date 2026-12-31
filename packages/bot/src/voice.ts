@@ -148,6 +148,9 @@ export function testTone(): Buffer {
   return Buffer.concat([head, data]);
 }
 
+/** How many sounds in a row the service must refuse before the admins are told. */
+const REFUSALS_BEFORE_ADMINS = 3;
+
 /** A voice message as Telegram announces it. */
 export interface VoiceNote {
   fileId: string;
@@ -167,20 +170,39 @@ export function createListener(
   const { config, log } = deps;
   const dir = path.join(config.dataDir, "voice");
   /** Once, however many messages run into it; again only after the key has worked in between. */
-  let refusedTold = false;
+  let keyTold = false;
+  /** The sounds the service would not take, one after another, since it last heard one. */
+  let refusals = 0;
+  let refusalsTold = false;
 
-  const tellAdmins = (): void => {
-    if (refusedTold) return;
-    refusedTold = true;
+  const tellAdmins = (text: string): void => {
     for (const adminId of config.adminIds) {
       deps.track(
         ops.api
-          .sendMessage(adminId, M.adminVoiceAuth)
+          .sendMessage(adminId, text)
           .catch((error: unknown) =>
-            log.warn("an admin could not be told of the refused voice key", { adminId, error }),
+            log.warn("an admin could not be told that voice messages are not heard", { adminId, error }),
           ),
       );
     }
+  };
+
+  /** What the person is told, by the kind of failure: only one of them is worth sending again. */
+  const failed = (error: unknown): string => {
+    if (!(error instanceof VoiceError) || error.code === "unavailable") return M.voiceFailed;
+    if (error.code === "auth") {
+      if (!keyTold) tellAdmins(M.adminVoiceAuth);
+      keyTold = true;
+      return M.voiceDown;
+    }
+    // One sound that is not taken may be that sound's fault. Several in a row are a setting's:
+    // a model the service does not know, a subscription that has run out.
+    refusals += 1;
+    if (refusals >= REFUSALS_BEFORE_ADMINS && !refusalsTold) {
+      tellAdmins(M.adminVoiceRefused(error.message));
+      refusalsTold = true;
+    }
+    return M.voiceRefused;
   };
 
   return async (ctx, note) => {
@@ -205,16 +227,20 @@ export function createListener(
       await mkdir(dir, { recursive: true });
       await ops.files.fetch(note.fileId, file);
       heard = (await ops.transcriber.transcribe(file, note.mime ?? "audio/ogg")).text.trim();
-      refusedTold = false;
+      keyTold = false;
+      refusals = 0;
+      refusalsTold = false;
     } catch (error) {
-      // What the service says may quote nothing of the message, but only its kind is needed.
+      // What the service says of a failure is about the request, not about what was said in
+      // the recording: it is how a wrong setting is found.
       log.warn("a voice message could not be heard", {
         chatId,
         seconds: note.seconds,
-        ...(error instanceof VoiceError ? { code: error.code, status: error.status } : { error }),
+        ...(error instanceof VoiceError
+          ? { code: error.code, status: error.status, said: error.message }
+          : { error }),
       });
-      if (error instanceof VoiceError && error.code === "auth") tellAdmins();
-      await ops.api.sendMessage(chatId, M.voiceFailed);
+      await ops.api.sendMessage(chatId, failed(error));
       return;
     } finally {
       await rm(file, { force: true });

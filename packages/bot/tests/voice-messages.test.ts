@@ -218,10 +218,55 @@ describe("a voice message the bot cannot hear", () => {
     await t.app.settled();
     await t.tg.voice(t.editor, { file: note });
     await t.app.settled();
-    expect(texts(t)).toEqual([M.voiceFailed, M.voiceFailed]);
+    // Sending it again would change nothing, and the person is not told to.
+    expect(texts(t)).toEqual([M.voiceDown, M.voiceDown]);
+    expect(M.voiceDown).not.toBe(M.voiceFailed);
     expect(texts(t, t.admin)).toEqual([M.adminVoiceAuth]);
     expect(texts(t, t.admin2)).toEqual([M.adminVoiceAuth]);
     expect(t.logs.join("\n")).not.toContain(KEY);
+  });
+
+  it("is told that the service would not take the sound, which is not the same as a service that is down", async () => {
+    const { server, note, env } = await listening();
+    const t = await makeApp({ env, voiceKey: KEY });
+    server.answers(422, { detail: { status: "invalid_content", message: "The audio could not be decoded" } });
+    await t.tg.voice(t.editor, { file: note });
+    await t.app.settled();
+    expect(texts(t)).toEqual([M.voiceRefused]);
+    expect(M.voiceRefused).not.toBe(M.voiceFailed);
+    expect(asked(t)).toHaveLength(0);
+    expect(kept(t)).toEqual([]);
+    // One sound that was not taken is no news for the admins.
+    expect(texts(t, t.admin)).toEqual([]);
+    // The log says what the service said: that is how a wrong setting is found.
+    expect(t.logs.join("\n")).toContain("The audio could not be decoded");
+  });
+
+  it("tells the admins once when the service refuses one sound after another", async () => {
+    const { server, note, env } = await listening();
+    const t = await makeApp({ env, voiceKey: KEY });
+    server.answers(422, { detail: { status: "invalid_model_id", message: "Model scribe_v9 was not found" } });
+    for (let i = 0; i < 5; i++) {
+      await t.tg.voice(t.editor, { file: note });
+      await t.app.settled();
+    }
+    expect(texts(t)).toEqual(Array(5).fill(M.voiceRefused));
+    const notice = M.adminVoiceRefused(
+      "the voice service refused the sound (422): Model scribe_v9 was not found",
+    );
+    expect(texts(t, t.admin)).toEqual([notice]);
+    expect(texts(t, t.admin2)).toEqual([notice]);
+    expect(notice).toContain("RELSPOT_VOICE_MODEL");
+
+    // A message that is heard starts the count again.
+    server.answers(200, { language_code: "ara", text: "مرحبا", words: [] });
+    await t.tg.voice(t.editor, { file: note });
+    await t.app.settled();
+    server.answers(422, { detail: "no" });
+    await t.tg.voice(t.editor, { file: note });
+    await t.tg.voice(t.editor, { file: note });
+    await t.app.settled();
+    expect(texts(t, t.admin)).toEqual([notice]);
   });
 
   it("is answered as any other file while the conversation is off", async () => {
