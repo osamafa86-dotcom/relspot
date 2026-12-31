@@ -158,6 +158,7 @@ describe("what a conversation is told of a request", () => {
         { label: "العنوان", value: "افتتاح الخط الجديد" },
         { label: "التصنيف", value: "عاجل" },
       ],
+      retryable: false,
       reopenable: false,
       unsavedStyle: false,
     });
@@ -173,6 +174,7 @@ describe("what a conversation is told of a request", () => {
       clips: 0,
       fields: [],
       question: "من القائل؟",
+      retryable: false,
       reopenable: false,
       unsavedStyle: false,
     });
@@ -187,6 +189,7 @@ describe("what a conversation is told of a request", () => {
     if (job === undefined) throw new Error("no job");
     expect(t.app.engine.view(job)).toMatchObject({
       failure: { stage: "understanding", detail: expect.stringContaining("unavailable") },
+      retryable: true,
       fields: [],
     });
   });

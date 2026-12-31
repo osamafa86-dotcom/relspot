@@ -203,6 +203,8 @@ export interface JobView {
   /** The question the job waits for an answer to. */
   question?: string;
   failure?: { stage: string; detail: string };
+  /** It failed where trying again starts it again. */
+  retryable: boolean;
   reopenable: boolean;
   /** Delivered in a style of its own that the team has not saved. */
   unsavedStyle: boolean;
@@ -254,6 +256,8 @@ interface Left {
 /** The finished states a job can be opened again from. */
 const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_queued"));
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
+/** The stages `retry` starts a failed job again at. */
+const RETRIED: Stage[] = ["download", "understanding", "preview", "final", "delivery"];
 /** A job in one of these waits for a person, or is over: nothing of the bot's own is on its way. */
 const RESTING: JobState[] = ["collecting", "asking", "proposed", "preview_ready", ...FINISHED];
 /** How much of a failure's own words a conversation is given. */
@@ -523,6 +527,7 @@ export class JobEngine {
             },
           }
         : {}),
+      retryable: this.#retryable(job),
       reopenable: this.reopenable(job),
       unsavedStyle: job.state === "delivered" && this.#unsavedStyle(job) !== undefined,
     };
@@ -1269,6 +1274,16 @@ export class JobEngine {
     await this.#disarmPreviews(jobId);
     await this.#show(jobId, { text: `${this.#lead(job, by)}${M.cancelled(jobId)}` });
     return true;
+  }
+
+  /** A failed job that `retry` starts again: it failed at a stage that can be done again, and has its files. */
+  #retryable(job: JobRow): boolean {
+    return (
+      job.state === "failed" &&
+      job.failure !== null &&
+      job.mediaDeletedAt === null &&
+      RETRIED.includes(job.failure.stage)
+    );
   }
 
   /** Starts a failed job again at the piece of work that failed. "media_gone": its files were deleted since. */
