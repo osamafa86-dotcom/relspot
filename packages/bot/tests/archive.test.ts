@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
 import { estimateJobBytes } from "../src/storage.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store } from "../src/store/store.ts";
 import type { TestApp } from "./helpers/app.ts";
 import { FakeArchive } from "./helpers/fake-archive.ts";
@@ -283,7 +284,9 @@ describe("the permanent archive", () => {
 
     const store = new Store(file);
     onTestFinished(() => store.close());
-    expect(store.getMeta("schema_version")).toBe("2");
+    // Every step up to this version ran, the later ones after the first.
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
+    expect(store.teamTemplates()).toEqual([]);
     expect(store.getJob(7)).toMatchObject({
       state: "delivered",
       editorText: "نص الخبر",

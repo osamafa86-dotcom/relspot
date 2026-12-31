@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { ArchiveError } from "../src/archive.ts";
 import { type Check, type DoctorOptions, diagnose, main } from "../src/doctor.ts";
 import { M } from "../src/messages.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store } from "../src/store/store.ts";
 import { VERSION } from "../src/version.ts";
 import { claudeServer, geminiServer } from "./helpers/ai-servers.ts";
@@ -155,7 +156,7 @@ describe("the doctor", () => {
 
     const checks = await diagnose(m.env, m.opts);
     expect(failed(checks)).toEqual([]);
-    expect(named(checks, "data").detail).toContain("database at version 2");
+    expect(named(checks, "data").detail).toContain(`database at version ${SCHEMA_VERSION}`);
     expect(m.telegram.calls.map((call) => call.method)).toEqual(["getMe"]);
     expect(m.claude.calls.every((call) => call.method === "GET")).toBe(true);
     expect(readFileSync(file).equals(before.bytes)).toBe(true);

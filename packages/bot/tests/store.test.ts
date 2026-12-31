@@ -1,6 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { JobState } from "../src/job-states.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { type JobMediaRow, Store, StoreVersionError } from "../src/store/store.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -430,7 +431,7 @@ describe("Store: on disk", () => {
     new Store(file).close();
     const again = new Store(file);
     open.push(again);
-    expect(again.getMeta("schema_version")).toBe("2");
+    expect(again.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
   });
 
   it("lists the delivered jobs that are not in the archive, and marks one only in the round it was archived in", () => {
@@ -495,7 +496,7 @@ describe("Store: on disk", () => {
     }
     expect(error).toBeInstanceOf(StoreVersionError);
     expect((error as Error).message).toContain("version 9");
-    expect((error as Error).message).toContain("up to 2");
+    expect((error as Error).message).toContain(`up to ${SCHEMA_VERSION}`);
     // Refused, not touched: the newer version still finds its database as it left it.
     const still = new Store(file, { version: 9 });
     open.push(still);

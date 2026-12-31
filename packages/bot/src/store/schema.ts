@@ -1,5 +1,26 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+
+/**
+ * What version 3 added. The team's saved templates: the database is where they live, and
+ * the folders the renderer reads are laid out from it. And the template written for one
+ * job, kept beside the job and out of its row, which is read far more often than the files.
+ */
+const TEMPLATE_TABLES = `
+CREATE TABLE IF NOT EXISTS templates (
+  id       TEXT PRIMARY KEY,
+  name     TEXT NOT NULL,
+  files    TEXT NOT NULL,
+  job_id   INTEGER,
+  saved_by INTEGER NOT NULL,
+  saved_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_templates (
+  job_id INTEGER PRIMARY KEY REFERENCES jobs (id),
+  files  TEXT NOT NULL
+);
+`;
 
 /**
  * How a database of an older version becomes the next one: the statements under `n` take
@@ -9,6 +30,8 @@ export const SCHEMA_VERSION = 2;
 export const MIGRATIONS: Record<number, string> = {
   // The permanent archive: when a delivered job's files last went into it.
   1: "ALTER TABLE jobs ADD COLUMN archived_at INTEGER;",
+  // Saved templates, and each job's own.
+  2: TEMPLATE_TABLES,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -125,4 +148,4 @@ CREATE TABLE IF NOT EXISTS chat_state (
   kind    TEXT NOT NULL,
   job_id  INTEGER NOT NULL
 );
-`;
+${TEMPLATE_TABLES}`;

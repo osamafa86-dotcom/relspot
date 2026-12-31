@@ -3,6 +3,7 @@ import path from "node:path";
 import type { MediaKind } from "@relspot/core";
 import Database from "better-sqlite3";
 import type { ClaudeStep } from "../config.ts";
+import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
 import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 
@@ -96,7 +97,22 @@ export type JobPatch = Partial<
     | "archivedAt"
     | "bytes"
   >
->;
+> & {
+  /** The files of the template written for this job. Null takes them away. */
+  ownTemplate?: StoredFile[] | null;
+};
+
+/** A template the team saved, as the database keeps it. */
+export interface TeamTemplateRow {
+  id: string;
+  /** The name the team gave it. */
+  name: string;
+  files: StoredFile[];
+  /** The job whose style it was. */
+  jobId: number | null;
+  savedBy: number;
+  savedAt: number;
+}
 
 export type MessageRole = "receipt" | "question" | "preview" | "status" | "final";
 
@@ -115,13 +131,14 @@ export interface StepUsage {
 }
 
 export interface Awaiting {
-  kind: "edit" | "answer";
+  /** An edit by words, an answer to a question, the description of a new style, a template's name. */
+  kind: "edit" | "answer" | "style" | "name";
   jobId: number;
 }
 
 type Row = Record<string, unknown>;
 
-const PATCH_COLUMNS: Record<keyof JobPatch, { column: string; json: boolean }> = {
+const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, "ownTemplate">, { column: string; json: boolean }> = {
   editorText: { column: "editor_text", json: false },
   draft: { column: "draft", json: true },
   specRev: { column: "spec_rev", json: false },
@@ -164,6 +181,17 @@ function toJob(row: Row): JobRow {
     mediaDeletedAt: row.media_deleted_at as number | null,
     archivedAt: row.archived_at as number | null,
     bytes: row.bytes as number,
+  };
+}
+
+function toTeamTemplate(row: Row): TeamTemplateRow {
+  return {
+    id: row.id as string,
+    name: row.name as string,
+    files: parsed(row.files) as StoredFile[],
+    jobId: row.job_id as number | null,
+    savedBy: row.saved_by as number,
+    savedAt: row.saved_at as number,
   };
 }
 
@@ -375,6 +403,7 @@ export class Store {
       this.#db
         .prepare(`UPDATE jobs SET state = ?, updated_at = ?${assignments} WHERE id = ?`)
         .run(to, e.now, ...values, id);
+      this.#writeOwnTemplate(id, full.ownTemplate);
       this.#db
         .prepare(
           "INSERT INTO job_events (job_id, at, from_state, to_state, actor, note, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -388,15 +417,43 @@ export class Store {
   /** Changes fields of a job without moving it. */
   patchJob(id: number, patch: JobPatch, now: number): void {
     const { assignments, values } = this.#assignments(patch);
-    this.#db.prepare(`UPDATE jobs SET updated_at = ?${assignments} WHERE id = ?`).run(now, ...values, id);
+    this.#db
+      .transaction(() => {
+        this.#db.prepare(`UPDATE jobs SET updated_at = ?${assignments} WHERE id = ?`).run(now, ...values, id);
+        this.#writeOwnTemplate(id, patch.ownTemplate);
+      })
+      .immediate();
+  }
+
+  /** The files of the template written for this job. Undefined when it has none. */
+  ownTemplate(jobId: number): StoredFile[] | undefined {
+    const row = this.#db.prepare("SELECT files FROM job_templates WHERE job_id = ?").get(jobId) as
+      | Row
+      | undefined;
+    return row === undefined ? undefined : (parsed(row.files) as StoredFile[]);
+  }
+
+  /** Inside the transaction of the move or patch that carries it. Undefined leaves it as it is. */
+  #writeOwnTemplate(jobId: number, files: StoredFile[] | null | undefined): void {
+    if (files === undefined) return;
+    if (files === null) {
+      this.#db.prepare("DELETE FROM job_templates WHERE job_id = ?").run(jobId);
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO job_templates (job_id, files) VALUES (?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET files = excluded.files`,
+      )
+      .run(jobId, JSON.stringify(files));
   }
 
   #assignments(patch: JobPatch): { assignments: string; values: unknown[] } {
     let assignments = "";
     const values: unknown[] = [];
     for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined) continue;
-      const target = PATCH_COLUMNS[key as keyof JobPatch];
+      if (value === undefined || key === "ownTemplate") continue;
+      const target = PATCH_COLUMNS[key as Exclude<keyof JobPatch, "ownTemplate">];
       assignments += `, ${target.column} = ?`;
       values.push(target.json ? json(value) : value);
     }
@@ -711,6 +768,46 @@ export class Store {
       .prepare("SELECT key FROM deliveries WHERE job_id = ? AND round = ? ORDER BY rowid")
       .all(jobId, round) as Row[];
     return rows.map((row) => row.key as string);
+  }
+
+  // ----- the team's saved templates
+
+  /** Every saved template, the oldest first. */
+  teamTemplates(): TeamTemplateRow[] {
+    const rows = this.#db.prepare("SELECT * FROM templates ORDER BY saved_at, rowid").all() as Row[];
+    return rows.map(toTeamTemplate);
+  }
+
+  teamTemplate(id: string): TeamTemplateRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM templates WHERE id = ?").get(id) as Row | undefined;
+    return row === undefined ? undefined : toTeamTemplate(row);
+  }
+
+  /** False when the id is taken: the one saved first stays. */
+  saveTeamTemplate(t: TeamTemplateRow): boolean {
+    const result = this.#db
+      .prepare(
+        `INSERT INTO templates (id, name, files, job_id, saved_by, saved_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(t.id, t.name, JSON.stringify(t.files), t.jobId, t.savedBy, t.savedAt);
+    return result.changes === 1;
+  }
+
+  /** False when there was none of that id. */
+  deleteTeamTemplate(id: string): boolean {
+    return this.#db.prepare("DELETE FROM templates WHERE id = ?").run(id).changes === 1;
+  }
+
+  /** How many unfinished jobs have a draft that names the template. */
+  jobsUsingTemplate(id: string): number {
+    const row = this.#db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM jobs
+         WHERE state NOT IN (${marks(FINISHED.length)}) AND json_extract(draft, '$.templateId') = ?`,
+      )
+      .get(...FINISHED, id) as Row;
+    return row.n as number;
   }
 
   // ----- what a chat's next text is for

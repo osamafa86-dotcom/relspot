@@ -126,7 +126,7 @@ previous  none
 
 version    0.1.0+f57463365ca6
 heartbeat  5 seconds ago
-database   schema version 2
+database   schema version 3
 backup     manual-20261230T220726Z.db, 1 seconds ago
 ```
 
