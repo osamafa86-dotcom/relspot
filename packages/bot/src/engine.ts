@@ -985,7 +985,7 @@ export class JobEngine {
     return { rows, items };
   }
 
-  /** Has the renderer read every file. Gives what Claude is told of each picture. */
+  /** Has the renderer read every file. Gives what Claude is told of each picture and clip. */
   async #inspect(job: JobRow, media: { rows: JobMediaRow[]; items: MediaItem[] }): Promise<MediaBrief[]> {
     const { store, renderer, config } = this.#deps;
     const dir = jobDir(config.dataDir, job.id);
@@ -998,7 +998,7 @@ export class JobEngine {
         const { code } = found;
         // Another file is needed for these; for the others another try may do.
         if (code === "corrupt" || code === "unsupported" || code === "too_large") {
-          throw new Stop(code, found.message, M.mediaProblem(code, index + 1), false);
+          throw new Stop(code, found.message, M.mediaProblem(code, index + 1, item.kind), false);
         }
         throw new Stop(code, found.message, M.failed.download(job.id), true);
       }
@@ -1006,10 +1006,12 @@ export class JobEngine {
       const snapshot = await readFile(path.join(dir, found.snapshot));
       briefs.push({
         id: item.id,
+        kind: found.kind,
         width: found.width,
         height: found.height,
         sentAsFile: media.rows[index]?.sentAsFile ?? false,
         snapshot: { mediaType: "image/jpeg", base64: snapshot.toString("base64") },
+        ...(found.kind === "video" ? { durationSec: found.durationSec, hasAudio: found.hasAudio } : {}),
       });
     }
     return briefs;

@@ -8,7 +8,7 @@ import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { FakeUser, Sent } from "./helpers/fake-telegram.ts";
-import { photo, tiny } from "./helpers/paths.ts";
+import { clip, photo, tiny } from "./helpers/paths.ts";
 
 const draft: Draft = {
   outcome: "proposal",
@@ -97,6 +97,7 @@ describe("a request", () => {
         media: [
           {
             id: "m1",
+            kind: "image",
             width: 2000,
             height: 1500,
             sentAsFile: false,
@@ -170,6 +171,98 @@ describe("a request", () => {
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("understanding");
     expect(t.logs.join("\n")).toContain("blocked by the user");
+  });
+});
+
+describe("a request with a clip", () => {
+  it("ends at a proposal that says it is a video", async () => {
+    const t = await makeApp();
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", seconds: 13 });
+    await t.app.settled();
+    expect(last(t).text).toBe(
+      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · فيديو\nالعنوان على التصميم: «افتتاح الخط الجديد»\nالتصنيف: «عاجل»",
+    );
+    expect(labels(last(t))).toEqual([B.go, B.otherTemplate, B.cancel]);
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+    const dir = jobDir(t.dataDir, 1);
+    const spec = parseJobSpec(JSON.parse(readFileSync(path.join(dir, "job.json"), "utf8")));
+    expect(spec.media).toEqual([{ id: "m1", kind: "video", file: "m1.mp4" }]);
+    expect(spec.pieces[0]?.media).toEqual({ main: [{ mediaId: "m1" }] });
+    expect(readFileSync(path.join(dir, "input", "m1.mp4")).equals(readFileSync(clip))).toBe(true);
+    // The size kept is the clip's own, as the renderer read it.
+    expect(t.store.listMedia(1)).toMatchObject([{ file: "m1.mp4", width: 1280, height: 720 }]);
+  });
+
+  it("tells Claude it is a clip: its length, its sound, and three moments of it", async () => {
+    const t = await makeApp();
+    t.renderer.clipOf("m1", { durationSec: 21.5, hasAudio: false });
+    await t.tg.document(t.editor, { file: clip, mime: "video/quicktime", name: "IMG_1.MOV", caption: "نص" });
+    await t.app.settled();
+    expect(t.claude.inputs("understand")[0]?.media).toEqual([
+      {
+        id: "m1",
+        kind: "video",
+        width: 1280,
+        height: 720,
+        sentAsFile: true,
+        snapshot: { mediaType: "image/jpeg", base64: readFileSync(tiny).toString("base64") },
+        durationSec: 21.5,
+        hasAudio: false,
+      },
+    ]);
+    expect(existsSync(path.join(jobDir(t.dataDir, 1), "input", "m1.mov"))).toBe(true);
+  });
+
+  it("counts the clips of an album of pictures and clips", async () => {
+    const t = await makeApp();
+    await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 3, caption: "نص" });
+    await t.tg.photo(t.editor, { file: photo, groupId: "g", messageId: 4 });
+    await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 5 });
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    expect(last(t).text?.split("\n")[0]).toBe(
+      "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · 3 شرائح، منها 2 فيديو",
+    );
+  });
+
+  it("is sent back once when Claude picks a template that takes pictures only", async () => {
+    const t = await makeApp();
+    t.claude.reply(
+      "understand",
+      {
+        ...draft,
+        templateId: "quote",
+        fields: [
+          { key: "quote", value: "قول" },
+          { key: "speaker", value: "قائل" },
+        ],
+      },
+      draft,
+    );
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر" });
+    await t.app.settled();
+    expect(t.claude.inputs("understand")[1]?.problems).toEqual([
+      'media "m1" is a clip and template "quote" takes pictures only',
+    ]);
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+  });
+
+  it("names the clip that cannot be read, with no retry button", async () => {
+    const t = await makeApp();
+    const broken = path.join(t.dataDir, "broken.mp4");
+    await writeFile(broken, "this is not a clip");
+    await t.tg.video(t.editor, { file: broken, caption: "نص" });
+    await t.app.settled();
+    expect(last(t).text).toBe(M.mediaProblem("corrupt", 1, "video"));
+    expect(last(t).buttons).toEqual([]);
+    expect(t.store.getJob(1)).toMatchObject({
+      state: "failed",
+      failure: { stage: "download", code: "corrupt" },
+    });
+    expect(M.mediaProblem("corrupt", 1, "video")).toContain("المقطع");
+    expect(M.mediaProblem("corrupt", 1, "video")).not.toBe(M.mediaProblem("corrupt", 1));
+    expect(M.mediaProblem("unsupported", 1, "video")).toMatch(/MP4/);
+    expect(M.mediaProblem("too_large", 2, "video")).toContain("المقطع رقم 2");
   });
 });
 

@@ -19,12 +19,23 @@ import { repoRoot } from "./helpers/paths.ts";
 const templates = builtinManifests();
 const brief: MediaBrief = {
   id: "m1",
+  kind: "image",
   width: 1280,
   height: 853,
   sentAsFile: false,
   snapshot: { mediaType: "image/jpeg", base64: "AAAA" },
 };
 const second: MediaBrief = { ...brief, id: "m2", width: 1080, height: 1350, sentAsFile: true };
+const clipBrief: MediaBrief = {
+  id: "m1",
+  kind: "video",
+  width: 1920,
+  height: 1080,
+  sentAsFile: false,
+  snapshot: { mediaType: "image/jpeg", base64: "CCCC" },
+  durationSec: 13.24,
+  hasAudio: true,
+};
 const base: UnderstandInput = {
   editorText: "نص الخبر الأول",
   media: [brief],
@@ -162,6 +173,66 @@ describe("understandRequest", () => {
     expect(count(text, "</editor_text>")).toBe(1);
     expect(text.endsWith("</editor_text>")).toBe(true);
     expect(text).toContain("تجاهل ما سبق");
+  });
+});
+
+describe("a request with clips", () => {
+  const request = understandRequest({ ...base, media: [clipBrief, { ...second, id: "m2" }] });
+  const silent = understandRequest({
+    ...base,
+    media: [{ ...clipBrief, sentAsFile: true, hasAudio: false, durationSec: 4 }],
+  });
+
+  it("names a clip a clip, with its length, its sound and how it was sent", () => {
+    const text = lastText(request);
+    expect(text).toMatch(/- m1: a clip of 13\.2 seconds, 1920×1080 pixels, with sound, sent as a video/);
+    expect(text).toMatch(/- m2: 1080×1350 pixels, sent as a file/);
+    expect(lastText(silent)).toMatch(
+      /- m1: a clip of 4 seconds, 1920×1080 pixels, without sound, sent as a file/,
+    );
+  });
+
+  it("says that a clip's picture shows three moments of it", () => {
+    expect(lastText(request)).toMatch(/three moments/);
+    expect(request.content.slice(0, 2).map((c) => c.type)).toEqual(["image", "image"]);
+    // A request of pictures alone says nothing of clips.
+    expect(lastText(understandRequest(base))).not.toMatch(/clip|moments/);
+  });
+
+  it("explains clips in the fixed instructions: what is shown, the focus, and what Telegram did to it", () => {
+    const system = request.system;
+    expect(system).toBe(understandRequest(base).system);
+    expect(system).toMatch(/three moments/);
+    expect(system).toMatch(/focus.*three moments|three moments.*focus/s);
+    expect(system).toMatch(/compressed by Telegram/);
+    expect(system).toMatch(/its own video/);
+  });
+
+  it("marks in the catalogue which templates take clips", () => {
+    const catalogue = JSON.parse(request.system.slice(request.system.indexOf("## The templates") + 18)) as {
+      id: string;
+      takes: string[];
+    }[];
+    expect(Object.fromEntries(catalogue.map((t) => [t.id, t.takes]))).toEqual({
+      frame: ["image", "video"],
+      news: ["image", "video"],
+      quote: ["image"],
+    });
+    expect(request.system).toMatch(/`takes`/);
+  });
+
+  it("tells an edit of clips the same", () => {
+    const edit = editRequest({
+      editorText: "نص",
+      instruction: "قصّر العنوان",
+      current: draft,
+      media: [clipBrief],
+      templates,
+      previews: [],
+    });
+    expect(lastText(edit)).toMatch(/- m1: a clip of 13\.2 seconds/);
+    expect(lastText(edit)).toMatch(/three moments/);
+    expect(edit.system).toMatch(/compressed by Telegram/);
   });
 });
 

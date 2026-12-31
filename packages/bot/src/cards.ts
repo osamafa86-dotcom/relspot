@@ -10,13 +10,19 @@ export interface Card {
   buttons?: InlineKeyboard;
 }
 
-const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Design => ({
-  jobId,
-  template: manifest.name,
-  sizes: spec.pieces[0]?.sizes ?? [],
-  slides: spec.pieces.length,
-  fields: shownFields(draft, manifest),
-});
+const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Design => {
+  const clips = new Set(spec.media.filter((item) => item.kind === "video").map((item) => item.id));
+  const isClip = (piece: JobSpec["pieces"][number]): boolean =>
+    Object.values(piece.media).some((placed) => placed.some((p) => clips.has(p.mediaId)));
+  return {
+    jobId,
+    template: manifest.name,
+    sizes: spec.pieces[0]?.sizes ?? [],
+    slides: spec.pieces.length,
+    clips: spec.pieces.filter(isClip).length,
+    fields: shownFields(draft, manifest),
+  };
+};
 
 /** The proposal: what the design will say and look like, before anything is rendered. */
 export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {

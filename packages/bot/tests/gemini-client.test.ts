@@ -34,6 +34,7 @@ const draft: Draft = {
 };
 const brief: MediaBrief = {
   id: "m1",
+  kind: "image",
   width: 1280,
   height: 853,
   sentAsFile: false,

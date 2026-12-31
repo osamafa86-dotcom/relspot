@@ -7,6 +7,7 @@ import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
 const catalog = catalogOf(builtinManifests());
 const defaults = { sizes: ["9:16", "1:1"] as SizeId[] };
 const media: MediaItem[] = [{ id: "m1", kind: "image", file: "m1.jpg" }];
+const clip: MediaItem = { id: "m1", kind: "video", file: "m1.mp4" };
 const album: MediaItem[] = [
   { id: "m1", kind: "image", file: "m1.jpg" },
   { id: "m2", kind: "image", file: "m2.png" },
@@ -335,10 +336,57 @@ describe("buildJobSpec", () => {
       expect(all).toHaveLength(3);
     });
 
-    it("a video, which is not rendered yet", () => {
-      const refused = problems({}, [{ id: "m1", kind: "video", file: "m1.mp4" }], withTyped);
-      expect(refused.length).toBeGreaterThan(0);
+    it("a clip for a template that takes pictures only", () => {
+      const quote = {
+        templateId: "quote",
+        fields: [
+          { key: "quote", value: "قول" },
+          { key: "speaker", value: "قائل" },
+        ],
+      };
+      expect(problems(quote, [clip])).toEqual([
+        'media "m1" is a clip and template "quote" takes pictures only',
+      ]);
+      expect(problems(quote, [media[0] as MediaItem, { ...clip, id: "m2" }])).toEqual([
+        'slide 2 (m2): media "m2" is a clip and template "quote" takes pictures only',
+      ]);
     });
+  });
+});
+
+describe("buildJobSpec with clips", () => {
+  it("makes a piece for a clip in a template that takes clips", () => {
+    const spec = built({}, [clip]);
+    expect(spec.media).toEqual([clip]);
+    expect(spec.pieces).toEqual([
+      {
+        id: "p1",
+        templateId: "news",
+        lang: "ar",
+        fields: { headline: "افتتاح الخط الجديد" },
+        media: { main: [{ mediaId: "m1" }] },
+        sizes: ["9:16", "1:1"],
+      },
+    ]);
+    expect(built({ templateId: "frame", fields: [] }, [clip]).pieces[0]?.media).toEqual({
+      main: [{ mediaId: "m1" }],
+    });
+  });
+
+  it("makes a piece for each file of a request of pictures and clips", () => {
+    const mixed: MediaItem[] = [media[0] as MediaItem, { ...clip, id: "m2" }];
+    const spec = built({}, mixed);
+    expect(spec.pieces.map((p) => [p.id, p.media.main?.[0]?.mediaId, p.identityOnly === true])).toEqual([
+      ["p1", "m1", false],
+      ["p2", "m2", true],
+    ]);
+  });
+
+  it("carries a clip's fit and focus as a picture's", () => {
+    const spec = built({ placements: [{ mediaId: "m1", fit: "contain-blur", focusX: 0.2, focusY: null }] }, [
+      clip,
+    ]);
+    expect(spec.pieces[0]?.media.main).toEqual([{ mediaId: "m1", fit: "contain-blur", focusX: 0.2 }]);
   });
 });
 

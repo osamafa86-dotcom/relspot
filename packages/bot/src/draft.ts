@@ -148,18 +148,22 @@ export function buildJobSpec(
   const common = { templateId: manifest.id, ...(language ? { lang: language } : {}), sizes };
   const pieces: Piece[] = [];
   const labels = new Map<string, string>();
+  /** Pieces whose file found no place in the template: that is already said, once. */
+  const unplaced = new Set<string>();
   const add = (item: MediaItem | undefined, index: number): void => {
     const id = `p${index + 1}`;
     const where = album && item ? `slide ${index + 1} (${item.id}): ` : "";
     labels.set(id, where);
     const placed: Piece["media"] = {};
     if (item) {
-      if (item.kind !== "image")
-        problems.push(`${where}${item.id} is a ${item.kind}; only pictures are rendered for now`);
       const slot = manifest.media.find((s) => s.accepts.includes(item.kind));
       if (!slot) {
+        unplaced.add(id);
+        const picturesOnly = item.kind === "video" && manifest.media.some((s) => s.accepts.includes("image"));
         problems.push(
-          `${where}template "${manifest.id}" has no place for a ${item.kind === "image" ? "picture" : item.kind}`,
+          picturesOnly
+            ? `${where}media "${item.id}" is a clip and template "${manifest.id}" takes pictures only`
+            : `${where}template "${manifest.id}" has no place for a ${item.kind === "image" ? "picture" : "clip"}`,
         );
       } else {
         const chosen = placements.get(item.id);
@@ -182,6 +186,8 @@ export function buildJobSpec(
     for (const issue of validatePiece(piece, manifest, media)) {
       // The sizes were taken from the template's own list.
       if (issue.code === "size_unsupported") continue;
+      // What follows from a file without a place is not a second problem.
+      if (unplaced.has(piece.id) && (issue.code === "slot_count" || issue.code === "identity_only")) continue;
       problems.push(`${labels.get(piece.id) ?? ""}${describe(issue, piece, manifest)}`);
     }
   }

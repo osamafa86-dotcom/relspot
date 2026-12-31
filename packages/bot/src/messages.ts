@@ -38,12 +38,17 @@ export interface Design {
   template: string;
   sizes: string[];
   slides: number;
+  /** How many of the slides are clips. */
+  clips: number;
   fields: { label: string; value: string }[];
 }
 
 const described = (head: string[], design: Design): string => {
   const first = [...head, `المقاسات: ${design.sizes.join(" و ")}`];
-  if (design.slides > 1) first.push(design.slides === 2 ? "شريحتان" : `${design.slides} شرائح`);
+  if (design.slides > 1) {
+    const slides = design.slides === 2 ? "شريحتان" : `${design.slides} شرائح`;
+    first.push(design.clips > 0 ? `${slides}، منها ${design.clips} فيديو` : slides);
+  } else if (design.clips > 0) first.push("فيديو");
   const lines = design.fields.map(
     (field, index) => `${field.label}${index === 0 ? " على التصميم" : ""}: «${short(field.value, 280)}»`,
   );
@@ -147,8 +152,22 @@ export const M = {
     `الطلب #${jobId}: تعذّر الوصول إلى ${ai} الآن. حاول بعد قليل.`,
   adminClaudeAuth: (ai = "Claude"): string =>
     `تنبيه للمسؤولين: مفتاح ${ai} مرفوض (غير صالح أو بلا صلاحية). الطلبات متوقفة حتى يُصحَّح في إعداد السيرفر.`,
-  /** `index` counts the request's pictures from one, in the order they were sent. */
-  mediaProblem(code: "corrupt" | "unsupported" | "too_large", index: number): string {
+  /** `index` counts the request's files from one, in the order they were sent. */
+  mediaProblem(
+    code: "corrupt" | "unsupported" | "too_large",
+    index: number,
+    kind: "image" | "video" = "image",
+  ): string {
+    if (kind === "video") {
+      switch (code) {
+        case "corrupt":
+          return `تعذّرت قراءة المقطع رقم ${index}: الملف تالف أو غير مكتمل. أرسله من جديد مع النص.`;
+        case "unsupported":
+          return `المقطع رقم ${index} بصيغة غير مدعومة. أرسله بصيغة MP4 أو MOV مع النص.`;
+        case "too_large":
+          return `المقطع رقم ${index} أكبر مما يُعالَج. أرسل نسخة أقصر أو بأبعاد أصغر مع النص.`;
+      }
+    }
     switch (code) {
       case "corrupt":
         return `تعذّرت قراءة الصورة رقم ${index}: الملف تالف أو غير مكتمل. أرسلها من جديد مع النص.`;

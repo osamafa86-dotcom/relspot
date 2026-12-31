@@ -6,6 +6,7 @@ import {
   type MediaItem,
   parseJobSpec,
   SIZES,
+  type SizeId,
   type TemplateManifest,
   validatePiece,
 } from "@relspot/core";
@@ -18,11 +19,14 @@ import {
 } from "@relspot/renderer";
 import type { Inspection, RendererPort, RenderOptions, TemplateInfo } from "../../src/renderer-port.ts";
 import { repositoryTemplates } from "./catalog.ts";
-import { repoRoot, tiny } from "./paths.ts";
+import { repoRoot, tiny, clip as tinyClip } from "./paths.ts";
 
 export type RendererCall =
   | { method: "inspect"; jobDir: string; media: string[] }
   | { method: "render"; jobDir: string; quality: Quality };
+
+/** The size a clip is given when the limit it was rendered under is smaller than this. */
+export const FAKE_CLIP_BYTES = 8 * 1024 * 1024;
 
 const PICTURE_STARTS = [
   [0xff, 0xd8, 0xff], // JPEG
@@ -43,21 +47,39 @@ async function looksLikePicture(file: string): Promise<boolean> {
   }
 }
 
+/** An MPEG-4 or QuickTime file names its type in its first box; a WebM or Matroska file opens with EBML. */
+async function looksLikeClip(file: string): Promise<boolean> {
+  const handle = await open(file, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(8), 0, 8, 0);
+    if (bytesRead < 8) return false;
+    return (
+      buffer.subarray(4, 8).toString("latin1") === "ftyp" ||
+      [0x1a, 0x45, 0xdf, 0xa3].every((b, i) => buffer[i] === b)
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Stands in for the renderer: no browser, no decoding. It reads job.json like the real one,
- * checks each piece against its template, and writes a tiny picture where each output goes.
+ * checks each piece against its template, and writes a tiny picture where each output goes;
+ * for a piece with a clip, what the real one writes: as a final a tiny clip for each size, as
+ * a preview a still for each size and one moving clip of the first size.
  */
 export class FakeRenderer implements RendererPort {
   readonly imageScale = 2;
   readonly brandDir = path.join(repoRoot, "brand");
   readonly calls: RendererCall[] = [];
   /** Every render asked for, with the job description it was given. */
-  readonly renders: { jobDir: string; quality: Quality; spec: JobSpec }[] = [];
+  readonly renders: { jobDir: string; quality: Quality; spec: JobSpec; maxFileBytes?: number }[] = [];
   closed = false;
 
   #templates = repositoryTemplates();
   #manifests = new Map<string, TemplateManifest>(this.#templates.map((t) => [t.manifest.id, t.manifest]));
   #sizes = new Map<string, { width: number; height: number }>();
+  #clips = new Map<string, { durationSec: number; hasAudio: boolean }>();
   #failures: JobFailure[][] = [];
   #error: Error | null = null;
   #lowRes = false;
@@ -72,6 +94,11 @@ export class FakeRenderer implements RendererPort {
   /** The size inspection reports for this media id. Others are 1280x853, the fixture photo's size. */
   sizeOf(mediaId: string, width: number, height: number): void {
     this.#sizes.set(mediaId, { width, height });
+  }
+
+  /** What inspection reports of this clip. Others run 13 seconds with sound, at 1280x720. */
+  clipOf(mediaId: string, clip: { durationSec?: number; hasAudio?: boolean }): void {
+    this.#clips.set(mediaId, { durationSec: clip.durationSec ?? 13, hasAudio: clip.hasAudio ?? true });
   }
 
   /** The next render (or the next `times` renders) answers with these failures, and with outputs for the rest. */
@@ -123,7 +150,7 @@ export class FakeRenderer implements RendererPort {
         });
         continue;
       }
-      if (!(await looksLikePicture(file))) {
+      if (!(await (item.kind === "video" ? looksLikeClip(file) : looksLikePicture(file)))) {
         seen.push({
           id: item.id,
           ok: false,
@@ -135,6 +162,12 @@ export class FakeRenderer implements RendererPort {
       const snapshot = `work/snap-${item.id}.jpg`;
       await mkdir(path.join(jobDir, "work"), { recursive: true });
       await copyFile(tiny, path.join(jobDir, snapshot));
+      if (item.kind === "video") {
+        const { width, height } = this.#sizes.get(item.id) ?? { width: 1280, height: 720 };
+        const { durationSec, hasAudio } = this.#clips.get(item.id) ?? { durationSec: 13, hasAudio: true };
+        seen.push({ id: item.id, ok: true, kind: "video", width, height, snapshot, durationSec, hasAudio });
+        continue;
+      }
       const { width, height } = this.#sizes.get(item.id) ?? { width: 1280, height: 853 };
       seen.push({ id: item.id, ok: true, kind: "image", width, height, snapshot });
     }
@@ -145,7 +178,12 @@ export class FakeRenderer implements RendererPort {
     if (opts.signal?.aborted) throw new JobCancelledError();
     const spec = parseJobSpec(JSON.parse(await readFile(path.join(jobDir, "job.json"), "utf8")));
     this.calls.push({ method: "render", jobDir, quality });
-    this.renders.push({ jobDir, quality, spec });
+    this.renders.push({
+      jobDir,
+      quality,
+      spec,
+      ...(opts.maxFileBytes === undefined ? {} : { maxFileBytes: opts.maxFileBytes }),
+    });
 
     if (this.#gate) await this.#waitAtGate(opts.signal);
     if (opts.signal?.aborted) throw new JobCancelledError();
@@ -164,8 +202,37 @@ export class FakeRenderer implements RendererPort {
     await mkdir(path.join(jobDir, outputRel), { recursive: true });
     const scale = quality === "final" ? this.imageScale : 1;
     const outputs: JobOutput[] = [];
-    const total = spec.pieces.reduce((n, piece) => n + piece.sizes.length, 0);
+    const final = quality === "final";
+    const clipIds = new Set(spec.media.filter((item) => item.kind === "video").map((item) => item.id));
+    /** The clip a piece is made over, when it has one. */
+    const clipOf = (piece: JobSpec["pieces"][number]): string | undefined =>
+      Object.values(piece.media)
+        .flat()
+        .map((placed) => placed.mediaId)
+        .find((id) => clipIds.has(id));
+    // A piece with a clip is previewed as its stills and one moving clip.
+    const stepsOf = (piece: JobSpec["pieces"][number]): number =>
+      piece.sizes.length + (!final && clipOf(piece) !== undefined ? 1 : 0);
+    const total = spec.pieces.reduce((n, piece) => n + stepsOf(piece), 0);
     let done = 0;
+    const video = async (piece: JobSpec["pieces"][number], size: SizeId, clipId: string): Promise<void> => {
+      const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.mp4`;
+      opts.onProgress?.({ done, total, part: 0.5 });
+      if (opts.signal?.aborted) throw new JobCancelledError();
+      await copyFile(tinyClip, path.join(jobDir, file));
+      const limited = opts.maxFileBytes !== undefined && opts.maxFileBytes < FAKE_CLIP_BYTES;
+      outputs.push({
+        pieceId: piece.id,
+        size,
+        file,
+        width: final ? SIZES[size].width : SIZES[size].width / 2,
+        height: final ? SIZES[size].height : SIZES[size].height / 2,
+        lowResolution: this.#lowRes,
+        kind: "video",
+        durationSec: (this.#clips.get(clipId) ?? { durationSec: 13 }).durationSec,
+        ...(limited ? { limited: true } : {}),
+      });
+    };
     for (const piece of spec.pieces) {
       const manifest = this.#manifests.get(piece.templateId);
       const issues = manifest ? validatePiece(piece, manifest, spec.media) : [];
@@ -184,7 +251,15 @@ export class FakeRenderer implements RendererPort {
                 message: `there is no template "${piece.templateId}"`,
               },
         );
-        for (const _ of piece.sizes) opts.onProgress?.({ done: ++done, total });
+        for (let i = 0; i < stepsOf(piece); i++) opts.onProgress?.({ done: ++done, total });
+        continue;
+      }
+      const clipId = clipOf(piece);
+      if (clipId !== undefined && final) {
+        for (const size of piece.sizes) {
+          if (!failed(piece.id, size)) await video(piece, size, clipId);
+          opts.onProgress?.({ done: ++done, total });
+        }
         continue;
       }
       for (const size of piece.sizes) {
@@ -201,6 +276,12 @@ export class FakeRenderer implements RendererPort {
             kind: "image",
           });
         }
+        opts.onProgress?.({ done: ++done, total });
+      }
+      if (clipId !== undefined) {
+        // The moving preview is of the first size. What stopped its still stops it too.
+        const first = piece.sizes[0];
+        if (first !== undefined && !failed(piece.id, first)) await video(piece, first, clipId);
         opts.onProgress?.({ done: ++done, total });
       }
     }
