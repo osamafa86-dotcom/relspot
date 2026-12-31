@@ -10,6 +10,8 @@ import { FakeClaude } from "./helpers/fake-claude.ts";
 
 const settings = (env: Record<string, string> = {}): BotConfig["claude"] =>
   loadBotConfig({ RELSPOT_BOT_TOKEN: "t", RELSPOT_ADMIN_IDS: "1", ...env }, { renderConcurrency: 1 }).claude;
+/** The designer's limits: these tests ask for the other steps. */
+const design = { timeoutMs: 600_000, maxTokens: 32_000 };
 
 const draft: Draft = {
   outcome: "proposal",
@@ -140,7 +142,7 @@ const apiError = (Kind: new (...args: any[]) => Error, status: number): Error =>
 describe("the request to Claude", () => {
   it("asks for structured output from the step's model, with adaptive thinking, fallbacks and a cached system text", async () => {
     const { client, sent } = stub({});
-    await createClaude({ client, settings: settings() }).understand(understandInput);
+    await createClaude({ client, settings: settings(), design }).understand(understandInput);
     expect(sent).toHaveLength(1);
     const first = sent[0];
     if (!first) throw new Error("nothing was sent");
@@ -179,6 +181,7 @@ describe("the request to Claude", () => {
         RELSPOT_EFFORT_TEXTS: "low",
         RELSPOT_CLAUDE_TIMEOUT_MS: "45000",
       }),
+      design,
     });
     await claude.understand(understandInput);
     const edited = await claude.edit(editInput);
@@ -198,7 +201,7 @@ describe("the request to Claude", () => {
 describe("a finished reply", () => {
   it("gives the parsed output and one usage entry", async () => {
     const { client } = stub({});
-    const result = await createClaude({ client, settings: settings() }).understand(understandInput);
+    const result = await createClaude({ client, settings: settings(), design }).understand(understandInput);
     expect(result.output).toEqual(draft);
     expect(result.usage).toEqual([entry()]);
   });
@@ -214,7 +217,7 @@ describe("a finished reply", () => {
       ],
       usage: { cache_read_input_tokens: null, cache_creation_input_tokens: null },
     });
-    const result = await createClaude({ client, settings: settings() }).understand(understandInput);
+    const result = await createClaude({ client, settings: settings(), design }).understand(understandInput);
     expect(result.output).toEqual(draft);
     expect(result.usage).toEqual([
       entry({ servedModel: "claude-opus-4-8", cacheReadTokens: 0, cacheWriteTokens: 0 }),
@@ -225,13 +228,15 @@ describe("a finished reply", () => {
     const { client } = stub({
       content: JSON.stringify({ ...draft, outcome: "needs_designer", designerBrief: "خلفية خضراء" }),
     });
-    const result = await createClaude({ client, settings: settings() }).edit(editInput);
+    const result = await createClaude({ client, settings: settings(), design }).edit(editInput);
     expect(result.output).toEqual({ outcome: "needs_designer", brief: "خلفية خضراء" });
   });
 
   it("gives an edit's draft without the designer's part", async () => {
     const { client } = stub({ content: JSON.stringify({ ...draft, designerBrief: null }) });
-    expect((await createClaude({ client, settings: settings() }).edit(editInput)).output).toEqual(draft);
+    expect((await createClaude({ client, settings: settings(), design }).edit(editInput)).output).toEqual(
+      draft,
+    );
   });
 
   it("gives the platform texts as a list", async () => {
@@ -240,7 +245,7 @@ describe("a finished reply", () => {
       { platform: "telegram", text: "نص كامل" },
     ];
     const { client } = stub({ content: JSON.stringify({ texts }) });
-    const result = await createClaude({ client, settings: settings() }).platformTexts(textsInput);
+    const result = await createClaude({ client, settings: settings(), design }).platformTexts(textsInput);
     expect(result.output).toEqual(texts);
     expect(result.usage).toEqual([entry({ step: "texts" })]);
   });
@@ -249,7 +254,7 @@ describe("a finished reply", () => {
 describe("a reply that is not the output asked for", () => {
   it("is asked for once more when the schema could not be enforced", async () => {
     const { client, sent } = stub({ stop_reason: "schema_enforcement_failed", content: [] }, {});
-    const result = await createClaude({ client, settings: settings() }).understand(understandInput);
+    const result = await createClaude({ client, settings: settings(), design }).understand(understandInput);
     expect(sent).toHaveLength(2);
     expect(sent[1]?.body).toEqual(sent[0]?.body);
     expect(result.output).toEqual(draft);
@@ -262,7 +267,9 @@ describe("a reply that is not the output asked for", () => {
       { stop_reason: "schema_enforcement_failed", content: [] },
       {},
     );
-    const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+    const error = await caught(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    );
     expect(sent).toHaveLength(2);
     expect(error.code).toBe("bad_output");
     expect(error.usage.map((u) => u.stopReason)).toEqual([
@@ -278,7 +285,7 @@ describe("a reply that is not the output asked for", () => {
   ] as const) {
     it(`counts ${name} the same way`, async () => {
       const { client, sent } = stub({ content: content as string | unknown[] }, {});
-      const result = await createClaude({ client, settings: settings() }).understand(understandInput);
+      const result = await createClaude({ client, settings: settings(), design }).understand(understandInput);
       expect(sent).toHaveLength(2);
       expect(result.output).toEqual(draft);
       expect(result.usage).toHaveLength(2);
@@ -287,7 +294,9 @@ describe("a reply that is not the output asked for", () => {
 
   it("is a refusal after one request when Claude declined", async () => {
     const { client, sent } = stub({ stop_reason: "refusal", content: "I can't help with that." }, {});
-    const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+    const error = await caught(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    );
     expect(sent).toHaveLength(1);
     expect(error.code).toBe("refused");
     expect(error.usage).toEqual([entry({ stopReason: "refusal" })]);
@@ -295,7 +304,9 @@ describe("a reply that is not the output asked for", () => {
 
   it("is bad output, without a second request, when the reply was cut at the token limit", async () => {
     const { client, sent } = stub({ stop_reason: "max_tokens", content: '{"outcome":"prop' }, {});
-    const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+    const error = await caught(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    );
     expect(sent).toHaveLength(1);
     expect(error.code).toBe("bad_output");
     expect(error.usage).toEqual([entry({ stopReason: "max_tokens" })]);
@@ -305,7 +316,7 @@ describe("a reply that is not the output asked for", () => {
     // A complete, valid draft, but the reply was a refusal: it must not be used.
     const { client } = stub({ stop_reason: "refusal", content: JSON.stringify(draft) });
     expect(
-      (await caught(createClaude({ client, settings: settings() }).understand(understandInput))).code,
+      (await caught(createClaude({ client, settings: settings(), design }).understand(understandInput))).code,
     ).toBe("refused");
   });
 });
@@ -320,7 +331,9 @@ describe("an error from the API", () => {
   ] as const) {
     it(`${Kind.name} (${status}) is "${code}"`, async () => {
       const { client, sent } = stub(apiError(Kind, status));
-      const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+      const error = await caught(
+        createClaude({ client, settings: settings(), design }).understand(understandInput),
+      );
       expect(sent).toHaveLength(1);
       expect(error.code).toBe(code);
       expect(error.usage).toEqual([]);
@@ -335,7 +348,8 @@ describe("an error from the API", () => {
     ]) {
       const { client } = stub(lost);
       expect(
-        (await caught(createClaude({ client, settings: settings() }).understand(understandInput))).code,
+        (await caught(createClaude({ client, settings: settings(), design }).understand(understandInput)))
+          .code,
       ).toBe("unavailable");
     }
   });
@@ -345,7 +359,9 @@ describe("an error from the API", () => {
       { stop_reason: "schema_enforcement_failed", content: [] },
       apiError(Anthropic.RateLimitError, 429),
     );
-    const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+    const error = await caught(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    );
     expect(error.code).toBe("unavailable");
     expect(error.usage).toHaveLength(1);
   });
@@ -353,18 +369,20 @@ describe("an error from the API", () => {
   it("any other error is passed on as it is", async () => {
     const bad = apiError(Anthropic.BadRequestError, 400);
     const { client } = stub(bad);
-    await expect(createClaude({ client, settings: settings() }).understand(understandInput)).rejects.toBe(
-      bad,
-    );
+    await expect(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    ).rejects.toBe(bad);
     const bug = new TypeError("boom");
     await expect(
-      createClaude({ client: stub(bug).client, settings: settings() }).understand(understandInput),
+      createClaude({ client: stub(bug).client, settings: settings(), design }).understand(understandInput),
     ).rejects.toBe(bug);
   });
 
   it("says nothing of the request's content in its message", async () => {
     const { client } = stub({ stop_reason: "refusal", content: "no" });
-    const error = await caught(createClaude({ client, settings: settings() }).understand(understandInput));
+    const error = await caught(
+      createClaude({ client, settings: settings(), design }).understand(understandInput),
+    );
     expect(error.message).not.toContain("نص الخبر");
     expect(error.message).toMatch(/understand/);
   });

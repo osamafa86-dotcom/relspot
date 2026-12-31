@@ -106,7 +106,10 @@ function gemini(script: Scripted[], env: Record<string, string> = {}) {
       headers: { "content-type": "application/json" },
     });
   };
-  return { port: createGemini({ apiKey: KEY, settings: settings(env), fetch: fake }), seen };
+  return {
+    port: createGemini({ apiKey: KEY, settings: settings(env), design: { timeoutMs: 600_000 }, fetch: fake }),
+    seen,
+  };
 }
 
 const failure = async (work: Promise<unknown>): Promise<ClaudeError> => {

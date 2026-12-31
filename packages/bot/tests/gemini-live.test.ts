@@ -28,7 +28,7 @@ describe.skipIf(!live)("Gemini, for real", () => {
     },
     { renderConcurrency: 1 },
   );
-  const gemini = createGemini({ apiKey: key, settings: config.gemini });
+  const gemini = createGemini({ apiKey: key, settings: config.gemini, design: config.design });
   const templates = builtinManifests();
   const media: MediaItem[] = [{ id: "m1", kind: "image", file: "m1.jpg" }];
 

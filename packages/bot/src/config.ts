@@ -2,8 +2,8 @@ import path from "node:path";
 import { SIZE_IDS, type SizeId } from "@relspot/core";
 import { PLATFORMS, type Platform } from "./platforms.ts";
 
-/** The three things the bot asks Claude for. Each has its own model and effort setting. */
-export const CLAUDE_STEPS = ["understand", "edit", "texts"] as const;
+/** The things the bot asks Claude for. Each has its own model and effort setting. */
+export const CLAUDE_STEPS = ["understand", "edit", "texts", "design"] as const;
 export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
 
 /** Who writes the drafts and the texts. The instructions were written for the first. */
@@ -34,6 +34,8 @@ export interface BotConfig {
   /** Used when `ai` is "gemini". The key is not kept here: GEMINI_API_KEY is read where the client is made. */
   gemini: {
     model: string;
+    /** The model that designs. Unless one is named, the model of the other steps. */
+    designModel: string;
     /** The time one request may take. */
     timeoutMs: number;
     /** Root of the API, without a trailing slash. */
@@ -44,6 +46,17 @@ export interface BotConfig {
     effort: Record<ClaudeStep, Effort>;
     /** The time one request to Claude may take. */
     timeoutMs: number;
+  };
+  /** The designer: the step that writes a template for one request. */
+  design: {
+    /** How many times a design is sent back to be corrected after its check. */
+    rounds: number;
+    /** How many files a design may be, and how many bytes. */
+    maxFiles: number;
+    maxBytes: number;
+    /** The time one request to the designer may take, and the most it may write. */
+    timeoutMs: number;
+    maxTokens: number;
   };
   /** Where the renderer service answers. Unset means the renderer runs inside this process. */
   rendererUrl?: string;
@@ -175,8 +188,13 @@ function archive(env: Env): BotConfig["archive"] {
   };
 }
 
-function perStep<T>(read: (suffix: string) => T): Record<ClaudeStep, T> {
-  return { understand: read("UNDERSTAND"), edit: read("EDIT"), texts: read("TEXTS") };
+function perStep<T>(read: (suffix: string, step: ClaudeStep) => T): Record<ClaudeStep, T> {
+  return {
+    understand: read("UNDERSTAND", "understand"),
+    edit: read("EDIT", "edit"),
+    texts: read("TEXTS", "texts"),
+    design: read("DESIGN", "design"),
+  };
 }
 
 /**
@@ -244,21 +262,28 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     throw new BotConfigError("RELSPOT_GEMINI_BASE_URL must be an http or https address");
   }
 
+  // An alias Google keeps pointed at its current fast model: it answers on any key.
+  const geminiModel = text(env, "RELSPOT_GEMINI_MODEL") ?? "gemini-flash-latest";
   const config: BotConfig = {
     token,
     adminIds,
     ai,
     aiName: AI_NAMES[ai],
     gemini: {
-      // An alias Google keeps pointed at its current fast model: it answers on any key.
-      model: text(env, "RELSPOT_GEMINI_MODEL") ?? "gemini-flash-latest",
+      model: geminiModel,
+      designModel: text(env, "RELSPOT_GEMINI_DESIGN_MODEL") ?? geminiModel,
       timeoutMs: integer(env, "RELSPOT_GEMINI_TIMEOUT_MS", 120_000, 1000),
       baseUrl: geminiBaseUrl,
     },
     dataDir: path.resolve(text(env, "RELSPOT_DATA_DIR") ?? path.join(repoRoot, "data")),
     telegram: { apiRoot },
     claude: {
-      models: perStep((suffix) => text(env, `RELSPOT_MODEL_${suffix}`) ?? "claude-opus-5-6"),
+      // Designing is the hardest thing asked: it goes to the most capable model.
+      models: perStep(
+        (suffix, step) =>
+          text(env, `RELSPOT_MODEL_${suffix}`) ??
+          (step === "design" ? "claude-fable-5-2" : "claude-opus-5-6"),
+      ),
       effort: perStep((suffix) => {
         const name = `RELSPOT_EFFORT_${suffix}`;
         const raw = text(env, name) ?? "high";
@@ -269,6 +294,13 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
         return effort;
       }),
       timeoutMs: integer(env, "RELSPOT_CLAUDE_TIMEOUT_MS", 120_000, 1000),
+    },
+    design: {
+      rounds: integer(env, "RELSPOT_DESIGN_ROUNDS", 3, 0, 10),
+      maxFiles: integer(env, "RELSPOT_DESIGN_MAX_FILES", 12, 2, 40),
+      maxBytes: integer(env, "RELSPOT_DESIGN_MAX_KB", 256, 1, 4096) * 1024,
+      timeoutMs: integer(env, "RELSPOT_DESIGN_TIMEOUT_MS", 600_000, 1000),
+      maxTokens: integer(env, "RELSPOT_DESIGN_MAX_TOKENS", 32_000, 1024),
     },
     platforms,
     defaultSizes,

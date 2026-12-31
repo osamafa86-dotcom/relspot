@@ -22,7 +22,9 @@ describe.skipIf(!live)("Claude, for real", () => {
     { RELSPOT_BOT_TOKEN: "unused", RELSPOT_ADMIN_IDS: "1" },
     { renderConcurrency: 1 },
   );
-  const claude = live ? createClaude({ client: new Anthropic(), settings: config.claude }) : undefined;
+  const claude = live
+    ? createClaude({ client: new Anthropic(), settings: config.claude, design: config.design })
+    : undefined;
   const templates = builtinManifests();
   const media: MediaItem[] = [{ id: "m1", kind: "image", file: "m1.jpg" }];
 

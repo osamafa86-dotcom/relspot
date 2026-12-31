@@ -329,6 +329,7 @@ function provider(
     const gemini = {
       apiKey: (env.GEMINI_API_KEY ?? "").trim(),
       settings: config.gemini,
+      design: config.design,
       ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
     };
     return { check: () => checkGemini(gemini), port: () => createGemini(gemini) };
@@ -343,7 +344,7 @@ function provider(
       opts.anthropic === undefined && apiKey === null && authToken === null
         ? { ok: false, detail: "ANTHROPIC_API_KEY is not set" }
         : checkClaude(client(), config.claude),
-    port: () => createClaude({ client: client(), settings: config.claude }),
+    port: () => createClaude({ client: client(), settings: config.claude, design: config.design }),
   };
 }
 

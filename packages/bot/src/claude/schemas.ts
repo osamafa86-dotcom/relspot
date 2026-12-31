@@ -1,5 +1,6 @@
 import { MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
 import { z } from "zod";
+import type { DesignFile } from "../design-files.ts";
 
 // These shapes are sent to the API as the form its answer must take. The API accepts no
 // number or length limits there and no objects with open-ended keys, so field values travel
@@ -108,6 +109,54 @@ export const textsSchema: z.ZodType<{ texts: { platform: string; text: string }[
     }),
   ),
 });
+
+/** What the designer returns: a template for the request, with the request's text for its fields. */
+export type DesignOutcome =
+  | { outcome: "design"; files: DesignFile[]; fields: FieldEntry[]; note: string }
+  /** A correction round found nothing to correct. */
+  | { outcome: "keep" }
+  /** The request cannot be met by a template; `reason` is for the editor, in the editor's language. */
+  | { outcome: "cannot"; reason: string };
+
+interface RawDesign {
+  outcome: "design" | "keep" | "cannot";
+  files: DesignFile[];
+  fields: FieldEntry[];
+  note: string;
+  reason: string | null;
+}
+
+export const designSchema: z.ZodType<RawDesign> = z.strictObject({
+  outcome: z.enum(["design", "keep", "cannot"]),
+  files: z
+    .array(
+      z.strictObject({
+        name: z.string().describe('The file\'s name, such as "index.html" or "style.css".'),
+        content: z.string().describe("The whole file."),
+      }),
+    )
+    .describe('Every file of the template when outcome is "design"; empty otherwise.'),
+  fields: z
+    .array(fieldEntry)
+    .describe(
+      'The request\'s own text for the fields of the template written; empty unless outcome is "design".',
+    ),
+  note: z
+    .string()
+    .describe(
+      "One sentence for the editor, in the editor's language, on what was made or changed; empty otherwise.",
+    ),
+  reason: z
+    .string()
+    .nullable()
+    .describe('Why it cannot be done, for the editor, when outcome is "cannot"; null otherwise.'),
+});
+
+export function toDesignOutcome(raw: RawDesign): DesignOutcome {
+  if (raw.outcome === "keep") return { outcome: "keep" };
+  if (raw.outcome === "cannot") return { outcome: "cannot", reason: raw.reason ?? "" };
+  return { outcome: "design", files: raw.files, fields: raw.fields, note: raw.note };
+}
 
 export function toEditOutcome(raw: RawEdit): EditOutcome {
   const { designerBrief, outcome, ...draft } = raw;

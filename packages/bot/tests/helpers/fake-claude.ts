@@ -4,8 +4,8 @@ import {
   type ClaudePort,
   type StepResult,
 } from "../../src/claude/client.ts";
-import type { EditInput, TextsInput, UnderstandInput } from "../../src/claude/prompts.ts";
-import type { Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
+import type { DesignInput, EditInput, TextsInput, UnderstandInput } from "../../src/claude/prompts.ts";
+import type { DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
 import type { ClaudeStep } from "../../src/config.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
@@ -14,6 +14,7 @@ interface Steps {
   understand: { input: UnderstandInput; output: Draft };
   edit: { input: EditInput; output: EditOutcome };
   texts: { input: TextsInput; output: Texts };
+  design: { input: DesignInput; output: DesignOutcome };
 }
 type Answer<S extends ClaudeStep> =
   Steps[S]["output"] | ClaudeError | ((input: Steps[S]["input"]) => Steps[S]["output"]);
@@ -47,11 +48,12 @@ export const usageEntry = (step: ClaudeStep): StepUsage => ({
 /**
  * Stands in for Claude. Each step answers from its script, in order; once the script is
  * used up it gives its usual answer: a news proposal (or the pinned template), the draft
- * unchanged for an edit, and one line for each platform.
+ * unchanged for an edit, and one line for each platform. Its designer hands back the files
+ * it was given with the draft's text, and keeps that design in a correction round.
  */
 export class FakeClaude implements ClaudePort {
   readonly calls: ClaudeCall[] = [];
-  #script: { [S in ClaudeStep]: Answer<S>[] } = { understand: [], edit: [], texts: [] };
+  #script: { [S in ClaudeStep]: Answer<S>[] } = { understand: [], edit: [], texts: [], design: [] };
   #gates = new Map<ClaudeStep, Promise<void>>();
   #waiting = new Map<ClaudeStep, number>();
   #heldWaiters = new Map<ClaudeStep, (() => void)[]>();
@@ -121,6 +123,14 @@ export class FakeClaude implements ClaudePort {
   platformTexts(input: TextsInput): Promise<StepResult<Texts>> {
     return this.#answer("texts", input, () =>
       input.platforms.map((platform) => ({ platform: platform.id, text: `نص ${platform.name}` })),
+    );
+  }
+
+  design(input: DesignInput): Promise<StepResult<DesignOutcome>> {
+    return this.#answer("design", input, () =>
+      input.review
+        ? { outcome: "keep" }
+        : { outcome: "design", files: input.base.files, fields: input.current.fields, note: "تصميم جديد" },
     );
   }
 

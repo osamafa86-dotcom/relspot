@@ -56,9 +56,13 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     clock: systemClock,
     claude:
       config.ai === "gemini"
-        ? createGemini({ apiKey: (env.GEMINI_API_KEY ?? "").trim(), settings: config.gemini })
+        ? createGemini({
+            apiKey: (env.GEMINI_API_KEY ?? "").trim(),
+            settings: config.gemini,
+            design: config.design,
+          })
         : // Claude's client finds its credential in the environment itself.
-          createClaude({ client: new Anthropic(), settings: config.claude }),
+          createClaude({ client: new Anthropic(), settings: config.claude, design: config.design }),
     renderer,
     ...(config.archive === undefined ? {} : { archive: createS3Archive(config.archive) }),
   });

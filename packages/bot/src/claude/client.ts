@@ -4,6 +4,8 @@ import type { z } from "zod";
 import type { BotConfig, ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
 import {
+  type DesignInput,
+  designRequest,
   type EditInput,
   editRequest,
   type StepRequest,
@@ -13,11 +15,14 @@ import {
   understandRequest,
 } from "./prompts.ts";
 import {
+  type DesignOutcome,
   type Draft,
+  designSchema,
   draftSchema,
   type EditOutcome,
   editSchema,
   textsSchema,
+  toDesignOutcome,
   toEditOutcome,
 } from "./schemas.ts";
 
@@ -46,11 +51,13 @@ export interface StepResult<T> {
   usage: StepUsage[];
 }
 
-/** The three things the bot asks Claude for. Each is one request that returns structured data. */
+/** The things the bot asks Claude for. Each is one request that returns structured data. */
 export interface ClaudePort {
   understand(input: UnderstandInput): Promise<StepResult<Draft>>;
   edit(input: EditInput): Promise<StepResult<EditOutcome>>;
   platformTexts(input: TextsInput): Promise<StepResult<{ platform: string; text: string }[]>>;
+  /** Writes a template for one request, or changes the one it has. */
+  design(input: DesignInput): Promise<StepResult<DesignOutcome>>;
 }
 
 /** What asking a provider about its key and its models found. */
@@ -116,7 +123,9 @@ function failure(error: unknown, step: ClaudeStep, usage: StepUsage[]): unknown 
   if (
     error instanceof Anthropic.RateLimitError ||
     error instanceof Anthropic.APIConnectionError ||
-    error instanceof Anthropic.InternalServerError
+    error instanceof Anthropic.InternalServerError ||
+    // A streamed request that outlasted the time it was given is cut off here.
+    error instanceof Anthropic.APIUserAbortError
   ) {
     return new ClaudeError("unavailable", `Claude could not be reached (${step})`, usage, error);
   }
@@ -130,36 +139,59 @@ function failure(error: unknown, step: ClaudeStep, usage: StepUsage[]): unknown 
 export function createClaude(opts: {
   client: Pick<Anthropic, "beta">;
   settings: BotConfig["claude"];
+  design: Pick<BotConfig["design"], "timeoutMs" | "maxTokens">;
 }): ClaudePort {
   const { client, settings } = opts;
 
   // create() rather than parse(): parse() throws when a text block is not the output, and
   // the reply is lost with it — its stop reason, which tells a refusal from a broken answer,
   // and its usage. After a fallback the declined model's text precedes the answer, too.
+  //
+  // The designer writes whole files and thinks long: its request is streamed, so that no
+  // connection sits silent for minutes, and is cut off when its own time is up.
   async function run<T>(
     step: ClaudeStep,
     request: StepRequest,
     schema: z.ZodType<T>,
+    long?: { timeoutMs: number; maxTokens: number },
   ): Promise<StepResult<T>> {
     const model = settings.models[step];
     const format = zodOutputFormat(schema);
     const usage: StepUsage[] = [];
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
       let message: Anthropic.Beta.BetaMessage;
+      const body = {
+        model,
+        max_tokens: long?.maxTokens ?? MAX_TOKENS,
+        betas: BETAS,
+        fallbacks: "default" as const,
+        thinking: { type: "adaptive" as const },
+        system: [
+          { type: "text" as const, text: request.system, cache_control: { type: "ephemeral" as const } },
+        ],
+        messages: [{ role: "user" as const, content: request.content }],
+      };
       try {
-        message = await client.beta.messages.create(
-          {
-            model,
-            max_tokens: MAX_TOKENS,
-            betas: BETAS,
-            fallbacks: "default",
-            thinking: { type: "adaptive" },
-            output_config: { effort: settings.effort[step], format },
-            system: [{ type: "text", text: request.system, cache_control: { type: "ephemeral" } }],
-            messages: [{ role: "user", content: request.content }],
-          },
-          { timeout: settings.timeoutMs },
-        );
+        message =
+          long === undefined
+            ? await client.beta.messages.create(
+                { ...body, output_config: { effort: settings.effort[step], format } },
+                { timeout: settings.timeoutMs },
+              )
+            : await client.beta.messages
+                .stream(
+                  {
+                    ...body,
+                    // The shape alone: given the parser too, the stream throws on a reply
+                    // that is not the output, and the reply is lost as with parse().
+                    output_config: {
+                      effort: settings.effort[step],
+                      format: { type: format.type, schema: format.schema },
+                    },
+                  },
+                  { timeout: long.timeoutMs, signal: AbortSignal.timeout(long.timeoutMs) },
+                )
+                .finalMessage();
       } catch (error) {
         throw failure(error, step, usage);
       }
@@ -203,6 +235,10 @@ export function createClaude(opts: {
     async platformTexts(input) {
       const { output, usage } = await run("texts", textsRequest(input), textsSchema);
       return { output: output.texts, usage };
+    },
+    async design(input) {
+      const { output, usage } = await run("design", designRequest(input), designSchema, opts.design);
+      return { output: toDesignOutcome(output), usage };
     },
   };
 }

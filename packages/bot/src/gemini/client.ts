@@ -1,7 +1,20 @@
 import { z } from "zod";
 import { type AiCheck, ClaudeError, type ClaudePort, type StepResult } from "../claude/client.ts";
-import { editRequest, type StepRequest, textsRequest, understandRequest } from "../claude/prompts.ts";
-import { draftSchema, editSchema, textsSchema, toEditOutcome } from "../claude/schemas.ts";
+import {
+  designRequest,
+  editRequest,
+  type StepRequest,
+  textsRequest,
+  understandRequest,
+} from "../claude/prompts.ts";
+import {
+  designSchema,
+  draftSchema,
+  editSchema,
+  textsSchema,
+  toDesignOutcome,
+  toEditOutcome,
+} from "../claude/schemas.ts";
 import type { BotConfig, ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
 
@@ -119,7 +132,7 @@ export async function checkGemini(opts: {
 }
 
 /**
- * The same three steps as Claude's, over Gemini's REST API. The instructions and the
+ * The same steps as Claude's, over Gemini's REST API. The instructions and the
  * schemas are the ones written for Claude: each step is one request whose answer is asked
  * for as JSON of the step's shape, and that answer is parsed here before anyone uses it.
  * The key travels in a header, never in the address, so it is in no error and no log.
@@ -127,22 +140,31 @@ export async function checkGemini(opts: {
 export function createGemini(opts: {
   apiKey: string;
   settings: BotConfig["gemini"];
+  design: Pick<BotConfig["design"], "timeoutMs">;
   fetch?: typeof fetch;
 }): ClaudePort {
   const { apiKey, settings } = opts;
   const send = opts.fetch ?? fetch;
-  const url = `${settings.baseUrl}/v1beta/models/${encodeURIComponent(settings.model)}:generateContent`;
+  /** The designer has a model and a time of its own. */
+  const modelOf = (step: ClaudeStep): string => (step === "design" ? settings.designModel : settings.model);
+  const settingOf = (step: ClaudeStep): string =>
+    step === "design" && settings.designModel !== settings.model
+      ? "RELSPOT_GEMINI_DESIGN_MODEL"
+      : "RELSPOT_GEMINI_MODEL";
 
   /** One request. A failure of the request itself is thrown; the reply is returned as it came. */
   async function ask(step: ClaudeStep, body: unknown, usage: StepUsage[]): Promise<Reply | undefined> {
     let response: Response;
     try {
-      response = await send(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(settings.timeoutMs),
-      });
+      response = await send(
+        `${settings.baseUrl}/v1beta/models/${encodeURIComponent(modelOf(step))}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(step === "design" ? opts.design.timeoutMs : settings.timeoutMs),
+        },
+      );
     } catch (error) {
       throw new ClaudeError("unavailable", `Gemini could not be reached (${step})`, usage, error);
     }
@@ -159,7 +181,7 @@ export function createGemini(opts: {
     if (status === 404) {
       throw new ClaudeError(
         "unavailable",
-        `Gemini has no model "${settings.model}" for this key (RELSPOT_GEMINI_MODEL) (${step})`,
+        `Gemini has no model "${modelOf(step)}" for this key (${settingOf(step)}) (${step})`,
         usage,
       );
     }
@@ -193,8 +215,8 @@ export function createGemini(opts: {
       const cached = used.cachedContentTokenCount ?? 0;
       usage.push({
         step,
-        model: settings.model,
-        servedModel: reply.modelVersion ?? settings.model,
+        model: modelOf(step),
+        servedModel: reply.modelVersion ?? modelOf(step),
         // Gemini counts what it read from a cache among the prompt's tokens, and its
         // thinking apart from the answer's.
         inputTokens: Math.max(0, (used.promptTokenCount ?? 0) - cached),
@@ -234,6 +256,10 @@ export function createGemini(opts: {
     async platformTexts(input) {
       const { output, usage } = await run("texts", textsRequest(input), textsSchema);
       return { output: output.texts, usage };
+    },
+    async design(input) {
+      const { output, usage } = await run("design", designRequest(input), designSchema);
+      return { output: toDesignOutcome(output), usage };
     },
   };
 }

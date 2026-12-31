@@ -233,8 +233,12 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_MODEL_TEXTS: "claude-haiku-5-5" });
     const asked = (): string[] => m.claude.calls.map((call) => call.path);
     await diagnose(m.env, m.opts);
-    // Each distinct model once.
-    expect(asked().sort()).toEqual(["/v1/models/claude-haiku-5-5", "/v1/models/claude-opus-5-6"]);
+    // Each distinct model once, the designer's among them.
+    expect(asked().sort()).toEqual([
+      "/v1/models/claude-fable-5-2",
+      "/v1/models/claude-haiku-5-5",
+      "/v1/models/claude-opus-5-6",
+    ]);
     // The key goes where the SDK puts it: which header that is, is the SDK's to say.
     const { authorization, "x-api-key": apiKey } = m.claude.calls[0]?.headers ?? {};
     expect([apiKey, authorization].join(" ")).toContain(CLAUDE_KEY);
@@ -254,6 +258,7 @@ describe("the doctor", () => {
     expect(unknown.detail).toContain("RELSPOT_MODEL_UNDERSTAND");
     expect(unknown.detail).toContain('"claude-haiku-5-5"');
     expect(unknown.detail).toContain("RELSPOT_MODEL_TEXTS");
+    expect(unknown.detail).toContain('"claude-fable-5-2" (RELSPOT_MODEL_DESIGN)');
 
     m.claude.unplug();
     const silent = named(await diagnose(m.env, m.opts), "claude");

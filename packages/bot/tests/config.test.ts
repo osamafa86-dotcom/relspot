@@ -109,6 +109,7 @@ describe("loadBotConfig", () => {
       aiName: "Gemini",
       gemini: {
         model: "gemini-flash-latest",
+        designModel: "gemini-flash-latest",
         timeoutMs: 120_000,
         baseUrl: "https://generativelanguage.googleapis.com",
       },
@@ -121,7 +122,12 @@ describe("loadBotConfig", () => {
         RELSPOT_GEMINI_TIMEOUT_MS: "300000",
         RELSPOT_GEMINI_BASE_URL: "http://127.0.0.1:9911/",
       }).gemini,
-    ).toEqual({ model: "gemini-pro-latest", timeoutMs: 300_000, baseUrl: "http://127.0.0.1:9911" });
+    ).toEqual({
+      model: "gemini-pro-latest",
+      designModel: "gemini-pro-latest",
+      timeoutMs: 300_000,
+      baseUrl: "http://127.0.0.1:9911",
+    });
 
     expect(bad({ RELSPOT_AI_PROVIDER: "gemini" })).toContain("GEMINI_API_KEY");
     expect(bad({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: "  " })).toContain("GEMINI_API_KEY");
