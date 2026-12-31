@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { MediaKind } from "@relspot/core";
 import Database from "better-sqlite3";
+import type { ChatDone } from "../claude/prompts.ts";
 import type { ClaudeStep } from "../config.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
@@ -224,6 +225,23 @@ function toUser(row: Row): UserRow {
   };
 }
 
+/** One turn of a conversation with the bot, as it is kept. */
+export interface TurnRow {
+  id: number;
+  chatId: number;
+  userId: number;
+  at: number;
+  /** A spoken message was written down by a program. */
+  heard: "text" | "voice";
+  said: string;
+  /** Empty when the bot's own message said it all. */
+  reply: string;
+  /** What the bot was asked to do in the turn, and what became of each. */
+  acts: ChatDone[];
+  /** What each request to the provider used. */
+  usage: StepUsage[];
+}
+
 /** Previews first, then the longest wait, then the lowest number. */
 const QUEUE_ORDER = "(state = 'preview_queued') DESC, queued_at ASC, id ASC";
 
@@ -242,6 +260,7 @@ export class StoreVersionError extends Error {
  */
 export class Store {
   readonly #db: Database.Database;
+  readonly #moveListeners = new Set<(jobId: number, state: JobState) => void>();
 
   /**
    * Opens the database file, creating it and its folder if needed. `":memory:"` keeps it in
@@ -431,7 +450,25 @@ export class Store {
         .run(id, e.now, current.state, to, e.actor, e.note ?? null, json(e.data));
       return true;
     });
-    return move.immediate();
+    const moved = move.immediate();
+    if (moved) {
+      for (const listener of [...this.#moveListeners]) {
+        try {
+          listener(id, to);
+        } catch {
+          // A listener's trouble is its own: the move is made and the others are told.
+        }
+      }
+    }
+    return moved;
+  }
+
+  /** Calls `listener` after every change of a job's state. Returns what stops it. */
+  onMove(listener: (jobId: number, state: JobState) => void): () => void {
+    this.#moveListeners.add(listener);
+    return () => {
+      this.#moveListeners.delete(listener);
+    };
   }
 
   /** Changes fields of a job without moving it. */
@@ -787,6 +824,49 @@ export class Store {
       cacheWriteTokens: row.cache_write_tokens as number,
       stopReason: row.stop_reason as string,
     }));
+  }
+
+  // ----- conversations
+
+  addTurn(turn: Omit<TurnRow, "id">): number {
+    const { lastInsertRowid } = this.#db
+      .prepare(
+        "INSERT INTO chat_turns (chat_id, user_id, at, heard, said, reply, acts, usage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        turn.chatId,
+        turn.userId,
+        turn.at,
+        turn.heard,
+        turn.said,
+        turn.reply,
+        JSON.stringify(turn.acts),
+        JSON.stringify(turn.usage),
+      );
+    return Number(lastInsertRowid);
+  }
+
+  /** The chat's last `limit` turns, oldest first. */
+  turns(chatId: number, limit: number): TurnRow[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM chat_turns WHERE chat_id = ? ORDER BY id DESC LIMIT ?")
+      .all(chatId, Math.max(0, limit)) as Row[];
+    return rows.reverse().map((row) => ({
+      id: row.id as number,
+      chatId: row.chat_id as number,
+      userId: row.user_id as number,
+      at: row.at as number,
+      heard: row.heard as TurnRow["heard"],
+      said: row.said as string,
+      reply: row.reply as string,
+      acts: JSON.parse(row.acts as string) as ChatDone[],
+      usage: JSON.parse(row.usage as string) as StepUsage[],
+    }));
+  }
+
+  /** Removes the turns before this time. Gives how many went. */
+  dropTurnsBefore(at: number): number {
+    return this.#db.prepare("DELETE FROM chat_turns WHERE at < ?").run(at).changes;
   }
 
   // ----- deliveries

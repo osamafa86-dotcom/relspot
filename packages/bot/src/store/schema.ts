@@ -1,5 +1,25 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+
+/**
+ * What version 4 added. The turns of the conversations with the bot: what a person said,
+ * what the bot answered and did, and what the provider used for it. A chat's last turns
+ * are what the bot remembers of it.
+ */
+const CHAT_TABLES = `
+CREATE TABLE IF NOT EXISTS chat_turns (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  at      INTEGER NOT NULL,
+  heard   TEXT NOT NULL CHECK (heard IN ('text', 'voice')),
+  said    TEXT NOT NULL,
+  reply   TEXT NOT NULL,
+  acts    TEXT NOT NULL,
+  usage   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_turns_by_chat ON chat_turns (chat_id, id);
+`;
 
 /**
  * What version 3 added. The team's saved templates: the database is where they live, and
@@ -34,6 +54,8 @@ export const MIGRATIONS: Record<number, string> = {
   1: "ALTER TABLE jobs ADD COLUMN archived_at INTEGER;",
   // Saved templates, and each job's own.
   2: TEMPLATE_TABLES,
+  // The conversations' turns.
+  3: CHAT_TABLES,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -150,4 +172,4 @@ CREATE TABLE IF NOT EXISTS chat_state (
   kind    TEXT NOT NULL,
   job_id  INTEGER NOT NULL
 );
-${TEMPLATE_TABLES}`;
+${TEMPLATE_TABLES}${CHAT_TABLES}`;

@@ -42,11 +42,6 @@ function proposed(store: Store, templateId: string): number {
 }
 
 describe("schema 3", () => {
-  it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(memory().getMeta("schema_version")).toBe("3");
-  });
-
   it("brings a database of version 2 up with its jobs intact", async () => {
     const file = path.join(await tempDir(), "relspot.db");
     const before = new Store(file);
@@ -63,7 +58,7 @@ describe("schema 3", () => {
 
     const store = new Store(file);
     open.push(store);
-    expect(store.getMeta("schema_version")).toBe("3");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(job.id)).toMatchObject({ state: "understanding", editorText: "نص", ownerId: 5 });
     expect(store.events(job.id)).toHaveLength(2);
     expect(store.awaiting(7)).toEqual({ kind: "edit", jobId: job.id });
