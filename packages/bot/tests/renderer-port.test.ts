@@ -59,7 +59,14 @@ describe("the local renderer", () => {
   it("inspects a picture: its size and a snapshot inside the job folder", async () => {
     const dir = await jobFolder();
     const [seen] = await r.inspect(dir, media);
-    expect(seen).toEqual({ id: "m1", ok: true, width: 1280, height: 853, snapshot: "work/snap-m1.jpg" });
+    expect(seen).toEqual({
+      id: "m1",
+      ok: true,
+      kind: "image",
+      width: 1280,
+      height: 853,
+      snapshot: "work/snap-m1.jpg",
+    });
     const snapshot = await sharp(path.join(dir, "work/snap-m1.jpg")).metadata();
     expect(snapshot).toMatchObject({ width: 1280, height: 853, format: "jpeg" });
   });
@@ -121,7 +128,7 @@ describe("the fake renderer", () => {
       { id: "m3", kind: "image", file: "gone.jpg" },
     ]);
     expect(seen).toEqual([
-      { id: "m1", ok: true, width: 1280, height: 853, snapshot: "work/snap-m1.jpg" },
+      { id: "m1", ok: true, kind: "image", width: 1280, height: 853, snapshot: "work/snap-m1.jpg" },
       { id: "m2", ok: false, code: "corrupt", message: expect.any(String) },
       { id: "m3", ok: false, code: "missing", message: expect.any(String) },
     ]);
