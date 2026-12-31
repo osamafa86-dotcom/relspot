@@ -18,7 +18,7 @@
       "defaultFit": "contain-blur"
     }
   ],
-  "motion": { "inSec": 0.5, "outSec": 0.3 },
+  "motion": { "inSec": 0.5, "outSec": 0 },
   "example": {
     "fields": {
       "caption": "Görselin altına eklenen kısa bir açıklama satırı"

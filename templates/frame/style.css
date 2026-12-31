@@ -65,3 +65,56 @@ body {
   line-height: 1.25;
   text-wrap: balance;
 }
+
+/* ---------------------------------------------------------------------------------------
+   Over a clip. The clip is shown whole from its first frame and the strip's ground is
+   there with it; the logo fades in, the red rule grows from its middle, and the line
+   comes up into place. Nothing leaves at the end.
+   --------------------------------------------------------------------------------------- */
+
+:root {
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-motion="full"] .logo {
+  animation: frame-fade 0.3s linear both;
+}
+
+/* The rule moves apart from the line it stands by: a bar of its own, drawn over the border's place. */
+html[data-motion="full"] .caption {
+  position: relative;
+  border-inline-start-color: transparent;
+}
+
+html[data-motion="full"] .caption::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -4px;
+  width: 4px;
+  background: var(--brand-accent);
+  animation: frame-rule 0.3s var(--ease) 0.1s both;
+}
+
+html[data-motion="full"] .words {
+  animation: frame-rise 0.3s var(--ease) 0.2s both;
+}
+
+@keyframes frame-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes frame-rule {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes frame-rise {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
