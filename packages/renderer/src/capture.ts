@@ -14,6 +14,9 @@ import { assertSound, buildPageData, type RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
 import { type FramePlan, frameTime, planFrames } from "./timeline.ts";
 
+/** Why a disk refuses one more name for a file: too many already, or it gives none at all. */
+const NO_LINK = new Set(["EMLINK", "EXDEV", "EPERM", "ENOTSUP", "ENOSYS"]);
+
 export interface OverlayFrames {
   /** Folder of f-000000.png … one file per frame; a frame that repeats another is a hard link to it. */
   dir: string;
@@ -218,6 +221,9 @@ export async function captureOverlay(
         stopIfCancelled();
         pages.push(...(await Promise.all(Array.from({ length: others }, () => open(browser)))));
 
+        // The folder is this render's alone: what an earlier one left in it would be
+        // written through, a frame's old names with it.
+        await rm(input.dir, { recursive: true, force: true });
         await mkdir(input.dir, { recursive: true });
         const blur = new Array<number>(plan.frames).fill(0);
         let size: { width: number; height: number } | undefined;
@@ -257,13 +263,21 @@ export async function captureOverlay(
         for (const end of ended) if (end.status === "rejected") throw end.reason;
         if (!size) throw new TemplatePageError(`template "${id}" drew no frame`);
 
+        // A file takes only so many names, and some disks take none: then a copy is
+        // written, and the names after it are the copy's.
+        const named = new Map<number, string>();
         for (let frame = 0; frame < plan.frames; frame++) {
           const shown = plan.shows[frame] as number;
           if (shown === frame) continue;
           blur[frame] = blur[shown] as number;
-          const from = path.join(input.dir, frameFile(shown));
+          const from = named.get(shown) ?? path.join(input.dir, frameFile(shown));
           const to = path.join(input.dir, frameFile(frame));
-          await link(from, to).catch(() => copyFile(from, to));
+          await link(from, to).catch(async (error: unknown) => {
+            const code = (error as NodeJS.ErrnoException).code ?? "";
+            if (!NO_LINK.has(code)) throw error;
+            await copyFile(from, to);
+            named.set(shown, to);
+          });
         }
 
         return {

@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Piece } from "@relspot/core";
 import sharp from "sharp";
@@ -8,6 +8,7 @@ import { captureOverlay, type OverlayFrames } from "../src/capture.ts";
 import type { PreparedVideo } from "../src/media.ts";
 import { OverflowError, type RenderDeps, renderImage } from "../src/render-image.ts";
 import { makeDeps } from "./helpers/deps.ts";
+import { repoTemplates } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const fps = { num: 30, den: 1 };
@@ -138,6 +139,55 @@ describe("the design layer of a clip", () => {
     expect(half.slot).toMatchObject({ x: 0, y: 0, width: 540, height: 270 });
     expect(Math.abs((half.blur[105] ?? 0) - 5)).toBeLessThan(1);
   });
+
+  it("draws into a folder that a killed render left behind as into an empty one", async () => {
+    // The news design rests more than once in thirteen seconds: each rest is one picture
+    // under many names, and an old folder's names must not be written through.
+    const withNews = await makeDeps({ extraRoots: [repoTemplates] });
+    const template = withNews.catalog.get("news");
+    if (!template) throw new Error("the news template is missing");
+    const clip: PreparedVideo = { ...video, durationSec: 13 };
+    const input = {
+      template,
+      piece: {
+        id: "p1",
+        templateId: "news",
+        sizes: ["1:1" as const],
+        fields: { category: "World", headline: "Headline", highlight: "Highlight" },
+        media: { main: [{ mediaId: "m1" }] },
+      },
+      size: "1:1" as const,
+      media: [clip],
+      video: clip,
+      scale: 0.5,
+      fps,
+      workers: 3,
+      urgent: false,
+    };
+    // What a render leaves when its process is killed: every frame a name of one old picture.
+    const dir = path.join(await tempDir("relspot-capture-"), "frames");
+    await mkdir(dir);
+    await copyFile(path.join(whole.dir, name(0)), path.join(dir, name(0)));
+    for (let frame = 1; frame < 500; frame++)
+      await link(path.join(dir, name(0)), path.join(dir, name(frame)));
+
+    const { plan } = await captureOverlay(withNews, { ...input, dir });
+    expect(plan.frames).toBe(390);
+    expect(plan.drawn.length).toBeGreaterThan(100);
+    expect(await readdir(dir)).toHaveLength(390);
+    // Every frame is the picture it shows, and none is the old one, which was twice as wide.
+    const inodes = await Promise.all(
+      Array.from({ length: 390 }, async (_, frame) => (await stat(path.join(dir, name(frame)))).ino),
+    );
+    expect(inodes.filter((inode, frame) => inode !== inodes[plan.shows[frame] as number])).toEqual([]);
+    expect(new Set(inodes).size).toBe(plan.drawn.length);
+    const widths = await Promise.all(
+      Array.from({ length: 390 }, async (_, frame) =>
+        (await readFile(path.join(dir, name(frame)))).readUInt32BE(16),
+      ),
+    );
+    expect(new Set(widths)).toEqual(new Set([540]));
+  }, 120_000);
 
   it("stops when the render is cancelled, and leaves no page open", async () => {
     const stop = new AbortController();

@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { type Piece, SIZES, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
@@ -86,8 +86,20 @@ export async function renderVideo(
     beforeStart: stopIfCancelled,
   };
 
-  const dir = path.join(input.jobDir, "work", `frames-${slug(input)}`);
+  // A folder of its own for each render: one that is being stopped clears its own away,
+  // never its successor's. What a render that was killed left behind is cleared first.
+  const work = path.join(input.jobDir, "work");
+  const prefix = `frames-${slug(input)}`;
+  let dir: string | undefined;
   const render = async (): Promise<Awaited<ReturnType<typeof renderVideo>>> => {
+    await mkdir(work, { recursive: true });
+    for (const left of await readdir(work)) {
+      if (left === prefix || left.startsWith(`${prefix}-`)) {
+        await rm(path.join(work, left), { recursive: true, force: true });
+      }
+    }
+    const own = await mkdtemp(path.join(work, `${prefix}-`));
+    dir = own;
     let scale = final ? 1 : settings.previewScale;
     if (final && settings.scale > 1) {
       // Whether the footage has the pixels for the larger size depends on its place in the page.
@@ -98,7 +110,7 @@ export async function renderVideo(
       ...common,
       scale,
       fps: outputFps(video.fps, final ? settings.maxFps : settings.previewMaxFps),
-      dir,
+      dir: own,
       workers: settings.captureWorkers,
       ...(input.signal ? { signal: input.signal } : {}),
       onFrame: (done, total) => tell((0.4 * done) / total),
@@ -143,7 +155,7 @@ export async function renderVideo(
       ...(input.signal ? { signal: input.signal } : {}),
     });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
 

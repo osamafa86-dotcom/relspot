@@ -79,6 +79,20 @@ describe("one clip at one size", () => {
     expect(await readdir(path.join(dir, "work")).catch(() => [])).toEqual([]);
   });
 
+  it("clears away the frames a killed render of the same piece and size left behind", async () => {
+    const dir = await makeJob(job([moving()]), { clip: { seconds: 1 } });
+    const work = path.join(dir, "work");
+    for (const left of ["frames-p1-1x1-final", "frames-p1-1x1-final-Ab3dEf"]) {
+      await mkdir(path.join(work, left), { recursive: true });
+      await writeFile(path.join(work, left, "f-000000.png"), "old");
+    }
+    // Another piece's frames, and another quality's, are not this render's to remove.
+    await mkdir(path.join(work, "frames-p10-1x1-final-Zz9"), { recursive: true });
+    await mkdir(path.join(work, "frames-p1-1x1-preview-Zz9"), { recursive: true });
+    await one(dir);
+    expect((await readdir(work)).sort()).toEqual(["frames-p1-1x1-preview-Zz9", "frames-p10-1x1-final-Zz9"]);
+  });
+
   it("writes twice the size when it is set to and the footage has the pixels", async () => {
     const big = { ...deps, config: { ...deps.config, video: { ...deps.config.video, scale: 2 as const } } };
     const dir = await makeJob(job([moving()]), { clip: { width: 3840, height: 2160, seconds: 1 } });
