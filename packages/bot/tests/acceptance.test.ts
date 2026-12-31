@@ -186,6 +186,52 @@ describe("a request of text alone, with the real renderer and the repository's t
     expect(t.store.getJob(1)?.state).toBe("delivered");
     expect(await shapes(documents(t))).toEqual(["jpeg 2160x3840", "jpeg 2160x2160"]);
   });
+
+  it("is drawn in the template for text alone in every size", { timeout: 180_000 }, async () => {
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    onTestFinished(() => renderer.close());
+    const t = await makeApp({ port: renderer, env: { RELSPOT_DEFAULT_SIZES: "9:16,4:5,1:1,16:9" } });
+    t.tg.open(t.editor);
+    t.claude.reply("understand", {
+      outcome: "proposal",
+      question: null,
+      language: "ar",
+      templateId: "text",
+      sizes: [],
+      fields: [
+        { key: "label", value: "عاجل" },
+        { key: "headline", value: "افتتاح خط المترو الجديد بين وسط المدينة والمطار" },
+        { key: "body", value: "يبلغ طول الخط 24 كيلومترًا ويضم 14 محطة." },
+        { key: "source", value: "المصدر: بلدية المدينة" },
+      ],
+      slideFields: [],
+      placements: [],
+    });
+    expect(await t.app.engine.fromText(t.editor.id, t.editor.id, NEWS)).toBe(1);
+    await t.app.settled();
+    const card = last(t);
+    expect(card.text).toContain("«نص»");
+
+    await t.tg.press(t.editor, card, B.go);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", failure: null });
+    expect(await shapes(pictures(t, t.editor))).toEqual([
+      "jpeg 1080x1920",
+      "jpeg 1080x1350",
+      "jpeg 1080x1080",
+      "jpeg 1920x1080",
+    ]);
+
+    await t.tg.press(t.editor, last(t), B.approve);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("delivered");
+    expect(await shapes(documents(t))).toEqual([
+      "jpeg 2160x3840",
+      "jpeg 2160x2700",
+      "jpeg 2160x2160",
+      "jpeg 3840x2160",
+    ]);
+  });
 });
 
 describe("a clip, with the real renderer and the repository's templates and brand", () => {

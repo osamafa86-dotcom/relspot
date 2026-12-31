@@ -25,7 +25,7 @@ async function readResult(dir: string, quality: "final" | "preview"): Promise<Jo
 }
 
 describe("the sample job", () => {
-  it("uses the three built-in templates, in Turkish and in Arabic, on the sample photo", async () => {
+  it("uses the three built-in templates that take a picture, in Turkish and in Arabic, on the sample photo", async () => {
     const job: JobSpec = parseJobSpec(JSON.parse(await readFile(path.join(sampleJob, "job.json"), "utf8")));
     expect(job.pieces.map((piece) => piece.templateId).sort()).toEqual(["frame", "news", "quote"]);
     expect(job.pieces.flatMap((piece) => piece.sizes)).toHaveLength(6);

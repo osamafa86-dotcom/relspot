@@ -43,8 +43,8 @@ describe("/templates", () => {
     await t.tg.text(t.editor, "/templates");
     const shown = t.tg.to(t.editor.id);
     const templates = t.renderer.templates();
-    expect(templates).toHaveLength(3);
-    expect(shown.map((m) => m.method)).toEqual(["sendMediaGroup", "sendMediaGroup", "sendMediaGroup"]);
+    expect(templates).toHaveLength(4);
+    expect(shown.map((m) => m.method)).toEqual(Array(4).fill("sendMediaGroup"));
     expect(t.tg.calls("sendMediaGroup")).toHaveLength(1);
     expect(shown.map((m) => m.files[0]?.path)).toEqual(templates.map((x) => x.previewFile));
     expect(shown.map((m) => m.caption)).toEqual(
@@ -56,9 +56,9 @@ describe("/templates", () => {
   it("is what the bot sends when it is asked for the templates in any other way", async () => {
     const t = await makeApp();
     t.tg.open(t.editor);
-    expect(await sendTemplates(t.app.bot.api, t.editor.id, t.renderer)).toBe(3);
+    expect(await sendTemplates(t.app.bot.api, t.editor.id, t.renderer)).toBe(4);
     const shown = t.tg.to(t.editor.id);
-    expect(shown.map((m) => m.method)).toEqual(["sendMediaGroup", "sendMediaGroup", "sendMediaGroup"]);
+    expect(shown.map((m) => m.method)).toEqual(Array(4).fill("sendMediaGroup"));
     expect(shown.map((m) => m.caption)).toEqual(
       t.renderer.templates().map((x) => `«${x.manifest.name}» — ${x.manifest.description}`),
     );
@@ -81,7 +81,11 @@ describe("/templates", () => {
     expect(picture).toMatchObject({ method: "sendPhoto" });
     expect(picture?.caption).toMatch(/^«خبر» — /);
     expect(others?.method).toBe("sendMessage");
-    expect(others?.text?.split("\n\n").map((line) => line.split(" — ")[0])).toEqual(["«إطار»", "«اقتباس»"]);
+    expect(others?.text?.split("\n\n").map((line) => line.split(" — ")[0])).toEqual([
+      "«إطار»",
+      "«اقتباس»",
+      "«نص»",
+    ]);
   });
 
   it("cuts a caption that is too long for Telegram", () => {

@@ -47,6 +47,8 @@ export interface ChatState {
     description: string;
     takes: string[];
     needsPicture: boolean;
+    /** False for a template with no place for a picture or a clip: it carries text alone. */
+    takesPicture: boolean;
     sizes: string[];
     /** Saved by the team, not shipped with the bot. */
     team: boolean;
@@ -239,6 +241,7 @@ export function chatState(
       description: cut(template.manifest.description, DESCRIPTION_SHOWN),
       takes: template.manifest.kinds,
       needsPicture: template.manifest.media.some((slot) => slot.min > 0),
+      takesPicture: template.manifest.media.length > 0,
       sizes: template.manifest.sizes,
       team: !template.builtin,
     })),

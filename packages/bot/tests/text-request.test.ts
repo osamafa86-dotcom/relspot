@@ -4,6 +4,9 @@ import { B, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import { documents, labels, last, ONE_SIZE } from "./helpers/flow.ts";
 
+const NEWS = `أقرّ مجلس البلدية اليوم خطة النقل الجديدة بعد جلسة استمرت ست ساعات.
+تتضمن الخطة افتتاح ثلاثة خطوط جديدة.`;
+
 const SAID = "قال رئيس البلدية: سنفتتح الخط الجديد هذا الشهر.";
 const quote: Draft = {
   outcome: "proposal",
@@ -66,6 +69,45 @@ describe("a request made of text alone", () => {
     await t.app.settled();
     expect(t.claude.inputs("understand")[0]?.pinnedTemplateId).toBe("quote");
     expect(t.store.getJob(1)).toMatchObject({ state: "proposed", draft: { templateId: "quote" } });
+  });
+
+  it("is made in the template for text alone, which draws it with no picture", async () => {
+    const t = await ready(ONE_SIZE);
+    expect(await t.app.engine.fromText(t.editor.id, t.editor.id, NEWS, "text")).toBe(1);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", draft: { templateId: "text" } });
+    expect(last(t).text).toContain("القالب المقترح: «نص»");
+    // The model was offered the template, with no media place in it.
+    const offered = t.claude.inputs("understand")[0]?.templates.find((manifest) => manifest.id === "text");
+    expect(offered).toMatchObject({ name: "نص", media: [] });
+
+    await t.tg.press(t.editor, last(t), B.go);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", failure: null });
+    expect(t.renderer.renders.at(-1)?.spec).toMatchObject({
+      media: [],
+      pieces: [{ id: "p1", templateId: "text", media: {}, sizes: ["1:1"] }],
+    });
+  });
+
+  it("is proposed in that template when the model chooses it for a news text", async () => {
+    const t = await ready();
+    t.claude.reply("understand", {
+      ...quote,
+      templateId: "text",
+      fields: [
+        { key: "label", value: "عاجل" },
+        { key: "headline", value: "مجلس البلدية يقرّ خطة النقل الجديدة" },
+        { key: "body", value: "تتضمن الخطة افتتاح ثلاثة خطوط جديدة." },
+      ],
+    });
+    expect(await t.app.engine.fromText(t.editor.id, t.editor.id, NEWS)).toBe(1);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", draft: { templateId: "text" } });
+    const card = last(t).text ?? "";
+    expect(card).toContain("القالب المقترح: «نص»");
+    expect(card).toContain("مجلس البلدية يقرّ خطة النقل الجديدة");
+    expect(card).toContain("تتضمن الخطة افتتاح ثلاثة خطوط جديدة.");
   });
 
   it("makes nothing of a blank text", async () => {

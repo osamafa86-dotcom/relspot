@@ -460,6 +460,35 @@ describe("template", () => {
     });
     expect(snapshot(t)).toBe(before);
   });
+
+  it("refuses the template for text alone for a request that has a picture or a clip", async () => {
+    const t = await requested({ env: ONE_SIZE });
+    const before = snapshot(t);
+    expect(await run(t, { do: "template", jobId: 1, templateId: "text" })).toMatchObject({
+      do: "template",
+      jobId: 1,
+      done: false,
+      result: 'Request #1 has a picture, and the template "text" has no place for one.',
+    });
+    expect(snapshot(t)).toBe(before);
+
+    const clipped = await requested({ env: ONE_SIZE, clip: true });
+    expect(await run(clipped, { do: "template", jobId: 1, templateId: "quote" })).toMatchObject({
+      done: false,
+      result: 'Request #1 has a clip, and the template "quote" has no place for one.',
+    });
+    expect(stateOf(clipped)).toBe("proposed");
+  });
+
+  it("makes a request of text alone again in the template for text alone", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    t.tg.open(t.editor);
+    await t.app.engine.fromText(t.editor.id, t.editor.id, "قول مأثور", "quote");
+    await t.app.settled();
+    expect(await run(t, { do: "template", jobId: 1, templateId: "text" })).toMatchObject({ done: true });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "proposed", draft: { templateId: "text" } });
+  });
 });
 
 describe("style", () => {
@@ -691,9 +720,9 @@ describe("templates", () => {
       do: "templates",
       jobId: null,
       done: true,
-      result: expect.stringMatching(/3 templates/),
+      result: expect.stringMatching(/4 templates/),
     });
-    expect(t.tg.to(t.editor.id)).toHaveLength(3);
+    expect(t.tg.to(t.editor.id)).toHaveLength(4);
   });
 
   it("is a refusal, not a throw, when Telegram will not take the message", async () => {
@@ -843,7 +872,7 @@ describe("a text-only request and the templates", () => {
     await t.app.engine.fromText(t.editor.id, t.editor.id, "قول مأثور", "quote");
     await t.app.settled();
     expect(await t.app.engine.showTemplates(1)).toBe(true);
-    expect(datas(last(t))).toEqual(["j:1:set:quote", "j:1:back"]);
+    expect(datas(last(t))).toEqual(["j:1:set:quote", "j:1:set:text", "j:1:back"]);
     expect(await t.app.engine.chooseTemplate(1, "news", t.editor.id)).toBe(false);
     expect(stateOf(t)).toBe("proposed");
   });

@@ -39,6 +39,7 @@ const USUAL_FIELDS: Record<string, FieldEntry[]> = {
     { key: "speaker", value: "رئيس البلدية" },
   ],
   frame: [],
+  text: [{ key: "headline", value: "افتتاح الخط الجديد" }],
 };
 
 export const usageEntry = (step: ClaudeStep): StepUsage => ({

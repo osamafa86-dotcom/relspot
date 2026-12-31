@@ -58,6 +58,39 @@ const typed = parseManifest({
 const withTyped = catalogOf([...builtinManifests(), typed]);
 const headlineOnly = [{ key: "headline", value: "عنوان" }];
 
+describe("the template for text alone", () => {
+  const headline = [{ key: "headline", value: "افتتاح الخط الجديد" }];
+
+  it("makes one piece, with no picture in it, of a request that has none", () => {
+    expect(buildJobSpec({ ...draft, templateId: "text", fields: headline }, [], catalog, defaults)).toEqual({
+      ok: true,
+      spec: {
+        version: 1,
+        media: [],
+        pieces: [
+          {
+            id: "p1",
+            templateId: "text",
+            lang: "ar",
+            fields: { headline: "افتتاح الخط الجديد" },
+            media: {},
+            sizes: ["9:16", "1:1"],
+          },
+        ],
+      },
+    });
+  });
+
+  it("has no place for a picture or a clip, and says so", () => {
+    expect(problems({ templateId: "text", fields: headline })).toEqual([
+      'template "text" has no place for a picture',
+    ]);
+    expect(problems({ templateId: "text", fields: headline }, [clip])).toEqual([
+      'template "text" has no place for a clip',
+    ]);
+  });
+});
+
 describe("buildJobSpec", () => {
   it("turns a draft for one picture into a job with one piece", () => {
     expect(buildJobSpec(draft, media, catalog, defaults)).toEqual({

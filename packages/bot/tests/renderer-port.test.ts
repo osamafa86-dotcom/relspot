@@ -50,7 +50,7 @@ describe("the local renderer", () => {
         .templates()
         .map((t) => t.manifest.id)
         .sort(),
-    ).toEqual(["frame", "news", "quote"]);
+    ).toEqual(["frame", "news", "quote", "text"]);
     expect(r.templates().every((t) => t.previewFile && existsSync(t.previewFile))).toBe(true);
     expect(r.templates().every((t) => t.builtin)).toBe(true);
     expect(r.imageScale).toBe(2);
@@ -107,14 +107,14 @@ describe("the local renderer", () => {
 });
 
 describe("the fake renderer", () => {
-  it("serves the same three templates", () => {
+  it("serves the same four templates", () => {
     const fake = new FakeRenderer();
     expect(
       fake
         .templates()
         .map((t) => t.manifest.id)
         .sort(),
-    ).toEqual(["frame", "news", "quote"]);
+    ).toEqual(["frame", "news", "quote", "text"]);
     expect(fake.templates().every((t) => t.previewFile && existsSync(t.previewFile))).toBe(true);
   });
 

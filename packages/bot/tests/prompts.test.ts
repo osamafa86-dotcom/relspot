@@ -251,8 +251,16 @@ describe("a request with clips", () => {
       frame: ["image", "video"],
       news: ["image", "video"],
       quote: ["image"],
+      text: ["image"],
     });
     expect(request.system).toMatch(/`takes`/);
+    // The template for text alone lists no media place, and the model is told what that means.
+    const places = JSON.parse(request.system.slice(request.system.indexOf("## The templates") + 18)) as {
+      id: string;
+      media: unknown[];
+    }[];
+    expect(places.filter((t) => t.media.length === 0).map((t) => t.id)).toEqual(["text"]);
+    expect(request.system).toMatch(/no media place carries no picture and no clip/);
   });
 
   it("tells an edit of clips the same", () => {

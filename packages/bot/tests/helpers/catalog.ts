@@ -17,10 +17,10 @@ export function repositoryTemplates(): TemplateInfo[] {
     });
 }
 
-/** The three built-in manifests, in the order the tests name them. */
+/** The four built-in manifests, in the order the tests name them. */
 export function builtinManifests(): TemplateManifest[] {
   const all = new Map(repositoryTemplates().map((t) => [t.manifest.id, t.manifest]));
-  return ["news", "quote", "frame"].map((id) => {
+  return ["news", "quote", "frame", "text"].map((id) => {
     const manifest = all.get(id);
     if (!manifest) throw new Error(`the repository has no template "${id}"`);
     return manifest;

@@ -277,11 +277,11 @@ describe("a saved template", () => {
       .to(t.editor.id)
       .slice(before)
       .map((message) => message.caption);
-    expect(captions).toHaveLength(4);
+    expect(captions).toHaveLength(5);
     expect(captions.at(-1)).toMatch(/^«بطاقة داكنة» — /);
     expect(captions.at(-1)).toContain(M.teamTemplate);
     expect(M.teamTemplate).toBe("قالب الفريق");
-    expect(captions.slice(0, 3).some((caption) => caption?.includes(M.teamTemplate))).toBe(false);
+    expect(captions.slice(0, 4).some((caption) => caption?.includes(M.teamTemplate))).toBe(false);
   });
 
   it("is offered to every request, and draws the one that takes it", async () => {

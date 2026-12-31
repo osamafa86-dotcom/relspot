@@ -3,6 +3,7 @@ import type { AppDeps } from "../app.ts";
 import type { ChatDone } from "../claude/prompts.ts";
 import type { ChatAction } from "../claude/schemas.ts";
 import { sendTemplates } from "../commands.ts";
+import { misfit } from "../draft.ts";
 import type { JobEngine, Said } from "../engine.ts";
 import type { Intake } from "../intake.ts";
 import type { JobRow } from "../store/store.ts";
@@ -305,9 +306,18 @@ async function carryOut(
       if (chosen === undefined) return no(`There is no template "${templateId}". ${templatesLine()}`);
       const ready = await settled(job);
       if (isRefusal(ready)) return ready;
-      if (store.listMedia(job.id).length === 0 && chosen.manifest.media.some((slot) => slot.min > 0)) {
+      const wrong = misfit(
+        chosen.manifest,
+        store.listMedia(job.id).map((item) => item.kind),
+      );
+      if (wrong === "needs_picture") {
         return no(
           `Request #${job.id} has no picture, and the template "${templateId}" cannot do without one.`,
+        );
+      }
+      if (wrong !== undefined) {
+        return no(
+          `Request #${job.id} has a ${wrong === "no_place_for_picture" ? "picture" : "clip"}, and the template "${templateId}" has no place for one.`,
         );
       }
       return (await engine.chooseTemplate(job.id, templateId, turn.by))

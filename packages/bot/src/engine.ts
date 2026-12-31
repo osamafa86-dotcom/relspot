@@ -60,7 +60,7 @@ import {
   STYLE_OF_REFERENCE,
   storedManifest,
 } from "./designing.ts";
-import { buildJobSpec, shownFields } from "./draft.ts";
+import { buildJobSpec, misfit, shownFields } from "./draft.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M } from "./messages.ts";
@@ -615,9 +615,10 @@ export class JobEngine {
     return true;
   }
 
-  /** A request of text alone can be made only in a template that needs no picture. */
+  /** Whether the template can carry the request: what `misfit` finds nothing against. */
   #suits(jobId: number, manifest: TemplateManifest): boolean {
-    return this.#deps.store.listMedia(jobId).length > 0 || manifest.media.every((slot) => slot.min === 0);
+    const kinds = this.#deps.store.listMedia(jobId).map((item) => item.kind);
+    return misfit(manifest, kinds) === undefined;
   }
 
   /** The editor chose the template: Claude fills that one. */

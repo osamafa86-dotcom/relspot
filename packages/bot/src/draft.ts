@@ -81,6 +81,21 @@ function describe(issue: PieceIssue, piece: Piece, manifest: TemplateManifest): 
 }
 
 /**
+ * Why a template cannot carry a request with these files, or undefined when it can: text
+ * alone needs a template that does without a picture, and every picture and clip needs a
+ * place that takes its kind.
+ */
+export function misfit(
+  manifest: TemplateManifest,
+  kinds: readonly MediaItem["kind"][],
+): "needs_picture" | "no_place_for_picture" | "no_place_for_clip" | undefined {
+  if (kinds.length === 0) return manifest.media.some((slot) => slot.min > 0) ? "needs_picture" : undefined;
+  const homeless = kinds.find((kind) => !manifest.media.some((slot) => slot.accepts.includes(kind)));
+  if (homeless === undefined) return undefined;
+  return homeless === "image" ? "no_place_for_picture" : "no_place_for_clip";
+}
+
+/**
  * Checks a draft against the template it chose and the pictures of the job, and turns it
  * into a job description. One piece per picture, in the order sent, all in the same template:
  * the first carries the draft's text, a later one its own text when the draft has some for

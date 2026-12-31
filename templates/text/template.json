@@ -1,0 +1,30 @@
+{
+  "id": "text",
+  "name": "نص",
+  "description": "بطاقة نصية بلا صورة على أرضية الهوية الداكنة: وسم صغير على شريط بلون الهوية، عنوان كبير، وتحته نص قصير ثم المصدر في الأسفل. اختره حين يصل الخبر أو الإعلان نصاً بلا صورة ولا مقطع، كخبر عاجل أو بيان أو تنويه. لا يأخذ صورة.",
+  "version": 1,
+  "kinds": ["image"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [
+    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 120 },
+    {
+      "key": "body",
+      "label": "النص",
+      "type": "text",
+      "required": false,
+      "maxChars": 320,
+      "multiline": true
+    },
+    { "key": "label", "label": "الوسم", "type": "text", "required": false, "maxChars": 24 },
+    { "key": "source", "label": "المصدر", "type": "text", "required": false, "maxChars": 60 }
+  ],
+  "media": [],
+  "example": {
+    "fields": {
+      "headline": "Belediye meclisi yeni ulaşım planını onayladı",
+      "body": "Plan kapsamında üç yeni hat açılacak ve seferler gece yarısına kadar sürecek.",
+      "label": "Son dakika",
+      "source": "Kaynak: Belediye basın bürosu"
+    }
+  }
+}

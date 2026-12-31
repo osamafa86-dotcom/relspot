@@ -109,7 +109,12 @@ describe("a request", () => {
         defaultSizes: ["9:16", "1:1"],
       },
     ]);
-    expect(t.claude.inputs("understand")[0]?.templates.map((m) => m.id)).toEqual(["frame", "news", "quote"]);
+    expect(t.claude.inputs("understand")[0]?.templates.map((m) => m.id)).toEqual([
+      "frame",
+      "news",
+      "quote",
+      "text",
+    ]);
     expect(t.renderer.calls).toEqual([{ method: "inspect", jobDir: jobDir(t.dataDir, 1), media: ["m1"] }]);
   });
 
@@ -525,13 +530,15 @@ describe("media that cannot be used", () => {
 });
 
 describe("[قالب آخر]", () => {
-  it("offers every template and a way back", async () => {
+  it("offers every template that can carry the request, and a way back", async () => {
     const t = await requested();
     expect(await t.tg.press(t.editor, t.card, B.otherTemplate)).toBeUndefined();
     const menu = last(t);
     expect(menu.id).toBe(t.card.id);
     expect(menu.text).toBe(M.chooseTemplate(1));
-    // Two to a row, and the way back on a row of its own.
+    // Two to a row, and the way back on a row of its own. The request has a picture, and the
+    // template for text alone has no place for one: it is not offered.
+    expect(t.renderer.templates().map((info) => info.manifest.id)).toContain("text");
     expect(menu.buttons.map((row) => row.length)).toEqual([2, 1, 1]);
     expect(menu.buttons.flat()).toEqual([
       { label: "إطار", data: "j:1:set:frame" },
@@ -544,6 +551,30 @@ describe("[قالب آخر]", () => {
     expect(await t.tg.press(t.editor, menu, B.back)).toBeUndefined();
     expect(last(t)).toMatchObject({ id: t.card.id, text: t.card.text, buttons: t.card.buttons });
     expect(t.claude.inputs("understand")).toHaveLength(1);
+  });
+
+  it("takes no template that has no place for the request's picture or clip", async () => {
+    const t = await requested();
+    await t.tg.press(t.editor, t.card, B.otherTemplate);
+    // A button that no menu shows: the choice is checked again when it is made.
+    expect(await t.tg.pressData(t.editor, last(t).id, "j:1:set:text")).toBe(M.stale);
+    expect(await t.app.engine.chooseTemplate(1, "text", t.editor.id)).toBe(false);
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+    expect(t.claude.inputs("understand")).toHaveLength(1);
+  });
+
+  it("offers a clip only the templates that take clips", async () => {
+    const t = await makeApp();
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", seconds: 13 });
+    await t.app.settled();
+    await t.tg.press(t.editor, last(t), B.otherTemplate);
+    expect(
+      last(t)
+        .buttons.flat()
+        .map((button) => button.data),
+    ).toEqual(["j:1:set:frame", "j:1:set:news", "j:1:back"]);
+    expect(await t.app.engine.chooseTemplate(1, "quote", t.editor.id)).toBe(false);
+    expect(t.store.getJob(1)?.state).toBe("proposed");
   });
 
   it("asks Claude again with the template the editor chose, and updates the proposal", async () => {
