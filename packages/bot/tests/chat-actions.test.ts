@@ -335,6 +335,24 @@ describe("approve", () => {
     expect(stateOf(t)).toBe("preview_ready");
   });
 
+  it("refuses a reply to a still whose preview an edit called off before it was whole", async () => {
+    const t = await requested({ env: ONE_SIZE, clip: true });
+    const clips = t.renderer.holdClips();
+    t.claude.reply("edit", withHeadline("عنوان آخر"));
+    await t.tg.press(t.editor, t.card, B.go);
+    await expect.poll(() => t.store.messagesOf(1, "still").length).toBe(1);
+    const [still] = t.store.messagesOf(1, "still");
+    await t.app.engine.requestEdit(1, "غيّر العنوان", t.editor.id);
+    clips.release();
+    await t.app.settled();
+    expect(stateOf(t)).toBe("preview_ready");
+    expect(await run(t, { do: "approve", jobId: 1 }, { repliedTo: still?.messageId ?? 0 })).toMatchObject({
+      done: false,
+      result: expect.stringMatching(/replied to an older preview/),
+    });
+    expect(stateOf(t)).toBe("preview_ready");
+  });
+
   it("refuses a reply to an older preview, which the button under it refuses too", async () => {
     const t = await previewed({ env: ONE_SIZE });
     const older = t.store.messagesOf(1, "preview").map((message) => message.messageId);

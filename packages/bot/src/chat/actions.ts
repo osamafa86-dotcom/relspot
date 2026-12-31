@@ -351,7 +351,9 @@ async function carryOut(
       // Messages are numbered chat by chat: a request of a group has none of a private chat's.
       const answered =
         job.chatId === turn.chatId
-          ? store.messagesOf(job.id, "preview").find((message) => message.messageId === turn.repliedTo)
+          ? [...store.messagesOf(job.id, "preview"), ...store.messagesOf(job.id, "still")].find(
+              (message) => message.messageId === turn.repliedTo,
+            )
           : undefined;
       if (answered !== undefined && answered.rev !== rev) {
         return no(

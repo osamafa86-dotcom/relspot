@@ -11,9 +11,11 @@ import {
 } from "@relspot/core";
 import {
   JobCancelledError,
+  type JobOutput,
   type JobResult,
   type Quality,
   type JobFailure as RenderFailure,
+  type RenderProgress,
 } from "@relspot/renderer";
 import { type Api, GrammyError, HttpError, InlineKeyboard } from "grammy";
 import type { AppDeps } from "./app.ts";
@@ -41,7 +43,7 @@ import type {
   UnderstandInput,
 } from "./claude/prompts.ts";
 import { type Draft, draftSchema } from "./claude/schemas.ts";
-import { finalFileName, StatusMessage, sendFinal, sendPost, sendPreview } from "./delivery.ts";
+import { finalFileName, StatusMessage, sendFinal, sendPost, sendPreview, sendStills } from "./delivery.ts";
 import {
   checkDesign,
   type DesignFile,
@@ -2042,14 +2044,21 @@ export class JobEngine {
       );
     }
 
+    const meanwhile = this.#whileRendering(job, signal);
     let result: JobResult;
+    let stills: number[];
     try {
       await this.#ready(job);
-      result = await renderer.render(jobDir(config.dataDir, job.id), "preview", {
-        signal,
-        maxFileBytes: this.#sendable().bytes,
-      });
+      result = await this.#timed(job, "preview", () =>
+        renderer.render(jobDir(config.dataDir, job.id), "preview", {
+          signal,
+          maxFileBytes: this.#sendable().bytes,
+          onProgress: meanwhile.onProgress,
+        }),
+      );
+      stills = await meanwhile.end();
     } catch (error) {
+      await meanwhile.end();
       // Called off by an edit or a cancellation, which have already said so.
       if (error instanceof JobCancelledError || signal.aborted) return;
       log.error("a job failed", { jobId: job.id, stage: "preview", code: "internal", error });
@@ -2067,7 +2076,7 @@ export class JobEngine {
     const fresh = this.#current(job.id, rev);
     if (fresh === undefined || signal.aborted) return;
     try {
-      if (result.ok) await this.#deliverPreview(fresh, result, signal);
+      if (result.ok) await this.#deliverPreview(fresh, result, stills, signal);
       else await this.#previewFailed(fresh, result.failures);
     } catch (error) {
       // Telegram did not take it. If it takes the news of that, the editor can try again;
@@ -2080,6 +2089,97 @@ export class JobEngine {
         failed("telegram", error instanceof Error ? error.message : String(error)),
       );
     }
+  }
+
+  /** Runs a render and leaves one line in the log: how long it took, and what each clip did. */
+  async #timed(job: JobRow, quality: Quality, render: () => Promise<JobResult>): Promise<JobResult> {
+    const { clock, log } = this.#deps;
+    const started = clock.now();
+    const result = await render();
+    log.info("a render ended", {
+      jobId: job.id,
+      quality,
+      ok: result.ok,
+      seconds: Math.round((clock.now() - started) / 100) / 10,
+      clips: result.outputs
+        .filter((output) => output.kind === "video")
+        .map(({ size, durationSec, took }) => ({ size, durationSec, ...took })),
+    });
+    return result;
+  }
+
+  /**
+   * What the chat sees while the preview of a clip is made: the stills as soon as they are
+   * written, for the design can be judged by them and changed, and on the job's card how far
+   * the clip has come. `end` waits for what is on its way and gives the stills' messages:
+   * none when they did not arrive, and then they go with the rest of the preview.
+   */
+  #whileRendering(
+    job: JobRow,
+    signal: AbortSignal,
+  ): { onProgress: (progress: RenderProgress) => void; end: () => Promise<number[]> } {
+    const { store, clock, api, config, log } = this.#deps;
+    const { buttons } = renderingCard(job.id, "");
+    const status = new StatusMessage(
+      api,
+      store,
+      clock,
+      { ...job, statusMessageId: store.getJob(job.id)?.receiptMessageId ?? null },
+      {
+        onlyEdit: true,
+        ...(buttons === undefined ? {} : { buttons }),
+        onError: (error) => log.warn("the status could not be updated", { jobId: job.id, error }),
+      },
+    );
+    // Whoever called the render off writes on the card: nothing late may cover that.
+    signal.addEventListener("abort", () => void status.stop(), { once: true });
+    // Asked of the store each time. A second try, or a new process, renders this revision again,
+    // and its stills are not sent twice; a group that got a new number has none of them.
+    const shown = (): number[] =>
+      store
+        .messagesOf(job.id, "still")
+        .filter((message) => message.rev === job.specRev)
+        .map((message) => message.messageId);
+    let sending: Promise<void> | undefined;
+    // Pictures alone are done in a moment; a clip is worth telling of.
+    let clip: { part: number; clip?: number; clips?: number } | undefined;
+    const tell = (): void => {
+      if (clip === undefined || signal.aborted) return;
+      const { part, ...which } = clip;
+      void status.set(M.previewProgress(job.id, part, { shown: shown().length > 0, ...which }));
+    };
+    let pictures = 0;
+    const send = async (stills: JobOutput[]): Promise<void> => {
+      try {
+        const ids = await sendStills(api, job, stills, { dir: jobDir(config.dataDir, job.id) });
+        if (signal.aborted || this.#current(job.id, job.specRev) === undefined) {
+          await this.#retract(job, ids);
+          return;
+        }
+        for (const id of ids) store.linkMessage(job.chatId, id, job.id, "still", job.specRev);
+        tell();
+      } catch (error) {
+        log.warn("the stills could not be sent ahead of the clip", { jobId: job.id, error });
+      }
+    };
+    return {
+      onProgress: ({ done, total, part, stills }) => {
+        if (signal.aborted) return;
+        if (stills !== undefined) {
+          pictures = stills.length;
+          if (shown().length === 0) sending ??= send(stills);
+        }
+        if (part === undefined || pictures === 0) return;
+        const clips = total - pictures;
+        clip = { part, ...(clips > 1 ? { clip: Math.min(done - pictures + 1, clips), clips } : {}) };
+        tell();
+      },
+      end: async () => {
+        await status.stop();
+        await sending;
+        return shown();
+      },
+    };
   }
 
   /** What Telegram lets this bot send in one file, less a megabyte for what travels with it. */
@@ -2132,7 +2232,13 @@ export class JobEngine {
     return job?.state === "previewing" && job.specRev === rev ? job : undefined;
   }
 
-  async #deliverPreview(job: JobRow, result: JobResult, signal: AbortSignal): Promise<void> {
+  /** `stills` are the messages of its pictures that were sent while its clip was made. */
+  async #deliverPreview(
+    job: JobRow,
+    result: JobResult,
+    stills: number[],
+    signal: AbortSignal,
+  ): Promise<void> {
     const { store, clock, api, config, log } = this.#deps;
     const lowRes = !result.outputs.some((output) => output.lowResolution)
       ? "none"
@@ -2147,6 +2253,7 @@ export class JobEngine {
     const ids = await sendPreview(api, job, result, {
       dir: jobDir(config.dataDir, job.id),
       lowRes,
+      shown: stills.length > 0,
       ...(said.length === 0 ? {} : { note: said.join("\n") }),
     });
     // Nothing is awaited between this look at the job and its move: it cannot leave in between.
@@ -2168,7 +2275,9 @@ export class JobEngine {
       await this.#redraw(job.id);
       return;
     }
-    for (const id of ids) store.linkMessage(job.chatId, id, job.id, "preview", job.specRev);
+    for (const id of [...stills, ...ids]) {
+      store.linkMessage(job.chatId, id, job.id, "preview", job.specRev);
+    }
     await this.#measure(job.id);
     await this.#disarmPreviews(job.id, job.specRev);
     // The card has said its last. It stays as the record of what this preview shows.
@@ -2959,11 +3068,13 @@ export class JobEngine {
     let result: JobResult;
     try {
       await this.#ready(job);
-      result = await renderer.render(jobDir(config.dataDir, job.id), "final", {
-        signal,
-        maxFileBytes: this.#sendable().bytes,
-        onProgress: ({ done, total, part }) => void status.set(M.finalProgress(job.id, done, total, part)),
-      });
+      result = await this.#timed(job, "final", () =>
+        renderer.render(jobDir(config.dataDir, job.id), "final", {
+          signal,
+          maxFileBytes: this.#sendable().bytes,
+          onProgress: ({ done, total, part }) => void status.set(M.finalProgress(job.id, done, total, part)),
+        }),
+      );
     } catch (error) {
       await status.stop();
       // Called off by a cancellation, which has already said so.

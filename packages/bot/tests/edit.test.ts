@@ -426,7 +426,7 @@ describe("an edit of a clip's preview", () => {
     expect(t.store.messagesOf(1, "preview").filter((m) => m.rev === 2)).toHaveLength(3);
   });
 
-  it("takes the whole old preview back when the edit came while its clip was uploading", async () => {
+  it("takes the old clip back when the edit came while it was uploading; its still was shown before", async () => {
     const t = await requested({
       env: ONE_SIZE,
       clip: true,
@@ -441,8 +441,9 @@ describe("an edit of a clip's preview", () => {
     await t.app.settled();
 
     const shown = t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto" || m.method === "sendVideo");
-    expect(shown.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
+    expect(shown.map((m) => m.method)).toEqual(["sendPhoto", "sendPhoto", "sendVideo"]);
     expect(t.store.messagesOf(1, "preview").every((m) => m.rev === 2)).toBe(true);
+    expect(t.store.messagesOf(1, "still")).toEqual([{ messageId: shown[0]?.id, rev: 1 }]);
     expect(datas(last(t))).toEqual(["j:1:ok:2", "j:1:edit", "j:1:tpl", "j:1:style"]);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2 });
   });

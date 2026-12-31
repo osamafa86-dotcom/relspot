@@ -428,6 +428,24 @@ export const M = {
 
   // ----- the preview and edits
   previewWorking: (jobId: number): string => `الطلب #${jobId} · أجهّز المعاينة…`,
+  /**
+   * While the moving preview of a clip is made, `part` from 0 to 1. `shown`: the design's
+   * stills are in the chat already, below this. `clip` of `clips` when there are several.
+   */
+  previewProgress: (
+    jobId: number,
+    part: number,
+    at: { shown: boolean; clip?: number; clips?: number },
+  ): string => {
+    const which = at.clip === undefined || at.clips === undefined ? "" : ` ${at.clip}/${at.clips}`;
+    const far = `${Math.floor(Math.min(1, Math.max(0, part)) * 100)}٪`;
+    return at.shown
+      ? [
+          `الطلب #${jobId} · التصميم جاهز بالأسفل، وأجهّز الفيديو${which} · ${far}`,
+          "تريد تعديلًا؟ اكتبه الآن ردًّا على الصورة، دون انتظار الفيديو.",
+        ].join("\n")
+      : `الطلب #${jobId} · أجهّز الفيديو${which} · ${far}`;
+  },
   /** `ahead` counts the jobs that will be rendered before this one. */
   previewQueued: (jobId: number, ahead: number): string =>
     ahead > 0

@@ -15,19 +15,61 @@ const ALBUM = 10;
 const chunks = <T>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
+/** The names of a job's pictures: the size, and the slide when it has several. */
+function labelsOf(outputs: JobOutput[]): (pieceId: string, size: string) => string {
+  const pieces = [...new Set(outputs.map((output) => output.pieceId))];
+  return (pieceId, size) => M.pictureLabel(size, pieces.length > 1 ? pieces.indexOf(pieceId) + 1 : undefined);
+}
+
+/**
+ * Sends the pictures of a preview as albums of up to ten, one alone as a photo. Under each
+ * stands its size. Gives the ids of the messages sent.
+ */
+export async function sendStills(
+  api: Api,
+  job: JobRow,
+  stills: JobOutput[],
+  opts: { dir: string },
+): Promise<number[]> {
+  const label = labelsOf(stills);
+  const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
+  const ids: number[] = [];
+  for (const group of chunks(stills, ALBUM)) {
+    const [single] = group;
+    if (group.length === 1 && single !== undefined) {
+      const sent = await api.sendPhoto(job.chatId, picture(single.file), {
+        ...addressOf(job),
+        caption: label(single.pieceId, single.size),
+      });
+      ids.push(sent.message_id);
+      continue;
+    }
+    const sent = await api.sendMediaGroup(
+      job.chatId,
+      group.map((output) =>
+        InputMediaBuilder.photo(picture(output.file), { caption: label(output.pieceId, output.size) }),
+      ),
+      addressOf(job),
+    );
+    ids.push(...sent.map((message) => message.message_id));
+  }
+  return ids;
+}
+
 /**
  * Sends a job's preview pictures, in the order the renderer listed them (piece, then size).
  * One picture goes as a photo with the text and the buttons under it; several go as
  * albums of up to ten, followed by one message that carries the text and the buttons.
  * A clip is previewed as its stills, which go with the pictures, and as one small moving
- * clip, which follows them as a video; the message with the buttons comes last.
+ * clip, which follows them as a video; the message with the buttons comes last. `shown` says
+ * that the pictures are in the chat already, sent while the clip was made.
  * Gives the ids of the messages sent; the buttons are under the last one.
  */
 export async function sendPreview(
   api: Api,
   job: JobRow,
   result: JobResult,
-  opts: { dir: string; note?: string; lowRes: "none" | "photo" | "file" },
+  opts: { dir: string; note?: string; lowRes: "none" | "photo" | "file"; shown?: boolean },
 ): Promise<number[]> {
   const notes = [
     ...(opts.note === undefined ? [] : [opts.note]),
@@ -50,28 +92,7 @@ export async function sendPreview(
   }
 
   const pieces = [...new Set(result.outputs.map((output) => output.pieceId))];
-  const label = (pieceId: string, size: string): string =>
-    M.pictureLabel(size, pieces.length > 1 ? pieces.indexOf(pieceId) + 1 : undefined);
-  const ids: number[] = [];
-  for (const group of chunks(pictures, ALBUM)) {
-    const [single] = group;
-    if (group.length === 1 && single !== undefined) {
-      const sent = await api.sendPhoto(job.chatId, picture(single.file), {
-        ...addressOf(job),
-        caption: label(single.pieceId, single.size),
-      });
-      ids.push(sent.message_id);
-      continue;
-    }
-    const sent = await api.sendMediaGroup(
-      job.chatId,
-      group.map((output) =>
-        InputMediaBuilder.photo(picture(output.file), { caption: label(output.pieceId, output.size) }),
-      ),
-      addressOf(job),
-    );
-    ids.push(...sent.map((message) => message.message_id));
-  }
+  const ids = opts.shown === true ? [] : await sendStills(api, job, pictures, opts);
   for (const output of moving) {
     const sent = await api.sendVideo(job.chatId, picture(output.file), {
       ...addressOf(job),
@@ -141,7 +162,7 @@ const GROUP_STATUS_INTERVAL_MS = 4000;
  * A job's one status message, for progress that comes faster than Telegram lets a message
  * change: it is edited at most once a second (in a group every four), and of the texts that came in between only
  * the newest is shown. Progress is worth no failure: an edit Telegram refuses is reported
- * to `onError` and the work goes on.
+ * to `onError` and the work goes on. With `onlyEdit` it never writes a message of its own.
  */
 export class StatusMessage {
   #api: Api;
@@ -150,6 +171,7 @@ export class StatusMessage {
   #job: JobRow;
   #messageId: number | null;
   #buttons: InlineKeyboard | undefined;
+  #onlyEdit: boolean;
   #onError: ((error: unknown) => void) | undefined;
   #lastAt: number;
   #waiting: string | null = null;
@@ -162,7 +184,7 @@ export class StatusMessage {
     store: Store,
     clock: Clock,
     job: JobRow,
-    opts: { buttons?: InlineKeyboard; onError?: (error: unknown) => void } = {},
+    opts: { buttons?: InlineKeyboard; onlyEdit?: boolean; onError?: (error: unknown) => void } = {},
   ) {
     this.#api = api;
     this.#store = store;
@@ -170,6 +192,7 @@ export class StatusMessage {
     this.#job = job;
     this.#messageId = job.statusMessageId;
     this.#buttons = opts.buttons;
+    this.#onlyEdit = opts.onlyEdit ?? false;
     this.#onError = opts.onError;
     // Whoever made the message has only just written it.
     this.#lastAt = clock.now();
@@ -227,8 +250,10 @@ export class StatusMessage {
         // The group has a new number since, and nothing of what was written under the old one.
         if (movedTo(error) === undefined) throw error;
         this.#job = this.#store.getJob(this.#job.id) ?? this.#job;
+        this.#messageId = null;
       }
     }
+    if (this.#onlyEdit) return;
     const sent = await this.#api.sendMessage(this.#job.chatId, text, { ...addressOf(this.#job), ...extra });
     this.#messageId = sent.message_id;
     this.#store.patchJob(this.#job.id, { statusMessageId: sent.message_id }, this.#clock.now());

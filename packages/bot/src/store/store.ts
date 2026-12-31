@@ -136,7 +136,11 @@ export interface TeamTemplateRow {
   savedAt: number;
 }
 
-export type MessageRole = "receipt" | "question" | "preview" | "status" | "final";
+/**
+ * "still": a picture of a preview whose clip is still being made. It becomes part of the
+ * "preview" when that has arrived whole, which is when it can be approved.
+ */
+export type MessageRole = "receipt" | "question" | "still" | "preview" | "status" | "final";
 
 /** What one request to Claude used. Stored with the job it was made for. */
 export interface StepUsage {

@@ -89,11 +89,13 @@ export class FakeRenderer implements RendererPort {
   #clips = new Map<string, { durationSec: number; hasAudio: boolean }>();
   #limited = false;
   #failures: JobFailure[][] = [];
+  #clipsFail = false;
   #error: Error | null = null;
   #lowRes = false;
   #gate: Promise<void> | null = null;
   #waiting = 0;
   #heldWaiters: (() => void)[] = [];
+  #clipGate: Promise<void> | null = null;
 
   templates(): TemplateInfo[] {
     return this.#templates;
@@ -160,6 +162,11 @@ export class FakeRenderer implements RendererPort {
     for (let i = 0; i < times; i++) this.#failures.push(failures);
   }
 
+  /** The next preview of a clip writes its stills, and fails at the clip itself. */
+  failNextClip(): void {
+    this.#clipsFail = true;
+  }
+
   /** The next render rejects with this error. */
   throwNext(error: Error): void {
     this.#error = error;
@@ -179,6 +186,23 @@ export class FakeRenderer implements RendererPort {
     return {
       release: () => {
         this.#gate = null;
+        open();
+      },
+    };
+  }
+
+  /**
+   * Renders wait in the middle of their first clip until the returned gate is released: of a
+   * preview, the stills are written by then. `held` tells of these too.
+   */
+  holdClips(): { release(): void } {
+    let open: () => void = () => {};
+    this.#clipGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return {
+      release: () => {
+        this.#clipGate = null;
         open();
       },
     };
@@ -239,7 +263,7 @@ export class FakeRenderer implements RendererPort {
       ...(opts.maxFileBytes === undefined ? {} : { maxFileBytes: opts.maxFileBytes }),
     });
 
-    if (this.#gate) await this.#waitAtGate(opts.signal);
+    if (this.#gate) await this.#waitAt(this.#gate, opts.signal);
     if (opts.signal?.aborted) throw new JobCancelledError();
     if (this.#error) {
       const error = this.#error;
@@ -283,6 +307,7 @@ export class FakeRenderer implements RendererPort {
     const video = async (piece: JobSpec["pieces"][number], size: SizeId, clipId: string): Promise<void> => {
       const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.mp4`;
       opts.onProgress?.({ done, total, part: 0.5 });
+      if (this.#clipGate) await this.#waitAt(this.#clipGate, opts.signal);
       if (opts.signal?.aborted) throw new JobCancelledError();
       await copyFile(tinyClip, path.join(jobDir, file));
       const limited = final && this.#limited && opts.maxFileBytes !== undefined;
@@ -298,6 +323,7 @@ export class FakeRenderer implements RendererPort {
         ...(limited ? { limited: true } : {}),
       });
     };
+    const moving: { piece: JobSpec["pieces"][number]; clipId: string }[] = [];
     for (const piece of spec.pieces) {
       const manifest = manifests.get(piece.templateId);
       const issues = manifest ? validatePiece(piece, manifest, spec.media) : [];
@@ -345,13 +371,29 @@ export class FakeRenderer implements RendererPort {
         }
         opts.onProgress?.({ done: ++done, total });
       }
-      if (clipId !== undefined && !check) {
-        // The moving preview is of the first size. What stopped its still stops it too.
-        const first = piece.sizes[0];
-        if (first !== undefined && !failed(piece.id, first)) await video(piece, first, clipId);
-        opts.onProgress?.({ done: ++done, total });
+      if (clipId !== undefined && !check) moving.push({ piece, clipId });
+    }
+    const wanted = spec.pieces.reduce((n, piece) => n + piece.sizes.length, 0);
+    if (moving.length > 0 && outputs.length === wanted) {
+      opts.onProgress?.({ done, total, stills: [...outputs] });
+    }
+    for (const { piece, clipId } of moving) {
+      // The moving preview is of the first size. What stopped its still stops it too.
+      const first = piece.sizes[0];
+      if (first !== undefined && !failed(piece.id, first) && !this.#clipsFail) {
+        await video(piece, first, clipId);
+      }
+      opts.onProgress?.({ done: ++done, total });
+    }
+    if (moving.length > 0 && this.#clipsFail) {
+      this.#clipsFail = false;
+      for (const { piece } of moving) {
+        failures.push({ pieceId: piece.id, code: "internal", message: "the clip could not be made" });
       }
     }
+    // Like the real one: piece by piece, a piece's stills and then its clip.
+    const place = new Map(spec.pieces.map((piece, i) => [piece.id, i]));
+    outputs.sort((a, b) => (place.get(a.pieceId) ?? 0) - (place.get(b.pieceId) ?? 0));
     const result: JobResult = { ok: failures.length === 0, quality, outputs, failures };
     await writeFile(path.join(jobDir, outputRel, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
     return result;
@@ -361,9 +403,7 @@ export class FakeRenderer implements RendererPort {
     this.closed = true;
   }
 
-  async #waitAtGate(signal: AbortSignal | undefined): Promise<void> {
-    const gate = this.#gate;
-    if (!gate) return;
+  async #waitAt(gate: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
     this.#waiting++;
     for (const wake of this.#heldWaiters.splice(0)) wake();
     try {

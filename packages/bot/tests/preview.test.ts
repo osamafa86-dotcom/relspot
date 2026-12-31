@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseJobSpec } from "@relspot/core";
 import type { JobFailure } from "@relspot/renderer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
 import { makeApp } from "./helpers/app.ts";
@@ -15,6 +15,7 @@ import {
   ONE_SIZE,
   previewed,
   requested,
+  restarted,
   usualDraft,
   withHeadline,
 } from "./helpers/flow.ts";
@@ -423,6 +424,135 @@ describe("a preview of a clip", () => {
     expect(t.store.getJob(1)?.state).toBe("preview_ready");
     // The record above says that it is a video.
     expect(now(t, t.card).text?.split("\n")[0]).toBe("الطلب #1 · القالب: «خبر» · المقاسات: 1:1 · فيديو");
+  });
+
+  /** The request's preview is being made: its stills are in the chat, its clip is half way. */
+  async function halfWay(opts: Parameters<typeof requested>[0] = {}) {
+    const t = await requested({ env: ONE_SIZE, clip: true, ...opts });
+    const gate = t.renderer.holdClips();
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.renderer.held();
+    await vi.waitFor(() => expect(t.store.messagesOf(1, "still")).not.toEqual([]));
+    return { ...t, gate, still: last(t) };
+  }
+
+  it("shows the stills while the clip is still being made, and how far that has come", async () => {
+    const t = await halfWay();
+    expect(after(t).map((m) => m.method)).toEqual(["sendPhoto"]);
+    expect(t.still).toMatchObject({ caption: M.pictureLabel("1:1"), buttons: [] });
+    expect(t.store.getJob(1)?.state).toBe("previewing");
+    t.clock.advance(1000);
+    await vi.waitFor(() =>
+      expect(now(t, t.card)).toMatchObject({ text: M.previewProgress(1, 0.5, { shown: true }) }),
+    );
+    expect(M.previewProgress(1, 0.5, { shown: true })).toContain("50٪");
+    expect(datas(now(t, t.card))).toEqual(["j:1:cancel"]);
+
+    t.gate.release();
+    await t.app.settled();
+    // The still is not sent a second time, and it is of the preview that can now be approved.
+    const sent = after(t);
+    expect(sent.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo", "sendMessage"]);
+    expect(t.store.messagesOf(1, "preview").map((m) => m.messageId)).toEqual(sent.map((m) => m.id));
+    expect(t.store.messagesOf(1, "still")).toEqual([]);
+    expect(now(t, t.card).text?.split("\n")[0]).toBe("الطلب #1 · القالب: «خبر» · المقاسات: 1:1 · فيديو");
+    t.clock.advance(5000);
+    await t.app.settled();
+    expect(now(t, t.card).text).not.toContain("٪");
+  });
+
+  it("names the clip in hand when a request has several", async () => {
+    const t = await halfWay({ pictures: 2 });
+    t.clock.advance(1000);
+    await vi.waitFor(() =>
+      expect(now(t, t.card).text).toBe(M.previewProgress(1, 0.5, { shown: true, clip: 1, clips: 2 })),
+    );
+    expect(M.previewProgress(1, 0.5, { shown: true, clip: 1, clips: 2 })).toContain("1/2");
+    t.gate.release();
+    await t.app.settled();
+  });
+
+  it("takes an edit in reply to a still, without waiting for the clip", async () => {
+    const bigger = withHeadline("عنوان أقصر");
+    const t = await halfWay({ setup: (app) => app.claude.reply("edit", bigger) });
+    t.gate.release();
+    const again = t.renderer.holdClips();
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: t.still.id });
+    again.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 2, draft: bigger });
+    // What the editor answered stays where it is; the clip of the first draft never comes.
+    expect(now(t, t.still).id).toBe(t.still.id);
+    expect(after(t).filter((m) => m.method === "sendPhoto")).toHaveLength(2);
+    expect(after(t).filter((m) => m.method === "sendVideo")).toHaveLength(1);
+    expect(datas(last(t))).toContain("j:1:ok:2");
+  });
+
+  it("is cancelled while the clip is made: the card says so and nothing more arrives", async () => {
+    const t = await halfWay();
+    await t.tg.press(t.editor, now(t, t.card), B.cancel);
+    t.gate.release();
+    await t.app.settled();
+    t.clock.advance(5000);
+    await t.app.settled();
+    expect(after(t).map((m) => m.method)).toEqual(["sendPhoto"]);
+    expect(now(t, t.card)).toMatchObject({ text: M.cancelled(1), buttons: [] });
+  });
+
+  it("does not send the stills again when the clip failed and is tried once more", async () => {
+    const t = await requested({ env: ONE_SIZE, clip: true, setup: (app) => app.renderer.failNextClip() });
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.app.settled();
+    expect(now(t, t.card).text).toBe(M.failed.preview(1));
+    await t.tg.press(t.editor, now(t, t.card), B.retry);
+    await t.app.settled();
+    expect(after(t).map((m) => m.method)).toEqual(["sendPhoto", "sendVideo", "sendMessage"]);
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+  });
+
+  it("does not send them again after a restart in the middle of the clip", async () => {
+    const old = await halfWay();
+    const t = await restarted(old);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+    expect(t.tg.to(t.editor.id).filter((m) => m.method === "sendPhoto")).toHaveLength(1);
+    expect(t.store.messagesOf(1, "preview")).toHaveLength(3);
+  });
+
+  it("sends them with the clip when Telegram did not take them before", async () => {
+    const t = await requested({ env: ONE_SIZE, clip: true });
+    t.tg.failNext("sendPhoto", { code: 500, description: "Internal Server Error" });
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.app.settled();
+    expect(after(t).map((m) => m.method)).toEqual(["sendPhoto", "sendVideo", "sendMessage"]);
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+  });
+
+  it("takes stills back that were on their way when an edit came", async () => {
+    const bigger = withHeadline("عنوان أقصر");
+    const t = await requested({
+      env: ONE_SIZE,
+      clip: true,
+      setup: (app) => app.claude.reply("edit", bigger),
+    });
+    const upload = t.tg.gate("sendPhoto");
+    await t.tg.press(t.editor, t.card, B.go);
+    await upload.reached;
+    await t.tg.text(t.editor, "اختصر العنوان", { replyTo: t.card.id });
+    await vi.waitFor(() => expect(t.store.getJob(1)).toMatchObject({ specRev: 2 }));
+    upload.release();
+    await t.app.settled();
+    expect(after(t).map((m) => m.method)).toEqual(["sendPhoto", "sendVideo", "sendMessage"]);
+    expect(t.store.messagesOf(1, "preview").every((m) => m.rev === 2)).toBe(true);
+    expect(t.store.messagesOf(1, "still")).toEqual([]);
+  });
+
+  it("leaves one line in the log for each render, with how long it took", async () => {
+    const t = await previewed({ env: ONE_SIZE, clip: true });
+    const lines = t.logs.filter((line) => line.includes("a render ended"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"quality":"preview"');
+    expect(lines[0]).toContain('"seconds":0');
   });
 
   it("sends the stills of several sizes as an album, and one moving preview of the first size", async () => {

@@ -126,6 +126,27 @@ describe("a group that Telegram made a supergroup", () => {
     expect(said(t, group)).not.toContain("1/4");
   });
 
+  it("gets the whole preview under its new number when it changed in the middle of a clip", async () => {
+    const t = await working();
+    const clips = t.renderer.holdClips();
+    await t.tg.video(salem, { chat: t.group, file: clip, seconds: 13, caption: "نص الخبر" });
+    await expect.poll(() => t.store.messagesOf(1, "still").length).toBe(1);
+    const group = await t.tg.upgrade(t.group, NEW_ID, { silently: true });
+    // The bot hears of the new number while the clip is made.
+    await t.tg.text(salem, "/groups", { chat: group });
+    t.store.moveChat(t.group.id, NEW_ID);
+    t.clock.advance(4000);
+    clips.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ chatId: NEW_ID, state: "preview_ready" });
+    const sent = inGroup(t, group).filter((m) => ["sendPhoto", "sendVideo"].includes(m.method));
+    expect(sent.map((m) => m.method)).toEqual(["sendPhoto", "sendVideo"]);
+    // Only messages of the chat as it is now lead to the request.
+    const ids = inGroup(t, group).map((m) => m.id);
+    expect(t.store.messagesOf(1, "preview").every((m) => ids.includes(m.messageId))).toBe(true);
+    expect(said(t, group).some((text) => text?.includes("٪"))).toBe(false);
+  });
+
   it("is offered the styles again when it had not chosen yet, and only then", async () => {
     const t = await makeApp({ env: ONE_SIZE });
     const old = basic();
