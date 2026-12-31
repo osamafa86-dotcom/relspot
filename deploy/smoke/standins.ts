@@ -14,6 +14,11 @@ export interface Person {
   username?: string;
 }
 
+export interface Group {
+  id: number;
+  title: string;
+}
+
 export interface SentFile {
   name: string;
   bytes: Buffer;
@@ -26,6 +31,8 @@ export interface Sent {
   id: number;
   chatId: number;
   method: string;
+  /** The message it answers. */
+  replyTo?: number;
   text?: string;
   caption?: string;
   buttons: { label: string; data: string }[][];
@@ -50,9 +57,12 @@ export interface Standins {
   sent: Sent[];
   /** Every request to the Messages API. */
   asked: ClaudeRequest[];
-  text(from: Person, text: string, opts?: { replyTo?: number }): number;
+  /** A person adds the bot to a group as its administrator. */
+  added(by: Person, group: Group): void;
+  /** What a person writes: alone with the bot, or in `chat`. */
+  text(from: Person, text: string, opts?: { replyTo?: number; chat?: Group }): number;
   /** A compressed photo, as Telegram offers it: in several sizes, the largest last. */
-  photo(from: Person, file: string, caption?: string): number;
+  photo(from: Person, file: string, caption?: string, chat?: Group): number;
   /** A file sent as it is. */
   document(from: Person, file: string, opts: { name: string; mime: string; caption?: string }): number;
   /** A clip sent as a video, with what Telegram says of it. */
@@ -62,7 +72,7 @@ export interface Standins {
     opts: { seconds: number; width: number; height: number; caption?: string },
   ): number;
   /** A press of the button with this data on that message. */
-  press(from: Person, messageId: number, data: string): void;
+  press(from: Person, messageId: number, data: string, chat?: Group): void;
   /** The first message that fits, now or as soon as the bot sends or edits one. */
   waitFor(what: string, fits: (message: Sent) => boolean, timeoutMs?: number): Promise<Sent>;
   /** What `look` finds among the messages, now or as soon as it finds something. */
@@ -216,7 +226,7 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     is_bot: true,
     first_name: "Relspot",
     username: "relspot_standin_bot",
-    can_join_groups: false,
+    can_join_groups: true,
     can_read_all_group_messages: false,
     supports_inline_queries: false,
   };
@@ -252,7 +262,13 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     return id;
   };
   const person = (from: Person) => ({ is_bot: false, language_code: "ar", ...from });
-  const chatOf = (from: Person) => ({ id: from.id, type: "private", first_name: from.first_name });
+  /** The groups people wrote in, by number: what the bot is told of them. */
+  const groups = new Map<number, Group>();
+  const chatOf = (from: Person, group?: Group) => {
+    if (group === undefined) return { id: from.id, type: "private", first_name: from.first_name };
+    groups.set(group.id, group);
+    return { id: group.id, type: "supergroup", title: group.title };
+  };
 
   const register = (file: string, folder: string, ext: string): string => {
     const id = `file-${++fileId}`;
@@ -265,17 +281,24 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     notify();
   };
 
-  const message = (from: Person, fields: Payload, replyTo?: number): number => {
-    const id = numbered(from.id);
+  const message = (from: Person, fields: Payload, replyTo?: number, group?: Group): number => {
+    const id = numbered(group?.id ?? from.id);
     push({
       message: {
         message_id: id,
         date: now(),
-        chat: chatOf(from),
+        chat: chatOf(from, group),
         from: person(from),
         ...(replyTo === undefined
           ? {}
-          : { reply_to_message: { message_id: replyTo, date: now(), chat: chatOf(from), from: botInfo } }),
+          : {
+              reply_to_message: {
+                message_id: replyTo,
+                date: now(),
+                chat: chatOf(from, group),
+                from: botInfo,
+              },
+            }),
         ...fields,
       },
     });
@@ -298,10 +321,12 @@ export async function standins(opts: { token: string; host?: string; port?: numb
   };
 
   const record = (method: string, p: Payload, content: { text?: string; files?: SentFile[] }): Sent => {
+    const replied = (p.reply_parameters as { message_id?: number } | undefined)?.message_id;
     const entry: Sent = {
       id: numbered(Number(p.chat_id)),
       chatId: Number(p.chat_id),
       method,
+      ...(replied === undefined ? {} : { replyTo: replied }),
       ...(content.text === undefined ? {} : { text: content.text }),
       ...(content.files !== undefined && typeof p.caption === "string" ? { caption: p.caption } : {}),
       buttons: buttonsOf(p.reply_markup),
@@ -315,7 +340,9 @@ export async function standins(opts: { token: string; host?: string; port?: numb
   const shown = (entry: Sent): Payload => ({
     message_id: entry.id,
     date: now(),
-    chat: { id: entry.chatId, type: "private" },
+    chat: groups.has(entry.chatId)
+      ? { id: entry.chatId, type: "supergroup", title: groups.get(entry.chatId)?.title }
+      : { id: entry.chatId, type: "private" },
     from: botInfo,
     ...(entry.text === undefined ? {} : { text: entry.text }),
     ...(entry.caption === undefined ? {} : { caption: entry.caption }),
@@ -356,6 +383,9 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     switch (method) {
       case "getMe":
         return botInfo;
+      case "getChatMember":
+        if (!groups.has(Number(p.chat_id))) throw new Refusal(400, "Bad Request: chat not found");
+        return { status: "administrator", user: { id: Number(p.user_id) } };
       case "deleteWebhook":
       case "setMyCommands":
       case "sendChatAction":
@@ -551,6 +581,18 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     port: (server.address() as AddressInfo).port,
     sent,
     asked,
+    added(by, group) {
+      const member = (status: string) => ({ status, user: botInfo });
+      push({
+        my_chat_member: {
+          chat: chatOf(by, group),
+          from: person(by),
+          date: now(),
+          old_chat_member: member("left"),
+          new_chat_member: member("administrator"),
+        },
+      });
+    },
     text(from, text, textOpts = {}) {
       const command = /^\/[A-Za-z0-9_@]+/.exec(text)?.[0];
       return message(
@@ -560,9 +602,10 @@ export async function standins(opts: { token: string; host?: string; port?: numb
           ...(command ? { entities: [{ type: "bot_command", offset: 0, length: command.length }] } : {}),
         },
         textOpts.replyTo,
+        textOpts.chat,
       );
     },
-    photo(from, file, caption) {
+    photo(from, file, caption, group) {
       const bytes = statSync(file).size;
       const sizes = [
         { width: 320, height: 213, file_size: Math.min(bytes, 9000) },
@@ -571,7 +614,7 @@ export async function standins(opts: { token: string; host?: string; port?: numb
         const id = register(file, "photos", "jpg");
         return { file_id: id, file_unique_id: `u${id}`, ...size };
       });
-      return message(from, { photo: sizes, ...(caption === undefined ? {} : { caption }) });
+      return message(from, { photo: sizes, ...(caption === undefined ? {} : { caption }) }, undefined, group);
     },
     document(from, file, docOpts) {
       const id = register(file, "documents", path.extname(docOpts.name).slice(1) || "bin");
@@ -601,18 +644,19 @@ export async function standins(opts: { token: string; host?: string; port?: numb
         ...(videoOpts.caption === undefined ? {} : { caption: videoOpts.caption }),
       });
     },
-    press(from, messageId, data) {
-      const entry = sent.find((m) => m.chatId === from.id && m.id === messageId);
+    press(from, messageId, data, group) {
+      const chat = chatOf(from, group);
+      const entry = sent.find((m) => m.chatId === chat.id && m.id === messageId);
       push({
         callback_query: {
           id: `query-${++queryId}`,
           from: person(from),
-          chat_instance: `instance-${from.id}`,
+          chat_instance: `instance-${chat.id}`,
           data,
           message: {
             message_id: messageId,
             date: now(),
-            chat: chatOf(from),
+            chat,
             from: botInfo,
             ...(entry?.text === undefined ? {} : { text: entry.text }),
             ...(entry?.caption === undefined ? {} : { caption: entry.caption }),

@@ -2,6 +2,24 @@
 
 Decisions taken while a plan was carried out, where the plan and the design left something open or a review finding was left as it is. Each says what was decided, why, and what it costs if it is wrong. They are kept here word for word as they were recorded, newest phase first.
 
+## Telegram groups
+
+- Ruling: what a conversation is handed carries both the group it is in and whether the bot was called, not one flag — the model is told of the place, the program decides about silence — costs nothing if wrong.
+- Ruling: when the model cannot be asked, a member who called the bot is told so, and one who did not is met with silence — nobody waits for an answer to a remark — cost if wrong: a member the bot waited for writes again.
+- Ruling: a text written as a reply to the material itself gives a request its text, as a reply to the bot's message about it does — it is how people caption a picture afterwards — cost if wrong: a remark made in reply to a picture without a text becomes its text, and the preview shows it.
+- Ruling: a voice message the bot waits for but that does not name it is written out in the group only after the model takes it as meant for the bot — cost if wrong: such a message shows what was heard a few seconds later.
+- Ruling: "go" said in a group about a request that is already on its way counts as done — there is no proposal to confirm there — costs nothing if wrong.
+- Ruling: told that it is out of a group, the bot first asks Telegram for the chat — the old chat of a group that became a supergroup says the same — cost if wrong: one more call to Telegram.
+- Ruling: a preview that waited in a group that changed its number is rendered again and shown in the new chat — the old messages cannot be answered there — cost if wrong: a render that nobody asked for.
+- Ruling: a style offer nobody answered is remembered and made again after the group changed its number, and one made too early in the new chat is taken back — cost if wrong: one message more or less.
+- Ruling: /users, /deltemplate and /groups written in a group are answered with "private only", to an admin of the bot too — names of people and of other groups are not a group's business — cost if wrong: an admin opens the private chat.
+- Ruling: an admin of the bot sees in a group only the requests of that place — the group reads along — cost if wrong: the private chat shows them all.
+- Ruling: a finished request is not opened again where the bot no longer serves the group — its messages would go nowhere — cost if wrong: the request is made anew in another chat.
+- Ruling: private lists name the group a request belongs to — one person may work in several — costs nothing if wrong.
+- Ruling: the doctor warns, and does not fail, when the bot may not be added to groups — private chats work without it — cost if wrong: a deploy meant for groups passes with a warning.
+- Ruling: `settings.sh` stays without Arabic letters and spaces, so RELSPOT_GROUP_NAMES is written in the settings file by hand, and the runbook says so — the script guards every value against what a shell or Compose would read differently — cost if wrong: one line of the owner's by hand; the default needs none.
+- Ruling: the tests of linking a group and of requests in one were written before the code, but were not run on their own before it — the later ones were seen failing first — cost if wrong: one of them may hold less than its name says.
+
 ## The news template beside the reference
 
 Taken while the template was brought to the owner's reference clip, after the owner found the bot's first clip unlike it in movement, sharpness and the way its text moves.

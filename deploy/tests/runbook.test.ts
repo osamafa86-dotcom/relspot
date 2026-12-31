@@ -131,16 +131,57 @@ describe("the runbook", () => {
     expect(trial).toMatch(/زميل/);
   });
 
+  it("has a section on groups: what the owner does, step by step, and what is done there", () => {
+    const from = runbook.indexOf("\n## 14. الجروبات\n");
+    expect(from).toBeGreaterThan(0);
+    const section = runbook.slice(from + 1, runbook.indexOf("\n## 15. ", from));
+    // The steps, in their order: BotFather's permission, the bot in the group, its style, a trial.
+    const steps = section.slice(section.indexOf("**خطوات المالك**"));
+    const order = ["/setjoingroups", "مشرف", "اضغط النمط", "صورة ومعها"];
+    const at = order.map((step) => steps.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    for (const command of ["/link", "/groups", "/status", "/history", "/cancel", "/templates", "/help"]) {
+      expect(section, command).toContain(`\`${command}\``);
+    }
+    // A topic of a group may have a style of its own; the names the bot answers to are a setting.
+    expect(section).toMatch(/موضوع/);
+    expect(section).toMatch(/^\| `RELSPOT_GROUP_NAMES` +\|.*`يا بوت`/m);
+    // Who may use it, and what nobody sees.
+    expect(section).toMatch(/العضوية/);
+    expect(section).toMatch(/المحادثة الخاصة/);
+    // The doctor's line, and the log's.
+    expect(section).toMatch(/^ok {3}groups {2}/m);
+    for (const line of [
+      "a group was linked",
+      "the bot is out of a group",
+      "the requests of a group went to its new number",
+      "a group could not be told something",
+    ]) {
+      expect(section, line).toContain(`\`${line}\``);
+      const source = ["groups", "engine"].map((name) => read(`packages/bot/src/${name}.ts`)).join("\n");
+      expect(source, line).toContain(`"${line}"`);
+    }
+    // This version changes the shape of the database: what going back costs is said here.
+    expect(section).toContain(`الإصدار ${SCHEMA_VERSION}`);
+    expect(section).toContain("rollback --restore-backup");
+    const trial = section.slice(section.indexOf("**قائمة التجربة**"));
+    expect(trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line)).length).toBeGreaterThanOrEqual(10);
+  });
+
   it("numbers its sections in order, and refers to none that is not there", () => {
     const numbers = [...runbook.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]));
     expect(numbers).toEqual(numbers.map((_, index) => index + 1));
-    expect(numbers.length).toBe(16);
+    expect(numbers.length).toBe(17);
     const referred = [...runbook.matchAll(/القسم (\d+)/g)].map((m) => Number(m[1]));
     for (const number of referred) expect(numbers).toContain(number);
-    // The run channel's task and the shared machine moved down by one.
-    expect(runbook).toMatch(/^## 14\. تجربة أولى على جهاز مشترك$/m);
-    expect(runbook).toMatch(/^## 15\. مهمة قناة التشغيل$/m);
-    expect(runbook).toContain("نص مهمة التثبيت في القسم 15");
+    // The run channel's task and the shared machine moved down by one, and what names them with them.
+    expect(runbook).toMatch(/^## 15\. تجربة أولى على جهاز مشترك$/m);
+    expect(runbook).toMatch(/^## 16\. مهمة قناة التشغيل$/m);
+    expect(runbook).toContain("نص مهمة التثبيت في القسم 16");
+    expect(runbook).toContain("بمهمة القسم 16 (`settings.sh`");
+    expect(runbook).toContain("تجربة أولى على جهاز مشترك بأسقف (القسم 15)");
+    expect(runbook).toContain("في سير العمل هناك (القسم 16)");
   });
 
   it("uses no command the deploy script does not have", () => {

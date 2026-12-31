@@ -160,6 +160,46 @@ describe("the stand-in for Telegram", () => {
     expect(await both).toBe(2);
   });
 
+  it("plays a group: the bot is added, people write and press there, and it answers there", async () => {
+    const { s, api } = await setup();
+    const group = { id: -1009, title: "أخبار" };
+    const next = async () => {
+      const [update] = await api.getUpdates({ timeout: 0 });
+      await api.getUpdates({ offset: (update?.update_id ?? 0) + 1, timeout: 0 });
+      return update;
+    };
+    s.added(reem, group);
+    expect((await next())?.my_chat_member).toMatchObject({
+      chat: { id: -1009, type: "supergroup", title: "أخبار" },
+      from: { id: 1001 },
+      old_chat_member: { status: "left" },
+      new_chat_member: { status: "administrator" },
+    });
+    expect((await api.getChatMember(-1009, 7000006)).status).toBe("administrator");
+
+    const asked = s.text(reem, "/link", { chat: group });
+    expect((await next())?.message).toMatchObject({
+      message_id: asked,
+      chat: { id: -1009, type: "supergroup" },
+      from: { id: 1001 },
+    });
+    const answer = await api.sendMessage(-1009, "اختر", {
+      reply_parameters: { message_id: asked },
+      reply_markup: { inline_keyboard: [[{ text: "خبر", callback_data: "g:0:set:news" }]] },
+    });
+    expect(answer.chat).toMatchObject({ id: -1009, type: "supergroup" });
+    expect(s.sent.at(-1)).toMatchObject({ chatId: -1009, replyTo: asked });
+    s.press(reem, answer.message_id, "g:0:set:news", group);
+    expect((await next())?.callback_query).toMatchObject({
+      from: { id: 1001 },
+      message: { message_id: answer.message_id, text: "اختر", chat: { id: -1009 } },
+    });
+    s.photo(reem, PHOTO, "نص الخبر", group);
+    expect((await next())?.message).toMatchObject({ caption: "نص الخبر", chat: { id: -1009 } });
+    // Messages of a group and of a private chat are numbered apart.
+    expect(s.text(reem, "/start")).toBe(1);
+  });
+
   it("refuses another bot's token and a method it does not know", async () => {
     const { root, api } = await setup();
     const other = new Api("1:another-token", { apiRoot: root });

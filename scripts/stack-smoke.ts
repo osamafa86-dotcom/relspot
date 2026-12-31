@@ -23,6 +23,7 @@ import sharp from "sharp";
 import { type Ran, run } from "../deploy/smoke/run.ts";
 import {
   type ClaudeRequest,
+  type Group,
   type Person,
   type Sent,
   type Standins,
@@ -66,6 +67,10 @@ const NEWS_DRAFT = draft(
     { key: "source", value: "المصدر: المكتب الإعلامي للبلدية" },
   ],
 );
+/** A group of the team, and two of its members. */
+const GROUP: Group = { id: -1001234500001, title: "أخبار المدينة" };
+const reporter: Person = { id: 7101, first_name: "سالم" };
+const colleague: Person = { id: 7102, first_name: "هدى" };
 const FRAME_DRAFT = draft("frame", ["1:1"], []);
 
 /** What the editor types at a preview, and what the stand-in model says back. */
@@ -278,8 +283,10 @@ const ok = (what: string): void => say(`  ✓ ${what}`);
 
 // ----- the conversation
 
-const withButton = (prefix: string) => (message: Sent) =>
-  message.chatId === admin.id && message.buttons.flat().some((button) => button.data.startsWith(prefix));
+const withButton =
+  (prefix: string, chatId = admin.id) =>
+  (message: Sent) =>
+    message.chatId === chatId && message.buttons.flat().some((button) => button.data.startsWith(prefix));
 const buttonLabel = (message: Sent, prefix: string): string =>
   message.buttons.flat().find((button) => button.data.startsWith(prefix))?.label ??
   fail(`no button ${prefix}`);
@@ -652,6 +659,51 @@ async function main(): Promise<void> {
     if (share < FRAMED) fail(`a request in the saved template was not drawn with it: ${percent(share)}`);
   }
   ok("a second request was proposed in the saved template and previewed with it");
+
+  title("A group with a style: a member's news comes back there, and another member approves it");
+  s.added(admin, GROUP);
+  const inGroup = (m: Sent): boolean => m.chatId === GROUP.id;
+  const offer = await s.waitFor(
+    "the styles offered in the group",
+    withButton("g:0:set:news", GROUP.id),
+    60_000,
+  );
+  // An edit changes the message where it stands, so what it said is kept apart.
+  const offered = offer.text;
+  s.press(admin, offer.id, "g:0:set:news", GROUP);
+  await s.waitFor(
+    "word that the group is linked",
+    (m) => inGroup(m) && m.id === offer.id && m.text !== offered,
+  );
+  ok("an admin of the bot added it to a group and linked the group to the news template");
+  s.answer("understand", ONE_NEWS_DRAFT);
+  // Neither of the two is a user of the bot: in a linked group being a member is enough.
+  const material = s.photo(reporter, PHOTO, NEWS, GROUP);
+  const groupPreview = await s.waitFor(
+    "the preview in the group, without a button pressed",
+    withButton("j:6:ok:", GROUP.id),
+    300_000,
+  );
+  if (groupPreview.replyTo !== material) {
+    fail(`the preview answers message ${groupPreview.replyTo}, and the picture is message ${material}`);
+  }
+  ok("a member sent a picture with its text, and the preview came as a reply to it");
+  s.answer("chat", approves);
+  const groupMark = s.sent.length;
+  s.text(colleague, `@relspot_standin_bot ${SENTENCE}`, { chat: GROUP });
+  const groupFile = await s.until(
+    "the final file in the group",
+    (sent) => sent.slice(groupMark).find((m) => m.files.some((file) => file.kind === "document")),
+    300_000,
+  );
+  if (!inGroup(groupFile)) fail(`the final file went to chat ${groupFile.chatId}`);
+  await s.waitFor("the model's own words in the group", (m) => inGroup(m) && m.text === APPROVED, 120_000);
+  const strays = s.sent.filter((m) => m.chatId === reporter.id || m.chatId === colleague.id);
+  if (strays.length > 0) fail(`${strays.length} messages went to a member's private chat`);
+  ok(
+    `another member approved it in words, and the final file came to the group: ${groupFile.files[0]?.name}`,
+  );
+  s.answer("chat", OUT_OF_SHAPE);
 
   title("What each container can reach");
   const bot = await containerOf("bot");
