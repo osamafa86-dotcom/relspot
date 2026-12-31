@@ -9,6 +9,7 @@ import type { RendererConfig } from "./config.ts";
 import { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 import type { PreparedMedia } from "./media.ts";
 import {
+  type OpenedPage,
   type OverflowIssue,
   openTemplatePage,
   type PageData,
@@ -92,6 +93,18 @@ export class UnknownTemplateError extends Error {
     super(`there is no template "${templateId}"`);
     this.name = "UnknownTemplateError";
   }
+}
+
+/** Throws for a page that must not be published: it reached outside, lacks a file or a glyph, or its text does not fit. */
+export function assertSound(templateId: string, opened: OpenedPage): void {
+  if (opened.blocked.length > 0) throw new BlockedRequestError(templateId, opened.blocked);
+  if (opened.missing.length > 0) {
+    throw new TemplatePageError(
+      `template "${templateId}" asks for files it does not have: ${opened.missing.join(", ")}`,
+    );
+  }
+  if (opened.missingGlyphs.length > 0) throw new MissingGlyphsError(opened.missingGlyphs);
+  if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
 }
 
 /** Builds what the template page is given for one piece at one size. */
@@ -184,14 +197,7 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
       timeoutMs: deps.config.pageTimeoutMs,
     });
     try {
-      if (opened.blocked.length > 0) throw new BlockedRequestError(id, opened.blocked);
-      if (opened.missing.length > 0) {
-        throw new TemplatePageError(
-          `template "${id}" asks for files it does not have: ${opened.missing.join(", ")}`,
-        );
-      }
-      if (opened.missingGlyphs.length > 0) throw new MissingGlyphsError(opened.missingGlyphs);
-      if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
+      assertSound(id, opened);
 
       const png = await opened.capture();
       const width = data.size.width * req.scale;

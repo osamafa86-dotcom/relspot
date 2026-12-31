@@ -8,6 +8,7 @@ export {
   loadBrand,
 } from "./brand.ts";
 export { BrowserPool, launchChromium } from "./browser.ts";
+export { captureOverlay, type OverlayFrames } from "./capture.ts";
 export {
   ConfigError,
   loadRendererConfig,
@@ -82,4 +83,5 @@ export {
   type TemplateProblem,
   type TemplateProblemCode,
 } from "./templates.ts";
+export { type FramePlan, frameTime, outputFps, planFrames } from "./timeline.ts";
 export { probeVideo, snapshotVideo, VIDEO_FORMATS } from "./video-probe.ts";

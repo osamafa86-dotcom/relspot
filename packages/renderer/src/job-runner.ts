@@ -11,6 +11,7 @@ import {
 } from "@relspot/core";
 import { loadBrand } from "./brand.ts";
 import { BrowserPool } from "./browser.ts";
+import { JobCancelledError } from "./cancel.ts";
 import type { RendererConfig } from "./config.ts";
 import { MediaError, type PreparedMedia, prepareImage } from "./media.ts";
 import { TemplatePageError, TemplateTimeoutError } from "./page.ts";
@@ -72,13 +73,7 @@ export interface RenderProgress {
   total: number;
 }
 
-/** The render was cancelled through its signal. No result was written. */
-export class JobCancelledError extends Error {
-  constructor() {
-    super("the render was cancelled");
-    this.name = "JobCancelledError";
-  }
-}
+export { JobCancelledError };
 
 /** The job folder holds no job that can be read. */
 export class JobError extends Error {
