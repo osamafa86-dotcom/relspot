@@ -1,3 +1,5 @@
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { OWN_TEMPLATE_ID } from "@relspot/core";
 import type { ClaudePort } from "../../src/claude/client.ts";
 import type { Draft } from "../../src/claude/schemas.ts";
@@ -56,6 +58,8 @@ export async function designsANewStyle(opts: {
   /** The model in use, for the report. */
   model: string;
   env?: Record<string, string>;
+  /** A folder to keep what was designed in, to be looked at: the previews and the template's files. */
+  keep?: string;
 }): Promise<string> {
   const stand = new FakeClaude();
   stand.reply("understand", PROPOSAL);
@@ -115,6 +119,21 @@ export async function designsANewStyle(opts: {
         `  the request is in the state ${job?.state}, and the editor was told: ${last(t).text ?? last(t).caption ?? ""}`,
       ].join("\n"),
     );
+  }
+  if (opts.keep !== undefined) {
+    const dir = path.join(opts.keep, opts.model.replace(/[^A-Za-z0-9._-]/g, "_"));
+    await mkdir(path.join(dir, "template"), { recursive: true });
+    const previews = t.tg
+      .to(t.editor.id)
+      .flatMap((message) => message.files)
+      .filter((file) => file.path !== undefined);
+    for (const file of previews) await copyFile(file.path as string, path.join(dir, `preview-${file.name}`));
+    for (const file of t.store.ownTemplate(1) ?? []) {
+      await writeFile(
+        path.join(dir, "template", path.basename(file.name)),
+        Buffer.from(file.base64, "base64"),
+      );
+    }
   }
   return [`designer (${opts.model}): a new style for ${sizes} in ${totals}`, ...lines].join("\n");
 }

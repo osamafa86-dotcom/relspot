@@ -96,6 +96,8 @@ describe.skipIf(!live)("Gemini, for real", () => {
       provider: gemini,
       renderer,
       model: config.gemini.designModel,
+      // Where CI names a folder, what was designed is kept there to be looked at.
+      keep: process.env.RELSPOT_LIVE_KEEP || undefined,
     });
     console.info(report);
   });

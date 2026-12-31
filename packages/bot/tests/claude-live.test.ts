@@ -91,6 +91,8 @@ describe.skipIf(!live)("Claude, for real", () => {
       provider: claude,
       renderer,
       model: config.claude.models.design,
+      // Where CI names a folder, what was designed is kept there to be looked at.
+      keep: process.env.RELSPOT_LIVE_KEEP || undefined,
     });
     console.info(report);
   });

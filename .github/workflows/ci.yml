@@ -68,6 +68,17 @@ jobs:
           RELSPOT_TEST_S3_ENDPOINT: http://127.0.0.1:7070
           RELSPOT_TEST_S3_ACCESS_KEY_ID: relspot-test
           RELSPOT_TEST_S3_SECRET_ACCESS_KEY: relspot-test-secret-of-no-real-store
+          RELSPOT_LIVE_KEEP: ${{ runner.temp }}/live-designs
+
+      # What the real designer made of the sample request: its previews and its template's
+      # files, to be looked at. There is none where no key was set.
+      - name: Keep what the live designer made
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-designs
+          path: ${{ runner.temp }}/live-designs
+          if-no-files-found: ignore
 
   stack:
     name: The whole stack against stand-ins
