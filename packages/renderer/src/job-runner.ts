@@ -1,8 +1,9 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type JobSpec,
   JobSpecError,
+  OWN_TEMPLATE_ID,
   type Piece,
   parseJobSpec,
   SIZES,
@@ -24,12 +25,22 @@ import {
   UnknownTemplateError,
 } from "./render-image.ts";
 import { renderVideo, renderVideoStill, tooLongFor } from "./render-video.ts";
-import { loadCatalog, type TemplateProblem } from "./templates.ts";
+import {
+  type LoadedTemplate,
+  loadCatalog,
+  loadTemplate,
+  TemplateError,
+  type TemplateProblem,
+} from "./templates.ts";
 import { Turns } from "./turns.ts";
 import { probeVideo } from "./video-probe.ts";
 
-/** "preview" is small and quick, for the editor to look at. "final" is what gets published. */
-export type Quality = "preview" | "final";
+/**
+ * "preview" is small and quick, for the editor to look at. "final" is what gets published.
+ * "check" is a preview that nobody is shown: it says whether a design draws, and how it looks.
+ */
+export type Quality = "preview" | "final" | "check";
+export const QUALITIES: readonly Quality[] = ["preview", "final", "check"];
 
 export interface JobOutput {
   pieceId: string;
@@ -50,6 +61,7 @@ export interface JobOutput {
 export type JobFailureCode =
   | "invalid_piece"
   | "unknown_template"
+  | "invalid_template"
   | "unsupported_media_kind"
   | "media_error"
   | "overflow"
@@ -88,6 +100,36 @@ export interface RenderProgress {
 }
 
 export { JobCancelledError };
+
+/** The job's own template is there and cannot be used. */
+class OwnTemplateError extends Error {
+  constructor(message: string) {
+    super(`the request's own template cannot be used: ${message}`);
+    this.name = "OwnTemplateError";
+  }
+}
+
+/**
+ * The template in the job's own folder, when it has one. A folder that cannot be loaded
+ * is an error to hand to the pieces that name it, never one that stops the job.
+ */
+async function ownTemplate(
+  jobDir: string,
+  deps: RenderDeps,
+): Promise<LoadedTemplate | OwnTemplateError | undefined> {
+  const dir = path.join(jobDir, OWN_TEMPLATE_ID);
+  try {
+    await stat(path.join(dir, "template.json"));
+  } catch {
+    return undefined;
+  }
+  try {
+    return await loadTemplate(dir, false, deps.config.templateLimits);
+  } catch (error) {
+    if (error instanceof TemplateError) return new OwnTemplateError(error.problem.message);
+    throw error;
+  }
+}
 
 /** The job folder holds no job that can be read. */
 export class JobError extends Error {
@@ -165,6 +207,7 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
   if (error instanceof TemplateTimeoutError) return { code: "template_timeout", message };
   if (error instanceof TemplatePageError) return { code: "template_error", message };
   if (error instanceof UnknownTemplateError) return { code: "unknown_template", message };
+  if (error instanceof OwnTemplateError) return { code: "invalid_template", message };
   return { code: "internal", message };
 }
 
@@ -174,7 +217,11 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
  *
  * A piece of pictures gives one picture for each size. A piece with a clip gives, as a
  * final, one clip for each size; as a preview, a still for each size and then one small
- * moving clip of its first size. The clips of a job are rendered one after another.
+ * moving clip of its first size; as a check, the stills only. The clips of a job are
+ * rendered one after another.
+ *
+ * A job folder may hold a template of its own, in `custom/`: the job's pieces that name
+ * the id "custom" are drawn with it, and no other job sees it.
  *
  * A preview takes its place in the browser pool ahead of finals. `onProgress` hears of each
  * finished file, and of how far a clip has come. Once `signal` is aborted no further file is
@@ -199,12 +246,18 @@ export async function renderJob(
   stopIfCancelled();
   const spec = await readJob(jobDir);
   const final = opts.quality === "final";
+  // A check is a preview without its moving clip.
+  const moving = opts.quality === "preview";
+  const own = await ownTemplate(jobDir, deps);
+  if (own !== undefined && !(own instanceof Error)) {
+    deps = { ...deps, catalog: new Map(deps.catalog).set(OWN_TEMPLATE_ID, own) };
+  }
   const mediaById = new Map(spec.media.map((item) => [item.id, item]));
   const clipsOf = (piece: Piece): string[] =>
     mediaIdsOf(piece).filter((id) => mediaById.get(id)?.kind === "video");
   /** A piece with a clip is previewed as its stills and one moving clip. */
   const stepsOf = (piece: Piece): number =>
-    piece.sizes.length + (!final && clipsOf(piece).length > 0 ? 1 : 0);
+    piece.sizes.length + (moving && clipsOf(piece).length > 0 ? 1 : 0);
   const progress = { done: 0, total: spec.pieces.reduce((n, p) => n + stepsOf(p), 0) };
   const tell = (said: RenderProgress): void => {
     try {
@@ -276,6 +329,7 @@ export async function renderJob(
       return { outputs: [], failures: [{ pieceId: piece.id, ...failure }] };
     };
     try {
+      if (piece.templateId === OWN_TEMPLATE_ID && own instanceof Error) return failed(describeFailure(own));
       const template = deps.catalog.get(piece.templateId);
       if (!template) return failed(describeFailure(new UnknownTemplateError(piece.templateId)));
       const clips = clipsOf(piece);
@@ -331,7 +385,7 @@ export async function renderJob(
           }
         }
         await (async () => {
-          const request = { jobDir, template, piece, media, quality: opts.quality };
+          const request = { jobDir, template, piece, media, quality: final ? "final" : "preview" } as const;
           const cancel = opts.signal ? { signal: opts.signal } : {};
           /** Writes one file of the piece; a failure is the file's own, a cancelled render everyone's. */
           const attempt = async (size: SizeId, write: () => Promise<JobOutput>): Promise<boolean> => {
@@ -380,6 +434,7 @@ export async function renderJob(
               }),
             );
           }
+          if (!moving) return;
           // The moving preview is of the first size. What stopped its still would stop it too.
           const first = piece.sizes[0];
           if (first !== undefined && stills.get(first)) await clip(first);

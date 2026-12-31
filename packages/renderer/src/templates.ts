@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { ManifestError, parseManifest, type TemplateManifest } from "@relspot/core";
+import { ManifestError, OWN_TEMPLATE_ID, parseManifest, type TemplateManifest } from "@relspot/core";
 
 export interface LoadedTemplate {
   manifest: TemplateManifest;
@@ -10,7 +10,13 @@ export interface LoadedTemplate {
 }
 
 export type TemplateProblemCode =
-  "manifest_invalid" | "id_mismatch" | "missing_index" | "file_not_allowed" | "too_large" | "duplicate_id";
+  | "manifest_invalid"
+  | "id_mismatch"
+  | "missing_index"
+  | "file_not_allowed"
+  | "too_large"
+  | "duplicate_id"
+  | "reserved_id";
 
 export interface TemplateProblem {
   dir: string;
@@ -147,6 +153,14 @@ export async function loadCatalog(
     }
     for (const name of names) {
       const dir = path.join(root.dir, name);
+      if (name === OWN_TEMPLATE_ID) {
+        problems.push({
+          dir,
+          code: "reserved_id",
+          message: `"${OWN_TEMPLATE_ID}" names the template that belongs to one request; give the folder another name`,
+        });
+        continue;
+      }
       try {
         const template = await loadTemplate(dir, root.builtin, limits);
         const existing = templates.get(template.manifest.id);

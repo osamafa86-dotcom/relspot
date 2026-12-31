@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { MediaItem } from "@relspot/core";
-import type { Quality } from "./job-runner.ts";
+import { QUALITIES, type Quality } from "./job-runner.ts";
 import type { RendererService } from "./port.ts";
 
 export interface RendererServer {
@@ -92,8 +92,8 @@ export async function startRendererServer(opts: {
     const body = await readBody(req);
     const jobDir = await jobFolder(body.jobDir);
     const quality = body.quality;
-    if (quality !== "preview" && quality !== "final")
-      throw new BadRequest('quality must be "preview" or "final"');
+    if (!QUALITIES.includes(quality as Quality))
+      throw new BadRequest(`quality must be one of ${QUALITIES.join(", ")}`);
     const maxFileBytes = body.maxFileBytes;
     if (maxFileBytes !== undefined && !(Number.isSafeInteger(maxFileBytes) && (maxFileBytes as number) > 0)) {
       throw new BadRequest("maxFileBytes must be a whole number of bytes");

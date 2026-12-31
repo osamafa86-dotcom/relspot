@@ -30,6 +30,12 @@ export interface TemplateManifest {
   example: { fields: Record<string, FieldValue> };
 }
 
+/**
+ * The id of the template that belongs to one job alone, and the name of its folder inside
+ * the job's folder. No template of a catalogue may carry it.
+ */
+export const OWN_TEMPLATE_ID = "custom";
+
 export class ManifestError extends Error {
   issues: string[];
   constructor(issues: string[]) {

@@ -18,6 +18,7 @@ export {
   type MediaFit,
   type MediaKind,
   type MediaSlotDef,
+  OWN_TEMPLATE_ID,
   parseManifest,
   type TemplateManifest,
 } from "./manifest.ts";
