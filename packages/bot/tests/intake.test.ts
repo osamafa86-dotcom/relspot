@@ -8,7 +8,7 @@ import { Store } from "../src/store/store.ts";
 import { makeApp } from "./helpers/app.ts";
 import { FakeClock } from "./helpers/fake-clock.ts";
 import { FakeTelegram, type FakeUser } from "./helpers/fake-telegram.ts";
-import { photo } from "./helpers/paths.ts";
+import { clip, photo } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const editor: FakeUser = { id: 2001, first_name: "سلمى" };
@@ -28,6 +28,8 @@ async function setup(env: Record<string, string> = {}) {
   const offered: string[] = [];
   const work: Promise<unknown>[] = [];
   const hooks = { claim: false };
+  /** What the intake asked room for: the bytes and, for a clip, its seconds. */
+  const admitted: [bytes: number, seconds: number | undefined][] = [];
   registerIntake(
     bot,
     {
@@ -43,7 +45,10 @@ async function setup(env: Record<string, string> = {}) {
         offered.push(text);
         return hooks.claim;
       },
-      admit: async () => "ok" as const,
+      admit: async (bytes: number, seconds?: number) => {
+        admitted.push([bytes, seconds]);
+        return "ok" as const;
+      },
     },
   );
   tg.attach(bot);
@@ -53,7 +58,7 @@ async function setup(env: Record<string, string> = {}) {
     while (work.length > 0) await work.shift();
   };
   const said = () => tg.to(editor.id).map((m) => m.text);
-  return { tg, config, store, clock, ready, offered, hooks, pass, said };
+  return { tg, config, store, clock, ready, offered, hooks, admitted, pass, said };
 }
 
 describe("media with its text", () => {
@@ -269,24 +274,66 @@ describe("an album", () => {
     expect(store.getJob(1)?.editorText).toBe("العنوان\nتفاصيل الخبر");
   });
 
-  it("skips its videos with one note and makes a job of the pictures", async () => {
+  it("takes clips and pictures together as one request, in message order", async () => {
     const { tg, store, config, ready, pass, said } = await setup();
-    await tg.photo(editor, { file: photo, groupId: "g5", caption: "نص" });
-    await tg.video(editor, { groupId: "g5" });
+    await tg.video(editor, { groupId: "g5", caption: "نص" });
     await tg.photo(editor, { file: photo, groupId: "g5" });
+    await tg.video(editor, { groupId: "g5" });
     await pass(config.albumWaitMs);
     expect(ready).toEqual([1]);
-    expect(store.listMedia(1)).toHaveLength(2);
-    expect(said()).toEqual([M.videoSkipped(1)]);
+    expect(store.listMedia(1).map((m) => [m.mediaId, m.kind])).toEqual([
+      ["m1", "video"],
+      ["m2", "image"],
+      ["m3", "video"],
+    ]);
+    expect(said()).toEqual([]);
   });
 
-  it("says once that video comes later when it holds nothing else", async () => {
-    const { tg, store, config, pass, said } = await setup();
+  it("makes one request of clips alone", async () => {
+    const { tg, store, config, ready, pass, said } = await setup();
     await tg.video(editor, { groupId: "g6", caption: "نص" });
     await tg.video(editor, { groupId: "g6" });
-    expect(said()).toEqual([]);
     await pass(config.albumWaitMs);
-    expect(said()).toEqual([M.videoLater]);
+    expect(ready).toEqual([1]);
+    expect(store.listMedia(1).map((m) => m.kind)).toEqual(["video", "video"]);
+    expect(said()).toEqual([]);
+  });
+
+  it("leaves out what is too large for Telegram to hand over, and says how many", async () => {
+    const { tg, store, config, ready, pass, said } = await setup();
+    await tg.video(editor, { groupId: "g8", caption: "نص", bytes: 25 * 1024 * 1024 });
+    await tg.photo(editor, { file: photo, groupId: "g8" });
+    await tg.video(editor, { groupId: "g8", bytes: 20 * 1024 * 1024 + 1 });
+    await pass(config.albumWaitMs);
+    expect(ready).toEqual([1]);
+    expect(store.listMedia(1).map((m) => m.kind)).toEqual(["image"]);
+    // The caption came on a file that was left out: it is still the request's text.
+    expect(store.getJob(1)?.editorText).toBe("نص");
+    expect(said()).toEqual([M.filesTooBig(2, 20)]);
+  });
+
+  it("keeps the caption of a file it cannot take as the text of the rest", async () => {
+    const { tg, store, config, ready, pass, said } = await setup();
+    await tg.document(editor, {
+      file: photo,
+      mime: "application/pdf",
+      name: "a.pdf",
+      groupId: "g10",
+      caption: "نص الخبر",
+    });
+    await tg.photo(editor, { file: photo, groupId: "g10" });
+    await pass(config.albumWaitMs);
+    expect(ready).toEqual([1]);
+    expect(store.getJob(1)?.editorText).toBe("نص الخبر");
+    expect(said()).toEqual([M.filesSkipped(1)]);
+  });
+
+  it("says once that everything in it is too large, and opens no job", async () => {
+    const { tg, store, config, pass, said } = await setup();
+    await tg.video(editor, { groupId: "g9", caption: "نص", bytes: 25 * 1024 * 1024 });
+    await tg.video(editor, { groupId: "g9", bytes: 30 * 1024 * 1024 });
+    await pass(config.albumWaitMs);
+    expect(said()).toEqual([M.filesTooBig(2, 20)]);
     expect(store.listJobs({})).toEqual([]);
   });
 
@@ -303,24 +350,133 @@ describe("an album", () => {
   });
 });
 
-describe("what is not a picture", () => {
+describe("a clip", () => {
+  it("opens a job with its text, as a picture does", async () => {
+    const { tg, store, ready, said, admitted } = await setup();
+    await tg.video(editor, { file: clip, caption: "نص الخبر", seconds: 12 });
+    expect(ready).toEqual([1]);
+    expect(store.getJob(1)).toMatchObject({ state: "understanding", editorText: "نص الخبر" });
+    expect(store.listMedia(1)).toMatchObject([
+      {
+        mediaId: "m1",
+        kind: "video",
+        sentAsFile: false,
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        bytes: statSync(clip).size,
+        file: null,
+      },
+    ]);
+    expect(admitted).toEqual([[statSync(clip).size, 12]]);
+    expect(said()).toEqual([]);
+  });
+
+  it("is also an animation, a round video note, and a clip sent as a file", async () => {
+    const { tg, store, ready } = await setup();
+    await tg.message(editor, {
+      animation: {
+        file_id: "a",
+        file_unique_id: "a",
+        width: 480,
+        height: 270,
+        duration: 3,
+        mime_type: "video/mp4",
+      },
+      document: { file_id: "a", file_unique_id: "a", mime_type: "video/mp4" },
+      caption: "متحركة",
+    });
+    await tg.message(editor, {
+      video_note: { file_id: "n", file_unique_id: "n", length: 240, duration: 5, file_size: 400_000 },
+    });
+    await tg.text(editor, "دائري");
+    await tg.document(editor, { file: clip, mime: "video/quicktime", name: "IMG_0042.MOV", caption: "ملف" });
+    await tg.document(editor, {
+      file: clip,
+      mime: "application/octet-stream",
+      name: "clip.mkv",
+      caption: "ملف",
+    });
+    expect(ready).toEqual([1, 2, 3, 4]);
+    expect(store.listMedia(1)).toMatchObject([
+      { kind: "video", sentAsFile: false, mime: "video/mp4", width: 480, height: 270 },
+    ]);
+    expect(store.listMedia(2)).toMatchObject([
+      { kind: "video", sentAsFile: false, mime: "video/mp4", width: 240, height: 240, bytes: 400_000 },
+    ]);
+    expect(store.listMedia(3)).toMatchObject([
+      { kind: "video", sentAsFile: true, mime: "video/quicktime", fileName: "IMG_0042.MOV", width: null },
+    ]);
+    expect(store.listMedia(4)).toMatchObject([{ kind: "video", sentAsFile: true, fileName: "clip.mkv" }]);
+  });
+
+  it("asks room for its length: the seconds Telegram names, or a guess from its size", async () => {
+    const { tg, admitted } = await setup();
+    await tg.video(editor, { caption: "نص", seconds: 40, bytes: 5_000_000 });
+    // A file comes without a length: a second is taken for each megabyte, and never less than one.
+    await tg.document(editor, {
+      file: clip,
+      mime: "video/mp4",
+      name: "a.mp4",
+      bytes: 15 * 1024 * 1024 + 1,
+      caption: "نص",
+    });
+    await tg.document(editor, { file: clip, mime: "video/mp4", name: "b.mp4", caption: "نص" });
+    await tg.photo(editor, { file: photo, caption: "نص" });
+    expect(admitted).toEqual([
+      [5_000_000, 40],
+      [15 * 1024 * 1024 + 1, 16],
+      [statSync(clip).size, 1],
+      [statSync(photo).size, undefined],
+    ]);
+  }, 20_000);
+
+  it("is refused at once when it is larger than Telegram's cloud hands over, and no job is made", async () => {
+    const { tg, store, said, admitted } = await setup();
+    await tg.video(editor, { caption: "نص", bytes: 25 * 1024 * 1024 });
+    await tg.document(editor, {
+      file: clip,
+      mime: "video/mp4",
+      name: "big.mp4",
+      bytes: 20 * 1024 * 1024 + 1,
+    });
+    expect(said()).toEqual([M.fileTooBig(20), M.fileTooBig(20)]);
+    expect(store.listJobs({})).toEqual([]);
+    expect(admitted).toEqual([]);
+    // Exactly the limit is taken.
+    await tg.video(editor, { caption: "نص", bytes: 20 * 1024 * 1024 });
+    expect(store.listJobs({})).toHaveLength(1);
+  });
+
+  it("is taken at that size through a local Bot API server", async () => {
+    const { tg, store, ready, said } = await setup({ RELSPOT_TG_API_ROOT: "http://tg-api:8081" });
+    await tg.video(editor, { caption: "نص", bytes: 25 * 1024 * 1024 });
+    expect(said()).toEqual([]);
+    expect(ready).toEqual([1]);
+    expect(store.listMedia(1)).toMatchObject([{ kind: "video", bytes: 25 * 1024 * 1024 }]);
+    await tg.video(editor, { caption: "نص", bytes: 2000 * 1024 * 1024 + 1 });
+    expect(said()).toEqual([M.fileTooBig(2000)]);
+  });
+
+  it("refuses a picture that is too large the same way", async () => {
+    const { tg, store, said } = await setup();
+    await tg.document(editor, {
+      file: photo,
+      mime: "image/png",
+      name: "huge.png",
+      bytes: 21 * 1024 * 1024,
+      caption: "نص",
+    });
+    expect(said()).toEqual([M.fileTooBig(20)]);
+    expect(store.listJobs({})).toEqual([]);
+  });
+});
+
+describe("what is neither a picture nor a clip", () => {
   it("refuses a PDF and opens no job", async () => {
     const { tg, store, said } = await setup();
     await tg.document(editor, { file: photo, mime: "application/pdf", name: "report.pdf", caption: "نص" });
     expect(said()).toEqual([M.unsupportedKind]);
-    expect(store.listJobs({})).toEqual([]);
-  });
-
-  it("says video comes later for a video, an animation and a video sent as a file", async () => {
-    const { tg, store, said } = await setup();
-    await tg.video(editor, { caption: "نص" });
-    await tg.message(editor, {
-      animation: { file_id: "a", file_unique_id: "a", width: 1, height: 1, duration: 1 },
-      document: { file_id: "a", file_unique_id: "a", mime_type: "video/mp4" },
-    });
-    await tg.document(editor, { file: photo, mime: "video/quicktime", name: "clip.mov" });
-    await tg.message(editor, { video_note: { file_id: "n", file_unique_id: "n", length: 240, duration: 5 } });
-    expect(said()).toEqual([M.videoLater, M.videoLater, M.videoLater, M.videoLater]);
     expect(store.listJobs({})).toEqual([]);
   });
 

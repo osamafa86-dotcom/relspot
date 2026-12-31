@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ import { makeApp } from "./helpers/app.ts";
 import { FakeClock } from "./helpers/fake-clock.ts";
 import { FakeDisk } from "./helpers/fake-disk.ts";
 import { delivered, last, now, ONE_SIZE, previewed, requested } from "./helpers/flow.ts";
-import { photo } from "./helpers/paths.ts";
+import { clip, photo } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const HOUR = 3_600_000;
@@ -88,6 +88,29 @@ describe("estimateJobBytes", () => {
     expect(estimateJobBytes({ inputBytes: 0, pictures: 3, sizes: ["9:16", "1:1"], imageScale: 2 })).toBe(
       3 * one,
     );
+  });
+});
+
+describe("estimateJobBytes for a clip", () => {
+  const MB = 1024 * 1024;
+
+  it("adds 2.5 MB for each second in each size", () => {
+    expect(
+      estimateJobBytes({
+        inputBytes: 10 * MB,
+        pictures: 0,
+        sizes: ["9:16", "1:1"],
+        imageScale: 2,
+        videoSeconds: 30,
+      }),
+    ).toBe(20 * MB + 150 * MB);
+  });
+
+  it("adds nothing for a request without a clip", () => {
+    const plain = estimateJobBytes({ inputBytes: 1000, pictures: 1, sizes: ["1:1"], imageScale: 2 });
+    expect(
+      estimateJobBytes({ inputBytes: 1000, pictures: 1, sizes: ["1:1"], imageScale: 2, videoSeconds: 0 }),
+    ).toBe(plain);
   });
 });
 
@@ -299,6 +322,31 @@ describe("Storage with a permanent archive", () => {
 });
 
 describe("a new request and the disk", () => {
+  it("counts a clip by its length: it is refused when the disk has no room for its finals", async () => {
+    const t = await makeApp({ env: { ...ONE_SIZE, RELSPOT_DISK_BUDGET_PCT: "100" } });
+    const bytes = statSync(clip).size;
+    const estimate = estimateJobBytes({
+      inputBytes: bytes,
+      pictures: 0,
+      sizes: ["1:1"],
+      imageScale: 2,
+      videoSeconds: 40,
+    });
+    // A picture of that size would fit many times over: what counts is the forty seconds.
+    expect(estimate).toBeGreaterThan(100 * 1024 * 1024);
+    t.disk.totalBytes = estimate - 1;
+    t.disk.freeBytes = t.disk.totalBytes;
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", seconds: 40 });
+    await t.app.settled();
+    expect(t.tg.to(t.editor.id).map((m) => m.text)).toEqual([M.noRoom]);
+    expect(t.store.listJobs({})).toEqual([]);
+    t.disk.totalBytes += 1;
+    t.disk.freeBytes = t.disk.totalBytes;
+    await t.tg.video(t.editor, { file: clip, caption: "نص الخبر", seconds: 40 });
+    expect(t.store.listJobs({})).toHaveLength(1);
+    await t.app.settled();
+  });
+
   it("is refused when it cannot fit, and no job is created", async () => {
     const t = await makeApp();
     t.disk.totalBytes = 1_000_000;

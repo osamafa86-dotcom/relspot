@@ -210,13 +210,18 @@ export function createApp(deps: AppDeps): App {
   /** The admins have been told that the disk is nearly full, and it has not had room since. */
   let shortageTold = false;
   /** Asks the storage whether a new request may come in, before anything of it is recorded. */
-  async function admit(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget"> {
+  async function admit(
+    inputBytes: number,
+    videoSeconds?: number,
+  ): Promise<"ok" | "disk_guard" | "over_budget"> {
     const verdict = await storage.admit(
       estimateJobBytes({
         inputBytes,
-        pictures: 1,
+        // A clip is counted by its length, a picture by its pixels.
+        pictures: videoSeconds === undefined ? 1 : 0,
         sizes: config.defaultSizes,
         imageScale: deps.renderer.imageScale,
+        ...(videoSeconds === undefined ? {} : { videoSeconds }),
       }),
     );
     if (verdict.ok) {

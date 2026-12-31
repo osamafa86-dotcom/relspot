@@ -8,8 +8,20 @@ export function jobDir(dataDir: string, jobId: number): string {
   return path.join(dataDir, "jobs", String(jobId));
 }
 
-/** The picture types the renderer reads. */
+/** The picture types the renderer reads, and the clip types it takes. */
 const EXTENSIONS = new Set([
+  "mp4",
+  "mov",
+  "m4v",
+  "webm",
+  "mkv",
+  "avi",
+  "mpg",
+  "mpeg",
+  "3gp",
+  "ts",
+  "wmv",
+  "flv",
   "jpg",
   "jpeg",
   "png",
@@ -35,6 +47,18 @@ const BY_MIME: Record<string, string> = {
   "image/avif": "avif",
   "image/heic": "heic",
   "image/heif": "heif",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/x-m4v": "m4v",
+  "video/webm": "webm",
+  "video/x-matroska": "mkv",
+  "video/x-msvideo": "avi",
+  "video/avi": "avi",
+  "video/mpeg": "mpg",
+  "video/3gpp": "3gp",
+  "video/mp2t": "ts",
+  "video/x-ms-wmv": "wmv",
+  "video/x-flv": "flv",
 };
 const MEDIA_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 

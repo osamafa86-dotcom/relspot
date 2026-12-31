@@ -27,22 +27,28 @@ export const systemDisk: DiskProbe = {
   },
 };
 
+/** What a second of a finished clip is taken to weigh in one size, its preview and working files included. */
+const CLIP_BYTES_PER_SECOND = 2.5 * 1024 * 1024;
+
 /**
  * What a request is taken to need on the disk before anything of it is there: its inputs
  * twice (the original and its working copy), a byte for each pixel of every final and half
- * a byte for each pixel of every preview.
+ * a byte for each pixel of every preview, and for a clip 2.5 MB for each of its seconds in
+ * every size.
  */
 export function estimateJobBytes(input: {
   inputBytes: number;
   pictures: number;
   sizes: SizeId[];
   imageScale: number;
+  videoSeconds?: number;
 }): number {
   const rendered = input.sizes.reduce((sum, size) => {
     const { width, height } = SIZES[size];
     return sum + width * input.imageScale * height * input.imageScale + (width * height) / 2;
   }, 0);
-  return input.inputBytes * 2 + input.pictures * rendered;
+  const clips = (input.videoSeconds ?? 0) * input.sizes.length * CLIP_BYTES_PER_SECOND;
+  return input.inputBytes * 2 + input.pictures * rendered + clips;
 }
 
 export type Admission =

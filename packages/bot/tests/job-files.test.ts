@@ -70,6 +70,31 @@ describe("inputName", () => {
     expect(inputName("m1", "image/bmp", null)).toBe("m1.bmp");
   });
 
+  it("gives a clip the ending of its type, else of its name", () => {
+    expect(inputName("m1", "video/quicktime", "IMG_1.MOV")).toBe("m1.mov");
+    expect(inputName("m1", null, "a.mkv")).toBe("m1.mkv");
+    expect(inputName("m1", "video/x-matroska", null)).toBe("m1.mkv");
+    expect(inputName("m1", "video/mp4", null)).toBe("m1.mp4");
+    expect(inputName("m1", "video/webm", "x")).toBe("m1.webm");
+    expect(inputName("m1", "application/octet-stream", "x.exe")).toBe("m1.bin");
+    for (const ending of [
+      "mp4",
+      "mov",
+      "m4v",
+      "webm",
+      "mkv",
+      "avi",
+      "mpg",
+      "mpeg",
+      "3gp",
+      "ts",
+      "wmv",
+      "flv",
+    ]) {
+      expect(inputName("m2", null, `clip.${ending.toUpperCase()}`)).toBe(`m2.${ending}`);
+    }
+  });
+
   it("refuses a media id that is not a plain id", () => {
     expect(() => inputName("../m1", "image/png", null)).toThrow(/media id/);
     expect(() => inputName("", "image/png", null)).toThrow(/media id/);

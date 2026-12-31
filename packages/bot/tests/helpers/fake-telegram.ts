@@ -205,6 +205,8 @@ export class FakeTelegram {
       file: string;
       mime: string;
       name: string;
+      /** The size Telegram announces, when it is not the file's own. */
+      bytes?: number;
       caption?: string;
       groupId?: string;
       messageId?: number;
@@ -219,7 +221,7 @@ export class FakeTelegram {
           file_unique_id: `u${id}`,
           file_name: opts.name,
           mime_type: opts.mime,
-          file_size: statSync(opts.file).size,
+          file_size: opts.bytes ?? statSync(opts.file).size,
         },
         ...this.#extras(opts),
       },
@@ -227,11 +229,23 @@ export class FakeTelegram {
     );
   }
 
+  /**
+   * Sends a clip as a video: Telegram re-encodes it and says how long it is. With a `file`
+   * the bot can download it; `bytes` is the size Telegram announces.
+   */
   video(
     from: FakeUser,
-    opts: { caption?: string; groupId?: string; messageId?: number } = {},
+    opts: {
+      file?: string;
+      bytes?: number;
+      seconds?: number;
+      caption?: string;
+      groupId?: string;
+      messageId?: number;
+    } = {},
   ): Promise<number> {
-    const id = `file-${++this.#fileId}`;
+    const id =
+      opts.file === undefined ? `file-${++this.#fileId}` : this.#register(opts.file, "videos", "mp4");
     return this.message(
       from,
       {
@@ -240,9 +254,9 @@ export class FakeTelegram {
           file_unique_id: `u${id}`,
           width: 1280,
           height: 720,
-          duration: 40,
+          duration: opts.seconds ?? 40,
           mime_type: "video/mp4",
-          file_size: 5_000_000,
+          file_size: opts.bytes ?? (opts.file === undefined ? 5_000_000 : statSync(opts.file).size),
         },
         ...this.#extras(opts),
       },

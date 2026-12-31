@@ -45,7 +45,7 @@ export type EngineDeps = AppDeps & {
    * Whether the disk has room for a request with inputs of this size, as for a new request.
    * Asked before a job's inputs are fetched from the archive; without it they always are.
    */
-  admit?(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget">;
+  admit?(inputBytes: number, videoSeconds?: number): Promise<"ok" | "disk_guard" | "over_budget">;
 };
 
 /** Where a job's inputs are gathered while they come from the archive: below its temporary files. */

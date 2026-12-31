@@ -26,8 +26,28 @@ export interface TelegramFiles {
   fetch(fileId: string, dest: string): Promise<{ bytes: number }>;
 }
 
+const MB = 1024 * 1024;
 /** The cloud Bot API serves no file larger than this; it is the limit when no size was announced. */
-const CLOUD_LIMIT = 20 * 1024 * 1024;
+const CLOUD_LIMIT = 20 * MB;
+
+/** The largest file a bot is handed, and the largest it may send. */
+export interface TransferLimits {
+  downloadBytes: number;
+  uploadBytes: number;
+}
+
+/** Telegram's cloud: 20 MB in, 50 MB out. A local Bot API server: 2000 MB both ways. */
+export function transferLimits(apiRoot: string): TransferLimits {
+  let host: string;
+  try {
+    host = new URL(apiRoot).hostname.toLowerCase();
+  } catch {
+    host = "api.telegram.org";
+  }
+  return host === "api.telegram.org"
+    ? { downloadBytes: CLOUD_LIMIT, uploadBytes: 50 * MB }
+    : { downloadBytes: 2000 * MB, uploadBytes: 2000 * MB };
+}
 
 const under = (file: string, dir: string): boolean => file.startsWith(dir + path.sep);
 

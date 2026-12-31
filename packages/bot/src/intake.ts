@@ -3,6 +3,7 @@ import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import { M } from "./messages.ts";
 import type { JobRow } from "./store/store.ts";
+import { transferLimits } from "./telegram-files.ts";
 
 export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log"> & {
   track(work: Promise<unknown>): void;
@@ -13,8 +14,11 @@ export interface IntakeHooks {
   ready(jobId: number): void | Promise<void>;
   /** Lets someone else claim a text (an edit, an answer). False: not claimed. */
   text(ctx: Context, text: string): Promise<boolean>;
-  /** Whether the disk has room for a new request whose first file is this large. */
-  admit(inputBytes: number): Promise<"ok" | "disk_guard" | "over_budget">;
+  /**
+   * Whether the disk has room for a new request whose first file is this large; for a clip,
+   * with how many seconds it runs.
+   */
+  admit(inputBytes: number, videoSeconds?: number): Promise<"ok" | "disk_guard" | "over_budget">;
 }
 
 export interface Intake {
@@ -24,7 +28,7 @@ export interface Intake {
   stop(): void;
 }
 
-/** A request holds as many pictures as an album does. */
+/** A request holds as many pictures and clips as an album does. */
 export const MAX_MEDIA = 10;
 /**
  * Telegram cuts a message at 4096 characters, and its desktop app cuts earlier: at a break
@@ -32,20 +36,24 @@ export const MAX_MEDIA = 10;
  */
 const MAY_CONTINUE = 2000;
 const PICTURE_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|heic|heif)$/i;
+const CLIP_NAME = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g|3gp|ts|wmv|flv)$/i;
+const MB = 1024 * 1024;
 
-type Incoming =
-  | {
-      kind: "image";
-      fileId: string;
-      fileName: string | null;
-      mime: string | null;
-      sentAsFile: boolean;
-      width: number | null;
-      height: number | null;
-      bytes: number | null;
-    }
-  | { kind: "video" }
-  | { kind: "other" };
+/** A picture or a clip, as Telegram describes it when it arrives. */
+interface Taken {
+  kind: "image" | "video";
+  fileId: string;
+  fileName: string | null;
+  mime: string | null;
+  sentAsFile: boolean;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+  /** How long a clip runs, when Telegram says. */
+  seconds: number | null;
+}
+
+type Incoming = Taken | { kind: "other" };
 
 function classify(msg: Message): Incoming {
   if (msg.photo !== undefined && msg.photo.length > 0) {
@@ -62,18 +70,54 @@ function classify(msg: Message): Incoming {
       width: largest.width,
       height: largest.height,
       bytes: largest.file_size ?? null,
+      seconds: null,
     };
   }
   // An animation also carries a document, so it is looked at first.
-  if (msg.animation !== undefined || msg.video !== undefined || msg.video_note !== undefined)
-    return { kind: "video" };
+  const played = msg.animation ?? msg.video;
+  if (played !== undefined) {
+    return {
+      kind: "video",
+      fileId: played.file_id,
+      fileName: played.file_name ?? null,
+      mime: played.mime_type?.toLowerCase() ?? "video/mp4",
+      sentAsFile: false,
+      width: played.width,
+      height: played.height,
+      bytes: played.file_size ?? null,
+      seconds: played.duration,
+    };
+  }
+  if (msg.video_note !== undefined) {
+    // A round note is a square MPEG-4 clip.
+    return {
+      kind: "video",
+      fileId: msg.video_note.file_id,
+      fileName: null,
+      mime: "video/mp4",
+      sentAsFile: false,
+      width: msg.video_note.length,
+      height: msg.video_note.length,
+      bytes: msg.video_note.file_size ?? null,
+      seconds: msg.video_note.duration,
+    };
+  }
   if (msg.document !== undefined) {
     const mime = msg.document.mime_type?.toLowerCase() ?? null;
     const fileName = msg.document.file_name ?? null;
-    if (mime?.startsWith("video/")) return { kind: "video" };
-    if (mime?.startsWith("image/") || (fileName !== null && PICTURE_NAME.test(fileName))) {
+    const named = (pattern: RegExp): boolean => fileName !== null && pattern.test(fileName);
+    const kind = mime?.startsWith("video/")
+      ? "video"
+      : mime?.startsWith("image/")
+        ? "image"
+        : named(CLIP_NAME)
+          ? "video"
+          : named(PICTURE_NAME)
+            ? "image"
+            : undefined;
+    if (kind !== undefined) {
       return {
-        kind: "image",
+        kind,
         fileId: msg.document.file_id,
         fileName,
         mime,
@@ -81,18 +125,30 @@ function classify(msg: Message): Incoming {
         width: null,
         height: null,
         bytes: msg.document.file_size ?? null,
+        seconds: null,
       };
     }
   }
   return { kind: "other" };
 }
 
+/**
+ * The seconds a clip is taken to run when room is asked for it: what Telegram names, else a
+ * second for each megabyte of the file, as footage from a phone weighs about that or more.
+ */
+function clipSeconds(clip: Taken): number {
+  return clip.seconds ?? Math.max(1, Math.ceil((clip.bytes ?? 0) / MB));
+}
+
 interface Album {
   chatId: number;
   jobId?: number;
-  videos: number;
   others: number;
-  /** A picture of it was turned away, and its sender was told why. */
+  /** Files larger than Telegram hands over. */
+  tooBig: number;
+  /** The caption of a file that was left out: it is still the text of the rest. */
+  text: string;
+  /** A file of it was turned away, and its sender was told why. */
   refused: boolean;
   /** The disk had no room for it: the rest of it is turned away without another word. */
   noRoom: boolean;
@@ -100,13 +156,17 @@ interface Album {
 }
 
 /**
- * Turns messages into requests. A picture is recorded in its job the moment it arrives; the
- * job starts once it has a text: the caption, or the next text within the waiting time.
- * Pictures that arrive before the text belong to the request that text completes.
+ * Turns messages into requests. A picture or a clip is recorded in its job the moment it
+ * arrives; the job starts once it has a text: the caption, or the next text within the
+ * waiting time. Media that arrives before the text belongs to the request that text
+ * completes. A file larger than Telegram hands to a bot is refused when it arrives.
  * Must be registered after every command and every handler that answers a text itself.
  */
 export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): Intake {
   const { config, store, clock } = deps;
+  const { downloadBytes } = transferLimits(config.telegram.apiRoot);
+  const limitMb = Math.floor(downloadBytes / MB);
+  const tooBig = (file: Taken): boolean => file.bytes !== null && file.bytes > downloadBytes;
   /** Albums still arriving, by chat and group. */
   const albums = new Map<string, Album>();
   /** Jobs waiting for the rest of a text Telegram split. */
@@ -181,13 +241,13 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   }
 
   /**
-   * Records a picture in its job. Gives the job's number; nothing when the picture was not
+   * Records a picture or a clip in its job. Gives the job's number; nothing when it was not
    * taken; "no_room" when it would have begun a request the disk has no room for.
    */
-  async function takePicture(
+  async function takeMedia(
     ctx: Context,
     msg: Message,
-    picture: Incoming & { kind: "image" },
+    picture: Taken,
   ): Promise<number | "no_room" | undefined> {
     const chatId = msg.chat.id;
     const groupId = msg.media_group_id;
@@ -211,7 +271,10 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       }
       if (job === undefined) {
         // Asked before anything of the request is recorded: a refused request leaves no trace.
-        const room = await hooks.admit(picture.bytes ?? 0);
+        const room =
+          picture.kind === "video"
+            ? await hooks.admit(picture.bytes ?? 0, clipSeconds(picture))
+            : await hooks.admit(picture.bytes ?? 0);
         if (room !== "ok") {
           await ctx.reply(room === "disk_guard" ? M.diskFull : M.noRoom);
           return "no_room";
@@ -227,7 +290,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         jobId: job.id,
         chatId,
         messageId: msg.message_id,
-        kind: "image",
+        kind: picture.kind,
         fileId: picture.fileId,
         file: null,
         fileName: picture.fileName,
@@ -237,7 +300,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         height: picture.height,
         bytes: picture.bytes,
       });
-      // Stamps the job: the wait for its text runs from its last picture.
+      // Stamps the job: the wait for its text runs from its last file.
       store.patchJob(job.id, {}, clock.now());
     }
 
@@ -250,13 +313,16 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const album = albums.get(key);
     if (album === undefined) return;
     albums.delete(key);
+    if (album.tooBig > 0) await bot.api.sendMessage(album.chatId, M.filesTooBig(album.tooBig, limitMb));
     if (album.jobId === undefined) {
-      if (!album.refused)
-        await bot.api.sendMessage(album.chatId, album.videos > 0 ? M.videoLater : M.unsupportedKind);
+      if (!album.refused && album.tooBig === 0) await bot.api.sendMessage(album.chatId, M.unsupportedKind);
       return;
     }
-    if (album.videos > 0) await bot.api.sendMessage(album.chatId, M.videoSkipped(album.videos));
     if (album.others > 0) await bot.api.sendMessage(album.chatId, M.filesSkipped(album.others));
+    const job = store.getJob(album.jobId);
+    if (album.text !== "" && job?.state === "collecting" && !job.editorText.includes(album.text)) {
+      addText(job, album.text);
+    }
     await settle(album.jobId);
   }
 
@@ -265,11 +331,15 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const groupId = msg.media_group_id;
 
     if (groupId === undefined) {
-      if (incoming.kind !== "image") {
-        await ctx.reply(incoming.kind === "video" ? M.videoLater : M.unsupportedKind);
+      if (incoming.kind === "other") {
+        await ctx.reply(M.unsupportedKind);
         return;
       }
-      const jobId = await takePicture(ctx, msg, incoming);
+      if (tooBig(incoming)) {
+        await ctx.reply(M.fileTooBig(limitMb));
+        return;
+      }
+      const jobId = await takeMedia(ctx, msg, incoming);
       if (typeof jobId === "number") await settle(jobId);
       return;
     }
@@ -278,8 +348,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const key = `${msg.chat.id}:${groupId}`;
     const album: Album = albums.get(key) ?? {
       chatId: msg.chat.id,
-      videos: 0,
       others: 0,
+      tooBig: 0,
+      text: "",
       refused: false,
       noRoom: false,
       cancel: () => {},
@@ -287,10 +358,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     albums.set(key, album);
     album.cancel();
     album.cancel = clock.after(config.albumWaitMs, () => deps.track(albumDone(key)));
-    if (incoming.kind === "video") album.videos += 1;
-    else if (incoming.kind === "other") album.others += 1;
+    const leftOut = incoming.kind === "other" || tooBig(incoming);
+    if (leftOut && album.text === "") album.text = msg.caption?.trim() ?? "";
+    if (incoming.kind === "other") album.others += 1;
+    else if (tooBig(incoming)) album.tooBig += 1;
     else if (!album.noRoom) {
-      const jobId = await takePicture(ctx, msg, incoming);
+      const jobId = await takeMedia(ctx, msg, incoming);
       if (jobId === "no_room") album.noRoom = true;
       if (typeof jobId === "number") album.jobId = jobId;
       else album.refused = true;

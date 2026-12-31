@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Bot } from "grammy";
 import { describe, expect, it } from "vitest";
-import { createTelegramFiles, DownloadError } from "../src/telegram-files.ts";
+import { createTelegramFiles, DownloadError, transferLimits } from "../src/telegram-files.ts";
 import { FakeTelegram, type FakeUser } from "./helpers/fake-telegram.ts";
 import { photo } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -175,5 +175,27 @@ describe("copying from a local Bot API server", () => {
     });
     const files = createTelegramFiles({ api, token: tg.token, apiRoot: tg.apiRoot, filesDir: tg.filesDir });
     expect((await failure(files.fetch("x", dest))).code).toBe("failed");
+  });
+});
+
+describe("what Telegram lets a bot move", () => {
+  const MB = 1024 * 1024;
+
+  it("is 20 MB in and 50 MB out through its cloud", () => {
+    expect(transferLimits("https://api.telegram.org")).toEqual({
+      downloadBytes: 20 * MB,
+      uploadBytes: 50 * MB,
+    });
+  });
+
+  it("is 2000 MB both ways through a local Bot API server", () => {
+    expect(transferLimits("http://tg-api:8081")).toEqual({
+      downloadBytes: 2000 * MB,
+      uploadBytes: 2000 * MB,
+    });
+    expect(transferLimits("http://127.0.0.1:8081")).toEqual({
+      downloadBytes: 2000 * MB,
+      uploadBytes: 2000 * MB,
+    });
   });
 });
