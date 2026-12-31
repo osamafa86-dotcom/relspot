@@ -7,7 +7,6 @@
 //
 //   RELSPOT_DOCKER_BUILD_FLAGS   flags for docker build, as deploy/relspot.sh takes them
 //   RELSPOT_SMOKE_LOGS           where a failed run leaves what the containers wrote
-import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -21,6 +20,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { type Ran, run } from "../deploy/smoke/run.ts";
 import { type Person, type Sent, type Standins, standins } from "../deploy/smoke/standins.ts";
 import { SCHEMA_VERSION as SCHEMA_NOW } from "../packages/bot/src/store/schema.ts";
 
@@ -107,34 +107,6 @@ const say = (line: string): void => console.log(line);
 const fail = (why: string): never => {
   throw new Error(why);
 };
-
-interface Ran {
-  code: number;
-  out: string;
-  seconds: number;
-}
-
-/** Runs a command without blocking this process: the stand-ins answer from it meanwhile. */
-function run(
-  command: string,
-  args: string[],
-  opts: { env?: NodeJS.ProcessEnv; echo?: boolean; input?: string | Buffer } = {},
-): Promise<Ran> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now();
-    const child = spawn(command, args, { env: opts.env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
-    let out = "";
-    const take = (chunk: Buffer): void => {
-      out += chunk.toString("utf8");
-      if (opts.echo) process.stdout.write(chunk.toString("utf8").replace(/^(?=.)/gm, "    │ "));
-    };
-    child.stdout.on("data", take);
-    child.stderr.on("data", take);
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? -1, out, seconds: (Date.now() - started) / 1000 }));
-    child.stdin.end(opts.input ?? "");
-  });
-}
 
 /** A command that has to work. */
 async function must(
