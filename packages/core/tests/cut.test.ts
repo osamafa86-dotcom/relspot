@@ -177,8 +177,8 @@ describe("the texts of the scenes", () => {
     const long = "نص طويل يحتاج من يقرؤه إلى أربع ثوانٍ على الأقل حتى يصل إلى آخره";
     const c = cut([
       scene("s1", { outSec: 7 }),
-      scene("s2", { outSec: 1.6, ...said(long) }),
-      scene("s3", { outSec: 1.4 }),
+      scene("s2", { outSec: 2.8, ...said(long) }),
+      scene("s3", { outSec: 0.2 }),
       scene("s4", { outSec: 6 }),
       scene("s5", { outSec: 8, ...said("بعده") }),
     ]);
@@ -199,6 +199,24 @@ describe("the texts of the scenes", () => {
     expect(sceneTextTimes(crowded, rules, 14).map((t) => t.sceneId)).toEqual(["s2"]);
     expect(sceneTextTimes(c, rules, 14).map((t) => t.sceneId)).toEqual(["s1"]);
     expect(sceneTextTimes(c, rules, 9)).toEqual([]);
+  });
+
+  it("are left out where they would stand over other scenes for most of their time", () => {
+    // The card covers the scene but for its last half second: what the text says of it would
+    // be read over the picture of the next.
+    const c = cut([
+      scene("s1", { outSec: 1.5 }),
+      scene("s2", { outSec: 5, ...said("مشفى المدينة") }),
+      scene("s3", { outSec: 9 }),
+    ]);
+    expect(sceneTextTimes(c, rules, 20)).toEqual([]);
+    // With half of its time over its own scene it stays.
+    const longer = cut([
+      scene("s1", { outSec: 2 }),
+      scene("s2", { outSec: 5, ...said("مشفى المدينة") }),
+      scene("s3", { outSec: 9 }),
+    ]);
+    expect(sceneTextTimes(longer, rules, 20).map((t) => t.sceneId)).toEqual(["s2"]);
   });
 });
 

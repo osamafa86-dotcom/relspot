@@ -105,7 +105,7 @@ const STORY_PARTS = `### A story
 The template's card stands at the beginning and its end card at the end. Between them a scene may carry a text of its own, where the template offers it: \`sceneTexts\` in the catalogue says which kinds, from which second of the video (\`fromSec\`) and until how long before its end (\`untilSec\`), and how many characters. A video shorter than about fourteen seconds has room for the card only.
 
 - "statement": one short sentence that carries the story on. "label": the place, or the name of who is seen, with what they are in \`detail\`. "number": a figure alone in \`text\`, and what it counts in \`detail\`. "quote": words someone says in the material, and who in \`detail\`.
-- Write a text for about every second or third scene, never for all. A text stands while its scene lasts and needs about one second for every fifteen characters, so a long one needs a long scene.
+- Write a text for about every second or third scene, never for all. A text stands while its scene lasts and needs about one second for every fifteen characters, so a long one needs a long scene. It belongs to what is seen behind it: one whose own scene is mostly under the card, before \`fromSec\`, is left out.
 - A figure or a name must be in the team's text or in what is said. A quote is word for word from what is said or from the team's text. The program checks both, and refuses a figure or a quote it does not find.
 - A speaker is named only when the material names them. Otherwise say nothing, or what the material says of them.`;
 

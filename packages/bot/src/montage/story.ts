@@ -347,7 +347,7 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
       if (time !== undefined && time.toSec - time.fromSec >= needs * READABLE) continue;
       const room = manifest.sceneTexts;
       problems.push(
-        `scene ${scene.id.slice(1)}: its text needs ${round(needs, 10)} seconds to be read and has ${round(time === undefined ? 0 : time.toSec - time.fromSec, 10)}; texts of scenes stand between second ${room.fromSec} and ${round(Math.max(room.fromSec, total - room.untilSec), 10)} of this video`,
+        `scene ${scene.id.slice(1)}: its text needs ${round(needs, 10)} seconds to be read and has ${round(time === undefined ? 0 : time.toSec - time.fromSec, 10)}; texts of scenes stand between second ${room.fromSec} and ${round(Math.max(room.fromSec, total - room.untilSec), 10)} of this video, half of their time at least over their own scene`,
       );
       delete scene.text;
     }

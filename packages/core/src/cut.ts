@@ -217,7 +217,8 @@ export const readingSec = (text: SceneText): number =>
 /**
  * When each scene's text comes and goes, in a video `durationSec` long: with its scene,
  * inside the time the template leaves, and on over following scenes without a text of
- * their own until it can be read. One with too little time left is left out.
+ * their own until it can be read. One with too little time left is left out, and so is
+ * one that would stand over other scenes for most of its time: it would be read as theirs.
  */
 export function sceneTextTimes(cut: Cut, rules: SceneTextRules, durationSec: number): SceneTextTime[] {
   const starts = sceneStarts(cut);
@@ -231,7 +232,7 @@ export function sceneTextTimes(cut: Cut, rules: SceneTextRules, durationSec: num
     const following = cut.scenes.findIndex((later, at) => at > index && later.text !== undefined);
     const room = following < 0 ? total : (starts[following] as number);
     const toSec = Math.min(last, room, Math.max(ownEnd, fromSec + readingSec(scene.text)));
-    if (toSec - fromSec < LEAST_SEC) return;
+    if (toSec - fromSec < LEAST_SEC || ownEnd - fromSec < (toSec - fromSec) / 2) return;
     times.push({ sceneId: scene.id, text: scene.text, fromSec, toSec });
   });
   return times;
