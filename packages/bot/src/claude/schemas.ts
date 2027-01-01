@@ -1,6 +1,9 @@
 import { type Cut, cutSchema, MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
 import { z } from "zod";
-import type { DesignFile } from "../design-files.ts";
+import type { DesignChange, DesignFile } from "../design-files.ts";
+
+export type { DesignChange };
+
 import { type RawStory, storyShape } from "../montage/schemas.ts";
 
 // These shapes are sent to the API as the form its answer must take. The API accepts no
@@ -127,7 +130,16 @@ export const textsSchema: z.ZodType<{ texts: { platform: string; text: string }[
 
 /** What the designer returns: a template for the request, with the request's text for its fields. */
 export type DesignOutcome =
-  | { outcome: "design"; files: DesignFile[]; fields: FieldEntry[]; note: string }
+  | {
+      outcome: "design";
+      /** Whole files: all of the template, or those that are new or written anew. */
+      files: DesignFile[];
+      /** Parts put into the files of the template the designer was shown. */
+      changes?: DesignChange[];
+      /** Empty for a change that leaves the request's text as it is. */
+      fields: FieldEntry[];
+      note: string;
+    }
   /** A correction round found nothing to correct. */
   | { outcome: "keep" }
   /** The request cannot be met by a template; `reason` is for the editor, in the editor's language. */
@@ -136,6 +148,7 @@ export type DesignOutcome =
 interface RawDesign {
   outcome: "design" | "keep" | "cannot";
   files: DesignFile[];
+  changes: DesignChange[];
   fields: FieldEntry[];
   note: string;
   reason: string | null;
@@ -150,11 +163,26 @@ export const designSchema: z.ZodType<RawDesign> = z.strictObject({
         content: z.string().describe("The whole file."),
       }),
     )
-    .describe('Every file of the template when outcome is "design"; empty otherwise.'),
+    .describe(
+      'When outcome is "design": every file of a new template, or of a changed one the files that are new or written anew. Empty otherwise.',
+    ),
+  changes: z
+    .array(
+      z.strictObject({
+        file: z.string().describe("The name of the file the part is in."),
+        find: z
+          .string()
+          .describe("The part as it stands in the file now, copied exactly and long enough to occur once."),
+        replace: z.string().describe("What stands there instead; empty to take the part out."),
+      }),
+    )
+    .describe(
+      "Parts to put into the template you were shown, made in this order after `files` are laid over it. Empty for a new template.",
+    ),
   fields: z
     .array(fieldEntry)
     .describe(
-      'The request\'s own text for the fields of the template written; empty unless outcome is "design".',
+      'The request\'s own text for the fields of the template written; empty to leave it as it is, and unless outcome is "design".',
     ),
   note: z
     .string()
@@ -170,7 +198,13 @@ export const designSchema: z.ZodType<RawDesign> = z.strictObject({
 export function toDesignOutcome(raw: RawDesign): DesignOutcome {
   if (raw.outcome === "keep") return { outcome: "keep" };
   if (raw.outcome === "cannot") return { outcome: "cannot", reason: raw.reason ?? "" };
-  return { outcome: "design", files: raw.files, fields: raw.fields, note: raw.note };
+  return {
+    outcome: "design",
+    files: raw.files,
+    ...(raw.changes.length === 0 ? {} : { changes: raw.changes }),
+    fields: raw.fields,
+    note: raw.note,
+  };
 }
 
 export function toEditOutcome(raw: RawEdit): EditOutcome {
@@ -183,10 +217,14 @@ export function toEditOutcome(raw: RawEdit): EditOutcome {
 export const CHAT_ACTIONS = [
   "start",
   "create",
+  "montage",
   "go",
   "approve",
   "edit",
   "answer",
+  "story",
+  "stories",
+  "apart",
   "template",
   "style",
   "stop",
@@ -231,7 +269,9 @@ export const chatSchema: z.ZodType<ChatAnswer> = z.strictObject({
         text: z
           .string()
           .nullable()
-          .describe("The words the action carries, in the person's own wording; null when it carries none."),
+          .describe(
+            "The words the action carries, in the person's own wording, or for `story` the story's number; null when it carries none.",
+          ),
         templateId: z
           .string()
           .nullable()

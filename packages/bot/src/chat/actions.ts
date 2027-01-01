@@ -8,6 +8,7 @@ import type { JobEngine, Said } from "../engine.ts";
 import { isShared, memberName } from "../groups.ts";
 import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
+import { gatheringNotes } from "../montage/gather.ts";
 import { addressOf, isGroup, type Place, whereOf } from "../places.ts";
 import type { JobRow } from "../store/store.ts";
 import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
@@ -15,9 +16,8 @@ import { askDeleteTemplate } from "../template-actions.ts";
 import { groupTitle, phraseOf } from "./state.ts";
 
 /** What an action is carried out with: the operations the buttons and the commands use. */
-export interface ActionOps {
+export interface ActionOps extends Pick<Intake, "giveText" | "openMontage" | "begin" | "apart"> {
   engine: JobEngine;
-  giveText: Intake["giveText"];
   api: Api;
 }
 
@@ -123,7 +123,8 @@ async function carryOut(
   const threadId = turn.threadId ?? 0;
   const where = whereOf({ id: turn.chatId }, threadId, turn.by);
   /** What the bot posts of a request once it is understood: a group is shown the design itself. */
-  const comes = (job: Place): string => (isGroup(job.chatId) ? "preview" : "proposal");
+  const comes = (job: Pick<JobRow, "kind" | "chatId">): string =>
+    job.kind === "montage" ? "stories" : isGroup(job.chatId) ? "preview" : "proposal";
   const admin = config.adminIds.includes(turn.by);
   const text = action.text?.trim() ?? "";
   const templateId = action.templateId?.trim() ?? "";
@@ -169,8 +170,17 @@ async function carryOut(
     return job;
   };
 
+  /** A montage none of whose stories was chosen: there is no video yet that could be changed. */
+  const unchosen = (job: JobRow): boolean =>
+    job.kind === "montage" && engine.view(store.getJob(job.id) ?? job).montage?.chosen === undefined;
+
   /** The request once it waits for a person, when it is on its way there; else why it was not waited for. */
   const settled = async (job: JobRow): Promise<JobRow | ChatDone> => {
+    if (job.kind === "montage" && store.getJob(job.id)?.state === "understanding") {
+      return no(
+        `The footage of montage #${job.id} is being read and its stories told, which takes minutes, so this was not waited for and not done. The bot posts the stories when they are ready.`,
+      );
+    }
     const rested = await engine.rested(job.id, config.chat.waitMs, turn.hurry);
     if (rested !== undefined) return rested;
     const now = store.getJob(job.id);
@@ -221,7 +231,7 @@ async function carryOut(
           engine.reopenable(now) ? " It can be opened again with `reopen`, and changed then." : ""
         }`;
       case "unchosen":
-        return `Request #${job.id} is a montage, and none of its stories has been chosen yet: there is no video a look could be given to. ${stands(job.id)}`;
+        return `Request #${job.id} is a montage, and none of its stories has been chosen yet: there is no video to do this with. The person chooses one (story) first.`;
       default:
         return `Nothing was done for request #${job.id}. ${stands(job.id)}`;
     }
@@ -268,10 +278,17 @@ async function carryOut(
           waiting.id,
         );
       }
+      const montage = waiting.kind === "montage";
       // The whole message, word for word: what the model wrote in `text` is not used.
       if (!(await ops.giveText(where, turn.said, turn.rawLength, inGroup ? waiting.id : undefined))) {
         return no(
           `Request #${waiting.id} takes no text any more: its pictures waited too long. They have to be sent again.`,
+          waiting.id,
+        );
+      }
+      if (montage && gatheringNotes(store.getJob(waiting.id) ?? waiting)?.kind === "button") {
+        return yes(
+          `The message was added to what montage #${waiting.id} is to tell. It goes on gathering files and words, and begins when the person says so (go) or presses its button.`,
           waiting.id,
         );
       }
@@ -322,9 +339,91 @@ async function carryOut(
       }
     }
 
+    case "montage": {
+      const opened = await ops.openMontage(where, {
+        ...(text === "" ? {} : { words: text }),
+        ...(inGroup && turn.messageId !== undefined ? { messageId: turn.messageId } : {}),
+      });
+      if (typeof opened !== "number") {
+        return no("The bot's disk has no room for a new request right now. Nothing was opened.", null);
+      }
+      return yes(
+        `Montage #${opened} is open, and the bot posts a card that counts what it has. The person now sends what it is made of, and says what it is to tell; it begins when they say so (go) or press the card's button.`,
+        opened,
+      );
+    }
+
+    case "story": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const ready = await changeable(job);
+      if (isRefusal(ready)) return ready;
+      const { montage } = engine.view(ready);
+      const count = montage?.stories.length ?? 0;
+      if (count === 0) return no(`Request #${job.id} has no stories to choose from. ${stands(job.id)}`);
+      const story = /^[1-9]$/.test(text) ? Number(text) : 0;
+      if (story < 1 || story > count) {
+        return no(`\`text\` must be the number of one of the stories of montage #${job.id}: 1 to ${count}.`);
+      }
+      if (ready.state === "preview_ready" && montage?.chosen === story) {
+        return no(`Story ${story} is the one the preview of montage #${job.id} shows already.`);
+      }
+      return (await engine.chooseStory(job.id, story, turn.by))
+        ? yes(
+            `The video of montage #${job.id} is being put together from story ${story}. The bot posts its preview when it is ready.`,
+          )
+        : no(`Story ${story} of montage #${job.id} could not be chosen. ${stands(job.id)}`);
+    }
+
+    case "stories": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const ready = await changeable(job);
+      if (isRefusal(ready)) return ready;
+      return (await engine.otherStory(job.id, turn.by))
+        ? yes(`The bot shows the stories of montage #${job.id} again, and waits for a choice.`)
+        : no(`Request #${job.id} has no preview with other stories to go back to. ${stands(job.id)}`);
+    }
+
+    case "apart": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      if (await ops.apart(job.id)) {
+        return yes(
+          `Request #${job.id} makes a video of each clip now, and no montage of them. ${stands(job.id)}`,
+        );
+      }
+      return (await engine.separate(job.id, turn.by))
+        ? yes(
+            `Request #${job.id} is being made anew with a video of each clip, and no montage of them. The bot posts its ${comes({ ...job, kind: "post" })}.`,
+          )
+        : no(
+            `Request #${job.id} cannot be made into a video of each clip: that takes a montage of two to ten clips and pictures sent in the chat, none of whose stories is chosen yet. ${stands(job.id)}`,
+          );
+    }
+
     case "go": {
       const job = owned();
       if (isRefusal(job)) return job;
+      if (job.kind === "montage") {
+        if (job.state === "understanding") {
+          return yes(`Nothing had to be done for this: montage #${job.id} has begun. ${stands(job.id)}`);
+        }
+        switch (job.state === "collecting" ? await ops.begin(job.id, turn.by) : "gone") {
+          case "begun":
+            return yes(
+              `Montage #${job.id} begins. Its footage is read first, which takes minutes; the bot then posts its stories for the person to choose from.`,
+            );
+          case "empty":
+            return no(`Montage #${job.id} has no clip and no picture yet: there is nothing to begin with.`);
+          default:
+            return no(
+              job.state === "proposed"
+                ? `The stories of montage #${job.id} wait for a choice: its video is made once the person says which one (story).`
+                : `There is nothing to begin for montage #${job.id}. ${stands(job.id)}`,
+            );
+        }
+      }
       if (isGroup(job.chatId) && ON_THE_WAY.includes(job.state)) {
         return yes(
           `Nothing had to be done for this: in a group the preview of request #${job.id} is drawn and posted by itself, and it is on its way.`,
@@ -382,7 +481,13 @@ async function carryOut(
       if (text === "") return no("`text` must hold the change, in the person's words.");
       const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
+      const anew = unchosen(ready);
       const said = await engine.requestEdit(job.id, text, turn.by);
+      if (said === "started" && anew) {
+        return yes(
+          `The stories of montage #${job.id} are being told anew with what the person said. The bot posts them again for a choice.`,
+        );
+      }
       return said === "started"
         ? yes(
             `The change is being applied to request #${job.id}. The bot shows the result when it is done: a new proposal, or a new preview.`,
@@ -409,9 +514,11 @@ async function carryOut(
       if (chosen === undefined) return no(`There is no template "${templateId}". ${templatesLine()}`);
       const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
+      if (unchosen(ready)) return no(turnedAway("unchosen", ready));
       const wrong = misfit(
         chosen.manifest,
-        store.listMedia(job.id).map((item) => item.kind),
+        // All that came for a montage is one video by now.
+        job.kind === "montage" ? ["video"] : store.listMedia(job.id).map((item) => item.kind),
       );
       if (wrong === "needs_picture") {
         return no(
@@ -425,7 +532,7 @@ async function carryOut(
       }
       return (await engine.chooseTemplate(job.id, templateId, turn.by))
         ? yes(
-            `Request #${job.id} is being made again in the template "${chosen.manifest.name}". The bot posts the new ${comes(job)}.`,
+            `Request #${job.id} is being made again in the template "${chosen.manifest.name}". The bot posts the new ${job.kind === "montage" ? "preview" : comes(job)}.`,
           )
         : no(`Another template cannot be chosen for request #${job.id} now. ${stands(job.id)}`);
     }
@@ -435,6 +542,7 @@ async function carryOut(
       if (isRefusal(job)) return job;
       const ready = await changeable(job);
       if (isRefusal(ready)) return ready;
+      if (unchosen(ready)) return no(turnedAway("unchosen", ready));
       if (text === "") {
         return (await engine.askStyle(job.id, turn.by))
           ? yes(

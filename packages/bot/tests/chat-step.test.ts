@@ -72,7 +72,7 @@ describe("the shape of a conversation's answer", () => {
     expect(chatSchema.parse({ reply: "أهلًا", actions: [] })).toEqual({ reply: "أهلًا", actions: [] });
     const all = CHAT_ACTIONS.map((name) => ({ do: name, jobId: 3, text: "نص", templateId: "quote" }));
     expect(chatSchema.parse({ reply: "", actions: all }).actions.map((a) => a.do)).toEqual([...CHAT_ACTIONS]);
-    expect(CHAT_ACTIONS).toHaveLength(16);
+    expect(CHAT_ACTIONS).toHaveLength(20);
   });
 
   it("refuses an action it does not know, and a part it was not asked for", () => {

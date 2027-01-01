@@ -52,6 +52,7 @@ const input: DesignInput = {
 const answer = {
   outcome: "design",
   files,
+  changes: [],
   fields: [{ key: "caption", value: "افتتاح الخط" }],
   note: "جعلتُ الخلفية حمراء",
   reason: null,
@@ -224,6 +225,7 @@ describe("the designer on Claude", () => {
     expect(sent.body.output_config.effort).toBe("high");
     expect(sent.body.output_config.format.type).toBe("json_schema");
     expect(Object.keys(sent.body.output_config.format.schema.properties).sort()).toEqual([
+      "changes",
       "fields",
       "files",
       "note",
@@ -317,6 +319,7 @@ describe("the designer on Claude", () => {
       content: JSON.stringify({
         outcome: "cannot",
         files,
+        changes: [],
         fields: [],
         note: "",
         reason: "لا أستطيع توليد صورة",
@@ -395,6 +398,7 @@ describe("the designer on Gemini", () => {
     };
     expect(body.systemInstruction.parts[0]?.text).toContain("CONTRACT-TEXT");
     expect(Object.keys(body.generationConfig.responseJsonSchema.properties).sort()).toEqual([
+      "changes",
       "fields",
       "files",
       "note",

@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { runAction, shownPreviews, type TurnContext } from "../src/chat/actions.ts";
-import type { ChatDone } from "../src/claude/prompts.ts";
+import { shownPreviews } from "../src/chat/actions.ts";
 import type { ChatAction, ChatDo, Draft } from "../src/claude/schemas.ts";
-import { createLogger } from "../src/log.ts";
 import { B, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
+import { actionDeps as deps, run } from "./helpers/chat.ts";
 import type { FakeUser } from "./helpers/fake-telegram.ts";
 import {
   datas,
@@ -19,38 +18,6 @@ import {
   withHeadline,
 } from "./helpers/flow.ts";
 import { photo } from "./helpers/paths.ts";
-
-const quiet = createLogger({ secrets: [], write: () => {} });
-const deps = (t: TestApp) => ({
-  config: t.config,
-  store: t.store,
-  clock: t.clock,
-  renderer: t.renderer,
-  log: quiet,
-});
-
-/** Carries out one action as the conversation would: for this speaker, in their own chat. */
-function run(
-  t: TestApp,
-  action: Partial<ChatAction> & { do: ChatDo },
-  more: Partial<TurnContext> & { as?: FakeUser } = {},
-): Promise<ChatDone> {
-  const { as = t.editor, ...turn } = more;
-  return runAction(
-    deps(t),
-    { engine: t.app.engine, giveText: t.app.intake.giveText, api: t.app.bot.api },
-    { jobId: null, text: null, templateId: null, ...action },
-    {
-      chatId: as.id,
-      by: as.id,
-      said: "كلام المحرّر",
-      rawLength: 12,
-      shown: shownPreviews(deps(t), as.id),
-      hurry: new AbortController().signal,
-      ...turn,
-    },
-  );
-}
 
 const stateOf = (t: TestApp, id = 1): string | undefined => t.store.getJob(id)?.state;
 /** Everything a refused action must leave alone: the job, the chat's messages and its wait. */

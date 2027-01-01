@@ -14,6 +14,13 @@ export interface DesignFile {
   content: string;
 }
 
+/** One part of a file put in place of another. What is found stands in the file exactly once. */
+export interface DesignChange {
+  file: string;
+  find: string;
+  replace: string;
+}
+
 /** A template's file as the database holds it. */
 export interface StoredFile {
   name: string;
@@ -37,6 +44,57 @@ const WRITABLE = /^(template\.json|index\.html|[a-z0-9][a-z0-9-]*\.(css|svg))$/;
 const CARRIED = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|webp|woff2)$/;
 const TEXT = /\.(json|html|css|svg)$/;
 const PREVIEW = /^preview(\.new)?\.jpg$/;
+
+/**
+ * The template a designer's answer makes of the one it starts from: whole files take the
+ * place of those of their name, then each change is made in order. A page and a description
+ * without a change among them are a whole template, and nothing else stays. Without a start
+ * there is nothing that could be changed. Either every change finds its one place or none
+ * is made.
+ */
+export function written(
+  start: DesignFile[] | undefined,
+  files: DesignFile[],
+  changes: DesignChange[],
+): { ok: true; files: DesignFile[] } | { ok: false; problems: string[] } {
+  if (changes.length === 0) {
+    const whole = [MANIFEST, PAGE].every((name) => files.some((file) => file.name === name));
+    if (start === undefined || whole) return { ok: true, files };
+  }
+  if (start === undefined) {
+    return {
+      ok: false,
+      problems: [
+        "`changes` has nothing to change: this design does not start from a template of its own. Write every file of it whole in `files`",
+      ],
+    };
+  }
+  const now = new Map([...start, ...files].map((file) => [file.name, file.content]));
+  const problems: string[] = [];
+  for (const { file, find, replace } of changes) {
+    const content = now.get(file);
+    const refuse = (why: string): void => {
+      problems.push(
+        `${file}: ${why}. None of your changes was made. Write this file whole in \`files\`, or give a \`find\` that is copied from it and occurs in it once`,
+      );
+    };
+    if (content === undefined) {
+      refuse("there is no such file");
+      continue;
+    }
+    if (find === "") {
+      refuse("a change has an empty `find`");
+      continue;
+    }
+    const around = content.split(find);
+    const shown = JSON.stringify(find.length > 80 ? `${find.slice(0, 80)}…` : find);
+    if (around.length === 2) now.set(file, around.join(replace));
+    else if (around.length === 1) refuse(`${shown} is not in the file`);
+    else refuse(`${shown} occurs ${around.length - 1} times in the file`);
+  }
+  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
+  return { ok: true, files: [...now].map(([name, content]) => ({ name, content })) };
+}
 
 const HEAD_LINES = [
   {

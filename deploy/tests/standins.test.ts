@@ -263,6 +263,7 @@ describe("the stand-in for Claude", () => {
         { name: "template.json", content: '{ "id": "custom" }' },
         { name: "index.html", content: "<main>خبر عاجل — 😀 «اقتباس»</main>\n".repeat(40) },
       ],
+      changes: [],
       fields: [{ key: "headline", value: "افتتاح خط المترو" }],
       note: "بطاقة داكنة بخط عريض.",
       reason: null,

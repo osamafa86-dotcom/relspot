@@ -319,6 +319,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const looks = new Map<string, Look>();
   /** Montages whose links to Drive are being read. */
   const reading = new Set<number>();
+  /** Requests whose last words were long enough to be the first part of a longer text. */
+  const split = new Set<number>();
   /** What came of what was sent, for the next card of a montage or for the chat when it begins. */
   const notes = new Map<number, string[]>();
   const note = (jobId: number, text: string): void => {
@@ -341,6 +343,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   async function start(job: JobRow, by = job.ownerId): Promise<void> {
     waits.get(job.id)?.();
     waits.delete(job.id);
+    split.delete(job.id);
     const moved = store.moveJob(
       job.id,
       "collecting",
@@ -452,6 +455,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   /** Nothing more is on its way for the job: start it, or ask once for its text. */
   async function settle(jobId: number): Promise<void> {
     if (busy(jobId)) return;
+    split.delete(jobId);
     let job = store.getJob(jobId);
     if (job?.state !== "collecting") return;
     const links = deps.drive !== undefined && driveLinks(job.editorText).length > 0;
@@ -912,10 +916,15 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     if (typeof opened !== "number") await answerIn(ctx, opened === "disk_guard" ? M.diskFull : M.noRoom);
   });
 
-  /** The person's gathering job has a text and still waits: for the rest of it, or for its album. */
+  /**
+   * The person's gathering job has a text and still waits: for the rest of it, or for its
+   * album. What is said to a montage that waits for its button stands on its own, unless
+   * Telegram split it: it can be the word to begin.
+   */
   function continues(where: Where): boolean {
     const current = store.findCollecting(where);
-    return current !== undefined && current.editorText !== "" && busy(current.id);
+    if (current === undefined || current.editorText === "" || !busy(current.id)) return false;
+    return !awaitsButton(current.id) || split.has(current.id);
   }
 
   async function giveText(where: Where, text: string, rawLength: number, jobId?: number): Promise<boolean> {
@@ -937,6 +946,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const job = colleagues ?? own();
     if (job === undefined) return false;
     addText(job, text.trim());
+    if (rawLength >= MAY_CONTINUE) split.add(job.id);
+    else split.delete(job.id);
     if (rawLength >= MAY_CONTINUE || awaitsButton(job.id)) {
       waitForMore(job.id);
       return true;

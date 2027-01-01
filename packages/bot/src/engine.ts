@@ -8,6 +8,7 @@ import {
   type MediaItem,
   OWN_TEMPLATE_ID,
   type SizeId,
+  sceneStarts,
   type TemplateManifest,
   takes,
 } from "@relspot/core";
@@ -67,6 +68,7 @@ import {
   type StoredFile,
   textFiles,
   writeTemplateFolder,
+  written,
 } from "./design-files.ts";
 import {
   checkProblems,
@@ -244,6 +246,18 @@ export interface JobView {
   reopenable: boolean;
   /** Delivered in a style of its own that the team has not saved. */
   unsavedStyle: boolean;
+  /** What a montage offers, and the video made of it. */
+  montage?: MontageView;
+}
+
+/** A montage's stories and the scenes of the one its video is made from, as a conversation is told of them. */
+export interface MontageView {
+  stories: { title: string; summary: string; seconds: number; scenes: number }[];
+  /** What the chat was told of the material: files left out, speech nobody wrote out. */
+  remarks: string[];
+  /** Once a story is chosen: which one, counted from one, and what is seen when, in seconds. */
+  chosen?: number;
+  scenes: { from: number; to: number; shot: number; seen?: string; text?: string }[];
 }
 
 /** The texts that go with a delivery: one for each platform that got one. */
@@ -577,6 +591,33 @@ export class JobEngine {
       retryable: this.#retryable(job),
       reopenable: this.reopenable(job),
       unsavedStyle: job.state === "delivered" && this.#unsavedStyle(job) !== undefined,
+      ...(job.kind === "montage" ? { montage: this.#montageView(job) } : {}),
+    };
+  }
+
+  #montageView(job: JobRow): MontageView {
+    const offer = this.#montage.offerOf(job);
+    const draft = keptDraftSchema.safeParse(job.draft).data;
+    const cut = draft?.cut;
+    const chosen = this.#montage.footage(job.id)?.chosen;
+    const starts = cut === undefined ? [] : sceneStarts(cut);
+    const shots = draft === undefined ? [] : this.#montage.scenes(job.id, draft);
+    return {
+      stories: (offer?.stories ?? []).map(({ title, summary, seconds, scenes }) => ({
+        title,
+        summary,
+        seconds,
+        scenes,
+      })),
+      remarks: offer?.remarks ?? [],
+      ...(cut === undefined || chosen === undefined ? {} : { chosen }),
+      scenes: (cut?.scenes ?? []).map((scene, index) => ({
+        from: starts[index] ?? 0,
+        to: starts[index + 1] ?? (cut === undefined ? 0 : cutSec(cut)),
+        shot: shots[index]?.shot ?? 0,
+        ...(shots[index]?.seen === undefined ? {} : { seen: shots[index].seen }),
+        ...(scene.text === undefined ? {} : { text: scene.text.text }),
+      })),
     };
   }
 
@@ -781,16 +822,22 @@ export class JobEngine {
     return true;
   }
 
-  /** One of a montage's stories was chosen: the video is made from it and previewed. */
+  /**
+   * One of a montage's stories was chosen, from their card or from the preview of another:
+   * the video is made from it and previewed.
+   */
   async chooseStory(jobId: number, no: number, by: number): Promise<boolean> {
     const { store, clock } = this.#deps;
     const job = store.getJob(jobId);
-    const draft = job?.kind === "montage" ? this.#montage.stories(jobId)[no - 1] : undefined;
+    if (job?.kind !== "montage" || (job.state !== "proposed" && job.state !== "preview_ready")) return false;
+    const seen = job.state === "preview_ready";
+    if (seen) this.#montage.setAside(job);
+    const draft = this.#montage.stories(jobId)[no - 1];
     // A template the story was told in may have been deleted since.
-    if (job === undefined || draft === undefined || this.#design(job, draft) === undefined) return false;
+    if (draft === undefined || this.#design(job, draft) === undefined) return false;
     const moved = store.moveJob(
       jobId,
-      "proposed",
+      job.state,
       "preview_queued",
       { actor: `user:${by}`, now: clock.now(), note: "story chosen", data: { story: no } },
       { draft, specRev: job.specRev + 1, pending: null, designBefore: null },
@@ -798,6 +845,7 @@ export class JobEngine {
     if (!moved) return false;
     this.#montage.chose(jobId, no);
     await this.#movedOn(jobId);
+    if (seen) await this.#disarmPreviews(jobId);
     await this.#enqueued(jobId, "preview");
     return true;
   }
@@ -3137,12 +3185,12 @@ export class JobEngine {
     let kept: Attempt | undefined;
     /** The check of the design last written found nothing. */
     let clean = false;
-    for (let round = 0; round <= config.design.rounds; round++) {
+    let rounds = config.design.rounds;
+    for (let round = 0; round <= rounds; round++) {
       if (round > 0 && store.getJob(job.id)?.state === "designing") {
-        await this.#show(
-          job.id,
-          designingCard(job.id, M.designRound(job.id, round, config.design.rounds)),
-        ).catch((error: unknown) => log.warn("a card could not be updated", { jobId: job.id, error }));
+        await this.#show(job.id, designingCard(job.id, M.designRound(job.id, round, rounds))).catch(
+          (error: unknown) => log.warn("a card could not be updated", { jobId: job.id, error }),
+        );
       }
       const outcome = await this.#ask(job.id, () =>
         claude.design(review === undefined ? input : { ...input, review }, signal),
@@ -3158,19 +3206,40 @@ export class JobEngine {
         if (review === undefined || clean) break;
         continue;
       }
-      const tried = await this.#tryDesign(job, about, outcome, signal);
+      // A change is made in what the designer was last shown. An example is no template of the request.
+      const start = review?.files ?? (input.base.role === "current" ? input.base.files : undefined);
+      const made = written(start, outcome.files, outcome.changes ?? []);
+      if (!made.ok) {
+        log.info("parts of a design found no place", { jobId: job.id, round, problems: made.problems });
+        // Asking for the file whole takes none of the rounds the design itself may need, once.
+        if (rounds === config.design.rounds) rounds += 1;
+        review = {
+          files: start ?? outcome.files,
+          fields: review?.fields ?? current.fields,
+          problems: made.problems,
+          pictures: [],
+        };
+        clean = false;
+        continue;
+      }
+      const fields =
+        outcome.fields.length === 0 && start !== undefined
+          ? (review?.fields ?? current.fields)
+          : outcome.fields;
+      const tried = await this.#tryDesign(job, about, { ...outcome, files: made.files, fields }, signal);
       // How many rounds a design takes, and over what, is how a model is judged for this step.
       log.info("a design was checked", {
         jobId: job.id,
         round,
         problems: tried.problems,
         usable: tried.attempt !== undefined,
+        parts: outcome.changes?.length ?? 0,
       });
       if (tried.attempt !== undefined) kept = tried.attempt;
       clean = tried.problems.length === 0;
       review = {
-        files: outcome.files,
-        fields: outcome.fields,
+        files: made.files,
+        fields,
         problems: tried.problems,
         pictures: tried.pictures,
       };

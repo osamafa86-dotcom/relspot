@@ -121,13 +121,16 @@ body::after {
  * and then, shown how the renderer drew it, that it stays as it is.
  */
 const designer = (request: { nth: number }) =>
-  request.nth === 0 ? designed() : { outcome: "keep", files: [], fields: [], note: "", reason: null };
+  request.nth === 0
+    ? designed()
+    : { outcome: "keep", files: [], changes: [], fields: [], note: "", reason: null };
 const designed = () => ({
   outcome: "design",
   files: ["template.json", "index.html", "style.css"].map((name) => {
     const content = readFileSync(path.join(root, "templates/news", name), "utf8");
     return { name, content: name === "style.css" ? `${content}${FRAME_OF_THE_STYLE}` : content };
   }),
+  changes: [],
   fields: NEWS_DRAFT.fields,
   note: "إطار ملوّن حول الصورة.",
   reason: null,

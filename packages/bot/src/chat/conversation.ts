@@ -47,12 +47,15 @@ const MAX_WAITING = 5;
 const TELEGRAM_TEXT = 4096;
 /** Telegram shows "typing" for about five seconds: it is shown again before that ends. */
 const TYPING_EVERY_MS = 4000;
-/** After `create`, an action of these that names no request means the one just made. */
+/** After `create` or `montage`, an action of these that names no request means the one just made. */
 const ON_A_REQUEST: ReadonlySet<ChatDo> = new Set<ChatDo>([
   "go",
   "approve",
   "edit",
   "answer",
+  "story",
+  "stories",
+  "apart",
   "template",
   "style",
   "stop",
@@ -261,7 +264,8 @@ export function createConversation(
           const done = await runAction(deps, ops, action, context);
           acts.push(done);
           if (!done.done) refused = true;
-          else if (action.do === "create" && done.jobId !== null) made = done.jobId;
+          else if ((action.do === "create" || action.do === "montage") && done.jobId !== null)
+            made = done.jobId;
         }
       }
       return refused;
