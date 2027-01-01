@@ -7,6 +7,10 @@ Decisions taken while a plan was carried out, where the plan and the design left
 - Ruling: Arabic is set at 1.4 from line to line in headlines, and the red boxes go lower than in Turkish, for the dots of a final ي; the title's box is made taller so that the text keeps its size — cost if wrong: a card stands a little higher over the picture than before.
 - Ruling: how much a picture is darkened is measured under each text and logo, and only ever raised: where the design's own darkening serves, the picture stays as it was drawn — cost if wrong: a very bright picture comes out darker than an editor likes, most of all at 16:9.
 - Ruling: a clip is judged by six moments and a montage by the middle of each scene, twelve at most, and the darkest need holds for the whole clip, so that nothing changes while it plays — cost if wrong: a flash between two moments is not seen, and a dark scene is darkened for the sake of a bright one.
+- Ruling: the owner asked for one word under the logo over a clip and the source along the side, from a sample; the change is made for every language, the Turkish one included, whose reference had the long line — cost if wrong: the Turkish page asks for its line back.
+- Ruling: the word is the template's category, and the model is told to write it for every clip: the kind of piece or its place, and «عاجل» only when the editor says so; without one the brand's square stands there — cost if wrong: a word the editor did not ask for, changed with one sentence.
+- Ruling: one source for the whole clip, as the request has one — cost if wrong: archive footage inside a montage is not marked by itself.
+- Ruling: a red box whose capitals carry a mark (İ, Ğ, Ö, Ü) is 0.076 of the type's size taller, upward, and its lines stand that much further apart; a box without one keeps the reference's size — cost if wrong: two headlines of one page differ by 8 px in the height of their boxes.
 - Ruling: a clip that cannot be looked at is drawn as designed — its render says what is wrong with it — cost if wrong: a pale source line over that clip.
 
 ## The montage editor and the open AI key

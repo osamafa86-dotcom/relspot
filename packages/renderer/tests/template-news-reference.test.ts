@@ -95,20 +95,31 @@ describe("the news template beside the owner's reference, frame by frame", () =>
   const harness = templateHarness("news");
   const frames = new Map<number, Promise<Frame>>();
   let o: OpenedPage;
+  let strip: OpenedPage;
+  const strips = new Map<number, Promise<Frame>>();
   let turn: Promise<unknown> = Promise.resolve();
   beforeAll(async () => {
     // Opened for a clip whose video is as long as the reference.
     const tail = harness.deps().catalog.get("news")?.manifest.motion?.tailSec ?? 0;
     const duration = reference.frames / reference.fps - tail;
     o = await harness.open({ fields: REFERENCE, media: { main: "portrait" } }, "9:16", { duration });
+    // In the reference the strip held the whole title. The owner has since asked for one word
+    // there; how the strip moves is still the reference's, and is measured on the reference's text.
+    const title = `${REFERENCE.headline} ${REFERENCE.highlight}`;
+    strip = await harness.open(
+      { fields: { ...REFERENCE, category: title }, media: { main: "portrait" } },
+      "9:16",
+      { duration },
+    );
   });
-  afterAll(() => o?.close());
-  const frame = (n: number): Promise<Frame> => {
-    let made = frames.get(n);
+  afterAll(() => Promise.all([o?.close(), strip?.close()]));
+  const frame = (n: number, page: "card" | "strip" = "card"): Promise<Frame> => {
+    const known = page === "strip" ? strips : frames;
+    let made = known.get(n);
     if (!made) {
-      made = turn.then(async () => read((await o.frame(n / reference.fps)).png));
+      made = turn.then(async () => read((await (page === "strip" ? strip : o).frame(n / reference.fps)).png));
       turn = made.catch(() => {});
-      frames.set(n, made);
+      known.set(n, made);
     }
     return made;
   };
@@ -126,7 +137,6 @@ describe("the news template beside the owner's reference, frame by frame", () =>
     expect(await drawn(".description")).toBeCloseTo(36, 0);
     expect(await drawn(".source")).toBeCloseTo(30, 0);
     expect(await drawn(".strip")).toBeCloseTo(44, 0);
-    expect(await drawn(".strip-source")).toBeCloseTo(30, 0);
   });
 
   it("covers the footage at the end as much as the reference does", async () => {
@@ -173,7 +183,7 @@ describe("the news template beside the owner's reference, frame by frame", () =>
     it(`${name}: ${track.length} frames`, async () => {
       const off: { frame: number; by: number; wanted: number[]; drawn: (number | undefined)[] }[] = [];
       for (const [n, ...wanted] of track) {
-        const drawn = readers[name]?.(await frame(n)) ?? [];
+        const drawn = readers[name]?.(await frame(n, name.startsWith("strip") ? "strip" : "card")) ?? [];
         const by = Math.max(
           ...wanted.map((value, i) => Math.abs(value - (drawn[i] ?? Number.POSITIVE_INFINITY))),
         );

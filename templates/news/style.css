@@ -208,7 +208,7 @@ html[data-size="16x9"][dir="rtl"] .dim::after {
 }
 
 /* Spacing would pull the joined letters of Arabic apart. */
-html[dir="rtl"] :is(.chip, .source, .strip, .strip-source) {
+html[dir="rtl"] :is(.chip, .source, .strip) {
   letter-spacing: 0;
 }
 
@@ -267,6 +267,16 @@ html[dir="rtl"] :is(.headline, .scene-text:not(.scene-number, .scene-box)) {
   box-decoration-break: clone;
 }
 
+/* Ğ, İ, Ö and Ü stand higher than the other capitals: their box goes up to hold the mark, and
+   the lines make room for it. */
+:is(.highlight, .scene-box):has([data-high-marks]) {
+  line-height: 1.366;
+}
+
+:is(.highlight, .scene-box) .ink[data-high-marks] {
+  padding-top: 0.135em;
+}
+
 /* In Arabic the box goes down to hold the dots of a final ي, and the lines make room for it.
    The last box reaches under its line: the padding keeps it inside the text. */
 html[dir="rtl"] .highlight {
@@ -322,8 +332,8 @@ html[data-needs~="logo"] .shade {
 }
 
 /* ---------------------------------------------------------------------------------------
-   Over a clip. The card comes in part by part, folds into a strip under the logo, and the
-   clip ends on the logo in the middle of the blurred, darkened footage. Every start, length,
+   Over a clip. The card comes in part by part, folds into a strip of one word under the logo,
+   the source stands along the side, and the clip ends on the logo in the middle of the blurred, darkened footage. Every start, length,
    distance and curve below was measured on the owner's reference, frame by frame
    (docs/reference/video-template-reference.md), and template-news-reference.test.ts holds the
    template to it. The footage runs on for 0.8 s under the end card, and its last frame stands
@@ -382,7 +392,6 @@ html[data-needs~="logo"] .shade {
   --inward: calc(2 * var(--ltr) - 1);
   --strip-height: 62px;
   --strip-pad: 16px;
-  --strip-second: 28px;
   /* When the card begins to leave, and when the end begins. */
   --close: calc(var(--duration) - 4.1s);
   --leave: calc(var(--duration) - 4.25s);
@@ -411,29 +420,25 @@ html[data-motion="full"] {
 html[data-size="16x9"] {
   --strip-height: 68px;
   --strip-pad: 18px;
-  --strip-second: 31px;
 }
 
-/* The strip: one line as high as the reference's; a text too long for it at its smallest
-   size takes a second line, and the strip grows with it. */
+/* The strip: one line, as high as the reference's. */
 .compact {
   display: none;
   margin-top: 27px;
+  font-size: 40px;
+}
+
+html[data-size="16x9"] .compact {
+  font-size: 44px;
 }
 
 html[data-motion="full"] .compact {
   display: block;
 }
 
-.strip-room {
-  /* Two lines fit only at the second size or less: a text first shrinks to stay on one line. */
-  max-height: calc(var(--strip-height) + 1.25 * var(--strip-second));
-  font-size: 40px;
-}
-
 .strip {
   width: fit-content;
-  max-width: min(100%, 1100px);
   padding: calc((var(--strip-height) - 1.25em) / 2) var(--strip-pad);
   overflow: hidden; /* the text slides in from under its lower edge */
   color: var(--brand-on-accent);
@@ -442,6 +447,14 @@ html[data-motion="full"] .compact {
   letter-spacing: 0.011em;
   line-height: 1.25;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* With no word for it, the brand's red square stands there. */
+.strip:not(:has(.strip-ink)) {
+  width: 30px;
+  height: 30px;
+  padding: 0;
 }
 
 .strip-ink {
@@ -449,34 +462,136 @@ html[data-motion="full"] .compact {
 }
 
 /* The strip keeps its height; Arabic stands a little higher in it, so that its dots are not cut. */
-html[dir="rtl"] .strip {
+html[dir="rtl"] .strip:where(:has(.strip-ink)) {
   --lift: 0.09em;
   padding-block: calc((var(--strip-height) - 1.25em) / 2 - var(--lift))
     calc((var(--strip-height) - 1.25em) / 2 + var(--lift));
 }
 
-.strip-source {
-  margin-top: 20px;
-  color: color-mix(in srgb, var(--on-photo) 78%, transparent);
-  font-size: var(--source-size);
-  font-weight: 600;
-  font-stretch: 75%;
-  line-height: 1.3;
-  letter-spacing: 0.011em;
-  text-shadow: var(--halo);
+/* The source, down the side across from the logo, as in the sample the owner sent: a camera, and
+   under it the words, the tops of their letters toward the edge of the picture. */
+.side {
+  display: none;
+  position: absolute;
+  top: 29.17vh;
+  inset-inline-end: 60px;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  z-index: 1; /* above the card's darkening */
 }
 
-/* The strip's source has no darkening of its own. Over a clip too bright for it, it gets a ground. */
-html[data-needs~="strip"] .strip-source {
-  margin-top: 12px;
+html:is([data-motion="full"], [data-motion="short"]) .side {
+  display: flex;
+}
+
+/* Its lens looks into the picture. */
+.side-camera {
+  flex: none;
+  width: 30px;
+  height: 22px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--on-photo);
+  stroke-width: 2.7;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--shade) 55%, transparent));
+}
+
+html:not([dir="rtl"]) .side-camera {
+  scale: -1 1;
+}
+
+.side-body {
+  stroke-dasharray: 1;
+}
+
+.side-light {
+  fill: var(--brand-accent);
+  stroke: none;
+  opacity: 0;
+}
+
+.side-light,
+.side-lens {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+/* A long source gets smaller first, and takes a second line only then. */
+.side-room {
+  max-width: 50px;
+  max-height: 540px;
+  line-height: 1.25;
+  writing-mode: vertical-rl;
+}
+
+html[dir="rtl"] .side-room {
+  rotate: 180deg;
+}
+
+.side-text {
+  --down: 1;
   color: var(--on-photo);
+  font-weight: 500;
+  text-shadow: var(--halo);
+  text-wrap: balance;
 }
 
-html[data-needs~="strip"] .strip-source > span {
-  display: inline-block;
-  padding: 0.24em var(--strip-pad) 0.3em;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--shade) max(62%, var(--need-strip)), transparent);
+html[dir="rtl"] .side-text {
+  --down: -1;
+}
+
+/* Over a clip too bright for it, the whole edge of the picture darkens, as a lens does it: most
+   beside the words, and with no border to be seen. A patch behind the words looks like a stain. */
+.side-shade {
+  --toward: 90deg;
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 420px;
+  background: linear-gradient(
+    var(--toward),
+    transparent,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.04), transparent) 10%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.16), transparent) 20%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.32), transparent) 30%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.5), transparent) 40%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.68), transparent) 50%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.84), transparent) 60%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.96), transparent) 70%,
+    color-mix(in srgb, var(--shade) var(--need-side), transparent) 80%
+  );
+  mask-image: linear-gradient(
+    rgb(0 0 0 / 0.55),
+    black var(--rect-side-y),
+    black calc(var(--rect-side-y) + var(--rect-side-h)),
+    rgb(0 0 0 / 0.35)
+  );
+}
+
+html[dir="rtl"] .side-shade {
+  --toward: 270deg;
+}
+
+html[data-needs~="side"] .side-shade {
+  display: block;
+}
+
+/* The card and the texts of the scenes leave the side free. */
+html:not([data-size="16x9"]):has(.side) :is(.card, .scene) {
+  --side-room: 52px;
+  inset-inline-end: calc(var(--edge) + var(--side-room));
+}
+
+html:not([data-size="16x9"]):has(.side) :is(.dim, .scene-dim) {
+  inset-inline-end: calc(-1 * (var(--edge) + var(--side-room)));
+}
+
+/* The card's own source keeps its room, so that the card stands where the reference has it. */
+html:is([data-motion="full"], [data-motion="short"]) .source {
+  visibility: hidden;
 }
 
 /* The square is the strip's red body, and what travels between the three states. */
@@ -649,12 +764,6 @@ html:is([data-motion="full"], [data-motion="short"]) .description .rs-line {
     clouds 0.32s var(--leaving) calc(var(--leave) + 0.02s + var(--turn) * 0.42) forwards;
 }
 
-html:is([data-motion="full"], [data-motion="short"]) .source {
-  animation:
-    clears 0.775s var(--rs-settle) 2.145s both,
-    clouds 0.32s var(--leaving) calc(var(--leave) + 0.1s) forwards;
-}
-
 /* --- The end: the footage blurs and darkens, logo and square meet in the middle. --- */
 
 html:is([data-motion="full"], [data-motion="short"]) {
@@ -701,10 +810,45 @@ html[data-motion="full"] .strip-ink {
     gone 0.01s linear calc(var(--close) + 0.71s) forwards;
 }
 
-html[data-motion="full"] .strip-source {
+/* The source is recorded: the red light comes on, the camera is drawn round it, and the words
+   come out of the camera. At the end they go back into it, and it shuts on its light. */
+html:is([data-motion="full"], [data-motion="short"]) .side-shade {
   animation:
-    strip-source-in 0.8s var(--arriving) calc(var(--leave) + 2.15s) both,
-    fade-out 0.35s linear var(--close) forwards;
+    fade-in 0.8s linear 1.9s both,
+    fade-out 0.6s linear calc(var(--close) + 0.3s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-light {
+  animation:
+    light-on 0.23s cubic-bezier(0.333, 0.667, 0.667, 1) 1.6s forwards,
+    light-blinks 0.64s linear 2.2s forwards,
+    light-on 0.2s linear calc(var(--close) + 0.1s) forwards,
+    light-off 0.23s cubic-bezier(0.667, 0, 0.667, 0.333) calc(var(--close) + 0.98s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-body {
+  animation:
+    appear 0.01s linear 1.76s both,
+    drawn 0.5s var(--rs-glide) 1.76s both,
+    undrawn 0.4s var(--rs-glide) calc(var(--close) + 0.6s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-lens {
+  animation:
+    lens-out 0.35s var(--rs-settle) 2.1s both,
+    lens-in 0.25s var(--rs-glide) calc(var(--close) + 0.5s) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-text {
+  animation:
+    words-run 0.77s var(--ease) 2.15s both,
+    words-back 0.55s var(--rs-glide) var(--close) forwards,
+    gone 0.01s linear calc(var(--close) + 0.55s) forwards;
+}
+
+/* The words are seen only once they are out of the camera. */
+html:is([data-motion="full"], [data-motion="short"]) .side-room {
+  clip-path: inset(0 -30px);
 }
 
 /* ---------------------------------------------------------------------------------------
@@ -1046,11 +1190,76 @@ html[data-identity-only]:is([data-motion="full"], [data-motion="short"]) .square
   }
 }
 
-@keyframes strip-source-in {
+@keyframes light-on {
   from {
-    transform: translateY(5px);
+    transform: scale(0);
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes light-blinks {
+  0%,
+  55% {
+    opacity: 1;
+  }
+
+  30%,
+  100% {
     opacity: 0;
-    filter: blur(1.5px);
+  }
+}
+
+@keyframes light-off {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(0);
+    opacity: 1;
+  }
+}
+
+@keyframes drawn {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes undrawn {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes lens-out {
+  from {
+    transform: translateX(-9px) scale(0);
+  }
+}
+
+@keyframes lens-in {
+  to {
+    transform: translateX(-9px) scale(0);
+  }
+}
+
+/* Out of the camera, which is above the words however they are turned. */
+@keyframes words-run {
+  from {
+    transform: translateY(calc(-101% * var(--down)));
+  }
+}
+
+@keyframes words-back {
+  to {
+    transform: translateY(calc(-101% * var(--down)));
   }
 }
 

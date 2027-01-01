@@ -5,6 +5,10 @@ kept outside this repository). It is the model for the «خبر» (`news`)
 template: the still version follows the intro card, the video version
 follows the whole timeline. All coordinates are on a 1080×1920 canvas.
 
+**Changed by the owner on 2027-01-01.** The tables below are what was measured
+on the reference. Over a clip two things now differ from it on purpose; see
+"What the owner changed" near the end.
+
 ## Identity
 
 - Brand: `saf_ post`. White wordmark `saf_` with `post` letter-spaced beneath.
@@ -126,9 +130,34 @@ Without a highlight the travelling square starts from the chip, which closes
 to a square; without a chip too it starts from the small red mark of the still
 design. A slide that carries the brand only plays the logo and the end card.
 
-The strip's text is the headline and the highlight on one line. A text too
-long for the line shrinks first (down to 20 px in the brand's measure), then
-takes a second line, and the strip grows with it.
+### What the owner changed
+
+- **The strip holds one word**, the template's `category`: the kind of piece
+  (coverage, report, breaking) or its place. In the reference it held headline
+  and highlight on one line, which reads as a long line under the logo for most
+  of the video. Its place, height and motion are still the reference's, and the
+  tests measure them on the reference's own text. Without a category the red
+  square stands there.
+- **The source stands along the side**, across from the logo, from the entrance
+  to the end, and only when the clip has one. Measured on a sample the owner
+  sent: a white camera outline 29 px wide from 61 to 90 across and from 560
+  down, and 17 px under it the words at about 27 px, running down the edge with
+  the tops of their letters toward it. In a page that reads from the left it is
+  mirrored to the right edge, off the card. Neither the card nor the strip
+  shows the source over a clip any more; the still design keeps it.
+
+| t | duration | The source |
+|---|---|---|
+| 1.60 | 0.23 | a red recording light comes on |
+| 1.76 | 0.50 | the camera is drawn round it; its lens comes out at 2.10 |
+| 2.15 | 0.77 | the words come out of the camera; the light blinks once and goes out |
+| T−4.10 | 0.55 | the words go back into the camera, and its light comes on |
+| T−3.60 | 0.50 | the lens goes in and the outline is undrawn |
+| T−3.12 | 0.23 | the light goes out |
+
+A long source gets smaller first (27 to 18 px) and then takes a second line.
+Over a clip too bright for it, the whole edge of the picture darkens softly,
+as a lens does it; a patch behind the words looked like a stain.
 
 ## File properties
 

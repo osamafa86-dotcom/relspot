@@ -102,10 +102,17 @@
     return parts;
   }
 
+  /** Puts a text in its place. data-high-marks: in capitals, it has a mark over a letter (İ, Ğ, Ö, Ü). */
+  function write(el, text) {
+    el.replaceChildren(...directed(text));
+    const capitals = text.toLocaleUpperCase(root.lang || undefined).normalize("NFD");
+    el.toggleAttribute("data-high-marks", /[\u0300-\u0314]/.test(capitals));
+  }
+
   function fillFields() {
     for (const el of document.querySelectorAll("[data-field]")) {
       const value = data.identityOnly ? "" : data.fields[el.dataset.field];
-      el.replaceChildren(...directed(value === undefined || value === null ? "" : String(value)));
+      write(el, value === undefined || value === null ? "" : String(value));
     }
   }
 
@@ -125,7 +132,7 @@
           if (!scene[el.dataset.sceneIf]) el.remove();
         }
         for (const el of copy.querySelectorAll("[data-scene]")) {
-          el.replaceChildren(...directed(scene[el.dataset.scene] ?? ""));
+          write(el, scene[el.dataset.scene] ?? "");
         }
         for (const el of [...copy.children]) {
           el.dataset.sceneId = scene.id;

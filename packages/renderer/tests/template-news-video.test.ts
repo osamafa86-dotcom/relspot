@@ -127,7 +127,7 @@ describe('template "news" over a clip', () => {
     expect(await o.page.locator("html").getAttribute("data-motion")).toBe("full");
     expectStretches(o.timeline, [
       [0, 2.92],
-      [6.22, 9.15],
+      [6.22, 8.6],
       [18.5, 20.45],
       [21.05, 21.65],
     ]);
@@ -160,8 +160,14 @@ describe('template "news" over a clip', () => {
     const strip = await picture(o, 10);
     expect(strip.isRed(80, 433), "the strip").toBe(true);
     expect(strip.white(72, 403, 700, 463).count, "the strip's text").toBeGreaterThan(300);
-    // The source is a white of 78%.
-    expect(strip.white(72, 475, 700, 520, 190).count, "the source under the strip").toBeGreaterThan(20);
+    expect(strip.white(0, 475, 700, 1900, 190).count, "nothing more under it").toBe(0);
+    for (const [name, frame] of [
+      ["with the card", card],
+      ["with the strip", strip],
+    ] as const) {
+      expect(frame.white(960, 560, 1080, 583).count, `the camera of the source, ${name}`).toBeGreaterThan(60);
+      expect(frame.white(960, 598, 1080, 900).count, `the source, ${name}`).toBeGreaterThan(300);
+    }
     expect(strip.white(72, 851, 700, 925).count, "the headline's place").toBe(0);
     expect(strip.at(300, 900)[3], "the headline's place").toBe(0);
     expect(strip.isRed(80, 1020), "the highlight's place").toBe(false);
@@ -257,26 +263,85 @@ describe('template "news" over a clip', () => {
     expect((await picture(o, 7.1)).isRed(mark.x + 15, mark.y + 15)).toBe(true);
     const strip = await picture(o, 10);
     expect(strip.isRed(mark.x + 15, mark.y + 15)).toBe(false);
-    expect(strip.isRed(80, 433)).toBe(true);
+    expect(strip.isRed(87, 417), "the square under the logo").toBe(true);
   });
 
-  it("joins headline and highlight on the strip, and takes a second line when one is not enough", async () => {
-    const short = await open(20);
+  it("writes one word under the logo: the kind of piece or its place, never the headline", async () => {
+    const o = await open(20);
     // biome-ignore lint/performance/useDomNodeTextContent: the test is about the transformed text
-    const text = await short.page.locator(".strip").evaluate((e) => (e as HTMLElement).innerText);
-    expect(text.replace(/\s+/g, " ").trim()).toBe("GÖZYAŞLARIYLA SON VEDA");
-    const one = await short.page.locator(".strip").boundingBox();
+    const text = await o.page.locator(".strip").evaluate((e) => (e as HTMLElement).innerText);
+    expect(text.trim()).toBe("FİLİSTİN");
+    const one = await o.page.locator(".strip").boundingBox();
     expect([one?.x, one?.y === undefined ? 0 : Math.round(one.y), one?.height]).toEqual([72, 402, 62]);
 
-    const long = await open(20, {
-      fields: { headline: fill("İ", 60), highlight: fill("Ğ", 40), source: "Kaynak: AA" },
-    });
-    const two = await long.page.locator(".strip").boundingBox();
-    expect(two?.height ?? 0).toBeGreaterThan(60);
-    expect((two?.x ?? 0) + (two?.width ?? 0)).toBeLessThanOrEqual(1080 - 72);
-    // The source keeps its place under the strip, whatever the strip's height.
-    const source = await long.page.locator(".strip-source").boundingBox();
-    expect(source?.y ?? 0).toBeGreaterThan((two?.y ?? 0) + (two?.height ?? 0));
+    const long = await open(20, { fields: { category: fill("M", 24), headline: "Son dakika" } });
+    const longest = await long.page.locator(".strip").boundingBox();
+    expect(longest?.height).toBe(62);
+    expect((longest?.x ?? 0) + (longest?.width ?? 0)).toBeLessThanOrEqual(1080 - 72);
+
+    // With no word for it, the brand's square stands there.
+    const none = await open(20, { fields: { headline: "Son dakika" } });
+    const square = await none.page.locator(".strip").boundingBox();
+    expect([square?.width, square?.height]).toEqual([30, 30]);
+  });
+
+  it("sets the source down the side across from the logo, where the owner's sample has it", async () => {
+    // In the sample: the camera from 61 to 90 across and from 560 down, the words to 949.
+    const source = "مشاهد أرشيفية - خاصة بالصفحة";
+    const ar = await open(20, { lang: "ar", fields: { headline: "عنوان الخبر", source } });
+    const camera = await ar.page.locator(".side-camera").boundingBox();
+    const words = await ar.page.locator(".side-room").boundingBox();
+    if (!camera || !words) throw new Error("the source is not on the page");
+    expect(camera.x).toBeGreaterThan(55);
+    expect(camera.x + camera.width).toBeLessThan(97);
+    expect(Math.round(camera.y)).toBe(560);
+    expect(words.height, "the words run down").toBeGreaterThan(5 * words.width);
+    expect(words.y + words.height).toBeGreaterThan(920);
+    expect(words.y + words.height).toBeLessThan(1000);
+
+    const tr = await open(20);
+    const across = await tr.page.locator(".side-camera").boundingBox();
+    expect((across?.x ?? 0) + (across?.width ?? 0) / 2).toBeCloseTo(1080 - camera.x - camera.width / 2, 0);
+
+    const none = await open(20, { fields: { category: "Gündem", headline: "Son dakika" } });
+    expect(await none.page.locator(".side").count(), "a clip without a source").toBe(0);
+  });
+
+  it("keeps the card and the source apart, however long they are", async () => {
+    for (const size of Object.keys(SIZES) as SizeId[]) {
+      for (const c of [{ fields: longest("M", "m") }, { lang: "ar" as const, fields: longest("ع", "ع") }]) {
+        const o = await open(20, c, size);
+        const apart = await o.page.evaluate(() => {
+          const side = document.querySelector(".side-room")?.getBoundingClientRect();
+          if (!side) return undefined;
+          return [...document.querySelectorAll(".chip, .headline, .ink, .description")].map((el) => {
+            const box = el.getBoundingClientRect();
+            return Math.max(side.left - box.right, box.left - side.right, box.top - side.bottom);
+          });
+        });
+        expect(Math.min(...(apart ?? [-1])), `${size} ${c.lang ?? "tr"}`).toBeGreaterThanOrEqual(10);
+      }
+    }
+  });
+
+  it("brings the source out of its camera, and takes it back at the end", async () => {
+    const o = await open(20);
+    const words = async (at: number) => (await picture(o, at)).white(960, 598, 1080, 900, 190).count;
+    const [before, coming, here, going, gone] = [
+      await words(2.0),
+      await words(2.25),
+      await words(12),
+      await words(18.85),
+      await words(19.2),
+    ];
+    expect(before).toBe(0);
+    expect(gone).toBe(0);
+    for (const part of [coming, going]) {
+      expect(part).toBeGreaterThan(0);
+      expect(part).toBeLessThan(here);
+    }
+    const end = await picture(o, 22.1);
+    expect(end.white(960, 500, 1080, 1000, 120).count, "over the end card").toBe(0);
   });
 
   it("starts from the right for Arabic", async () => {

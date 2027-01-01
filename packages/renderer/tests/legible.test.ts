@@ -148,18 +148,40 @@ describe("the news card over a bright picture", () => {
     expect([...low]).toEqual([0xf4, 0xf6, 0xf8]);
   });
 
-  it("gives the source under the strip a ground of its own over a bright clip", async () => {
+  it("darkens the side behind the source over a bright clip", async () => {
     const page = await open({ paint: [BRIGHT] }, "9:16", { duration: 20 });
     const at = 12;
-    expect(
-      underWhite(await ground(page, ".strip-source [data-field]", { paint: BRIGHT, at })),
-    ).toBeGreaterThanOrEqual(4.5);
+    expect(underWhite(await ground(page, ".side-text", { paint: BRIGHT, at }))).toBeGreaterThanOrEqual(4.5);
     expect(underWhite(await ground(page, ".logo", { paint: BRIGHT, at }))).toBeGreaterThanOrEqual(3);
+  });
+
+  it("darkens the picture under the card's text, never the text", async () => {
+    for (const lang of ["tr", "ar"] as const) {
+      const highlight = lang === "tr" ? "Son veda ve büyük tören alanı" : "قرارات جديدة في اللقاء السنوي";
+      const source = lang === "tr" ? "Kaynak: Ajanslar" : "المصدر: وكالات";
+      const page = await open(
+        { lang, paint: [BRIGHT], fields: { headline: "2026", highlight, source } },
+        "9:16",
+        {
+          duration: 20,
+        },
+      );
+      expect((await needs(page))?.split(" ")).toContain("side");
+      const box = await page.page.locator(".highlight .rs-line").first().boundingBox();
+      if (!box) throw new Error("no highlight");
+      const end = lang === "tr" ? box.x + box.width - 8 : box.x + 8;
+      const { png } = await page.frame(4);
+      const pixel = await sharp(png)
+        .extract({ left: Math.round(end), top: Math.round(box.y + box.height / 2), width: 1, height: 1 })
+        .raw()
+        .toBuffer();
+      expect([...pixel].slice(0, 3), `${lang}: the end of the red box`).toEqual([0xf6, 0x4b, 0x30]);
+    }
   });
 
   it("looks at every moment of a clip, and only then leaves it alone", async () => {
     const one = await open({ paint: [DARK, DARK, BRIGHT, DARK] }, "9:16", { duration: 20 });
-    expect((await needs(one))?.split(" ")).toEqual(expect.arrayContaining(["logo", "strip"]));
+    expect((await needs(one))?.split(" ")).toEqual(expect.arrayContaining(["logo", "side"]));
     const none = await open({ paint: [DARK, DARK] }, "9:16", { duration: 20 });
     expect(await needs(none)).toBeNull();
     const plain = await open({}, "9:16", { duration: 20 });

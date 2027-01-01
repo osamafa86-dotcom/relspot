@@ -1,4 +1,5 @@
 import type { Cut, SceneText } from "@relspot/core";
+import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
 import { type FitCase, templateHarness } from "./helpers/matrix.ts";
@@ -89,6 +90,55 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((page) => page.close()));
 });
 
+describe("Turkish capitals in the red boxes", () => {
+  const harness = templateHarness("news");
+  /** The boxes of the highlight, and how many white pixels each has in its top edge and just over it. */
+  const boxes = async (highlight: string) => {
+    const page = await harness.open(
+      {
+        lang: "tr",
+        media: { main: "portrait" },
+        paint: "#101418",
+        fields: { headline: "Son tören", highlight },
+      },
+      "9:16",
+    );
+    opened.push(page);
+    const rects = await page.page
+      .locator(".highlight .ink")
+      .evaluate((el) => [...el.getClientRects()].map(({ x, y, width, height }) => ({ x, y, width, height })));
+    const png = await page.capture();
+    return Promise.all(
+      rects.map(async (rect) => {
+        const top = Math.round(rect.y);
+        const { data, info } = await sharp(png)
+          .extract({ left: Math.round(rect.x), top: top - 6, width: Math.round(rect.width), height: 8 })
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let white = 0;
+        for (let i = 0; i < data.length; i += info.channels) {
+          if (Math.min(data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0) > 150) white++;
+        }
+        return { ...rect, white };
+      }),
+    );
+  };
+
+  it("holds the dots of İ and the bow of Ğ, and keeps a gap between two boxes", async () => {
+    const [first, second] = await boxes("En güzel dağlar ve eski şehirler");
+    if (!first || !second) throw new Error("the highlight has one line");
+    expect(first.white, "over the first box").toBe(0);
+    expect(second.white, "over the second box").toBe(0);
+    expect(second.y - first.y - first.height).toBeGreaterThanOrEqual(6);
+  });
+
+  it("leaves the box as the reference has it without such a mark", async () => {
+    const [plain] = await boxes("Son veda");
+    const [marked] = await boxes("Son düğün");
+    expect(plain?.height).toBeLessThan(marked?.height ?? 0);
+  });
+});
+
 describe("Arabic in the news card", () => {
   const harness = templateHarness("news");
   const open = async (fields: FitCase["fields"], clip?: { duration: number; cut?: Cut }) => {
@@ -115,7 +165,7 @@ describe("Arabic in the news card", () => {
   });
 
   it("holds the letters whole in the strip the card folds into", async () => {
-    const page = await open({ headline: DEEP_AND_HIGH, highlight: DEEP_AND_HIGH }, { duration: 15 });
+    const page = await open({ category: DEEP_AND_HIGH, headline: "عنوان الخبر" }, { duration: 15 });
     const strip = await reach(page, ".strip");
     const box = await page.page.locator(".strip").evaluate((el) => {
       const rect = el.getBoundingClientRect();
