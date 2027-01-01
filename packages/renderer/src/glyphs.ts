@@ -55,8 +55,9 @@ function findBody(node: TreeNode): TreeNode | undefined {
 function textHolders(node: TreeNode, field: string | undefined, found: TextHolder[] = []): TextHolder[] {
   if (node.nodeType !== ELEMENT || node.nodeName === "SCRIPT" || node.nodeName === "STYLE") return found;
   // The copies the runtime draws a moving text's lines with: the text itself is still there.
-  if (attribute(node, "class") === "rs-lines") return found;
-  const own = attribute(node, "data-field") ?? field;
+  // And the subtitles, whose characters stand once more in elements that say so.
+  if (["rs-lines", "rs-cues"].includes(attribute(node, "class") ?? "")) return found;
+  const own = attribute(node, "data-field") ?? attribute(node, "data-glyphs-of") ?? field;
   const text = (node.children ?? [])
     .filter((child) => child.nodeType === TEXT)
     .map((child) => child.nodeValue)

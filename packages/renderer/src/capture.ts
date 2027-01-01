@@ -84,6 +84,8 @@ export async function captureStillOverlay(
     file?: string;
     /** What the clip looks like, for a page that judges the ground of its texts. */
     look?: Look | undefined;
+    /** The moment of the clip it lies over: its subtitles are those of it. */
+    atSec?: number;
     urgent: boolean;
     beforeStart?: () => void;
   },
@@ -94,6 +96,7 @@ export async function captureStillOverlay(
     mode: "overlay",
     outputScale: input.deliveredScale ?? input.scale,
     ...(input.look === undefined ? {} : { look: input.look }),
+    ...(input.atSec === undefined ? {} : { atSec: input.atSec }),
   });
   return deps.pool.run(
     async (browser) => {

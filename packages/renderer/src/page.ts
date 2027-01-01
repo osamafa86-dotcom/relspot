@@ -1,4 +1,15 @@
-import type { FieldDef, FieldValue, MediaFit, MediaKind, MotionForm, SceneText, SizeId } from "@relspot/core";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import type {
+  FieldDef,
+  FieldValue,
+  MediaFit,
+  MediaKind,
+  MotionForm,
+  SceneText,
+  SizeId,
+  Subtitles,
+} from "@relspot/core";
 import type { Browser, CDPSession, Page } from "playwright";
 import { type Brand, brandCss } from "./brand.ts";
 import { findMissingGlyphs, type GlyphIssue } from "./glyphs.ts";
@@ -47,6 +58,8 @@ export interface PageData {
   motion?: MotionForm | undefined;
   /** What the scenes of a montage have to say, and when, in seconds of the whole. */
   scenes?: PageScene[] | undefined;
+  /** What the clip's people say. A page that does not move shows the cue of `atSec`, or the next one. */
+  subtitles?: (Subtitles & { raisedUntilSec?: number; atSec?: number }) | undefined;
 }
 
 export interface PageScene extends SceneText {
@@ -72,7 +85,7 @@ export interface VideoSlot {
 }
 
 export interface OverflowIssue {
-  /** The field's key, or "scene:" and a scene's id for the text of a scene. */
+  /** The field's key, or "scene:" and a scene's id for the text of a scene, or "cue:" and a cue's. */
   field: string;
   /** "clipped": the text does not fit its box. "outside": the box leaves the picture. */
   kind: "clipped" | "outside";
@@ -197,6 +210,11 @@ export async function openTemplatePage(
       },
       { ...data, fieldTypes },
     );
+    if (data.subtitles !== undefined) {
+      // Put in by the renderer, so that a page which may run the runtime alone can have them too.
+      const content = await readFile(path.join(opts.sharedDir, "subtitles.js"), "utf8");
+      await context.addInitScript({ content });
+    }
 
     const page = await context.newPage();
     const scriptErrors: string[] = [];

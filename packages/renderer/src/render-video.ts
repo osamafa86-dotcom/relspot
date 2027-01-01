@@ -421,8 +421,17 @@ export async function renderVideoStill(
   const looked = path.join(input.jobDir, "work", `still-${slug(input)}.look.png`);
   try {
     const look = await lookFor(input, video, looked, deps.config.mediaTimeoutMs);
+    const come = Math.min(
+      input.template.manifest.motion?.inSec ?? Number.POSITIVE_INFINITY,
+      video.durationSec / 2,
+    );
+    // With subtitles, a moment at which somebody speaks: the picture and the words are of one.
+    const cues = input.piece.subtitles?.cues ?? [];
+    const cue = cues.find(({ toSec }) => toSec > come) ?? cues.at(-1);
+    const atSec = cue === undefined ? come : Math.min((cue.fromSec + cue.toSec) / 2, video.durationSec);
     const still = await captureStillOverlay(deps, {
       look,
+      atSec,
       template: input.template,
       piece: input.piece,
       size: input.size,
@@ -435,10 +444,6 @@ export async function renderVideoStill(
         if (input.signal?.aborted) throw new JobCancelledError();
       },
     });
-    const atSec = Math.min(
-      input.template.manifest.motion?.inSec ?? Number.POSITIVE_INFINITY,
-      video.durationSec / 2,
-    );
     const run = {
       timeoutMs: deps.config.mediaTimeoutMs,
       ...(input.signal ? { signal: input.signal } : {}),

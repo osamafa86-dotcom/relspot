@@ -149,6 +149,8 @@ export function buildPageData(
     clipSec?: number;
     /** What the clip the page lies over looks like. */
     look?: Look;
+    /** The moment of the clip a page that does not move lies over. */
+    atSec?: number;
   } = {},
 ): PageData {
   const fields: Record<string, FieldValue> = {};
@@ -182,7 +184,7 @@ export function buildPageData(
     });
   }
 
-  const { motion, sceneTexts } = template.manifest;
+  const { motion, sceneTexts, subtitles: rules } = template.manifest;
   const clip = media.find((item): item is PreparedVideo => item.kind === "video");
   const played = clip === undefined ? 0 : playedSec(motion, clip.durationSec);
   // There is room for them only in a clip that plays the whole of the template's motion.
@@ -195,6 +197,10 @@ export function buildPageData(
     ...text,
   }));
   const duration = opts.clipSec === undefined ? undefined : playedSec(motion, opts.clipSec);
+  const form = duration === undefined ? undefined : motionForm(motion, duration);
+  /** What stands in the subtitles' way leaves it in the whole motion only. */
+  const raisedUntilSec =
+    rules?.raisedUntilSec === undefined || form === "full" ? rules?.raisedUntilSec : Number.MAX_SAFE_INTEGER;
   return {
     mode: opts.mode ?? "image",
     lang: piece.lang ?? brand.language,
@@ -208,8 +214,17 @@ export function buildPageData(
       logoUrl: `/brand/${brand.logo.file}`,
       logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
     },
-    ...(duration === undefined ? {} : { duration, motion: motionForm(motion, duration) }),
+    ...(duration === undefined ? {} : { duration, motion: form }),
     ...(scenes.length === 0 ? {} : { scenes }),
+    ...(piece.subtitles === undefined
+      ? {}
+      : {
+          subtitles: {
+            ...piece.subtitles,
+            ...(raisedUntilSec === undefined ? {} : { raisedUntilSec }),
+            ...(opts.atSec === undefined ? {} : { atSec: opts.atSec }),
+          },
+        }),
   };
 }
 

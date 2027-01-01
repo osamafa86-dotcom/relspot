@@ -368,6 +368,51 @@
     }
   }
 
+  /** Any colour CSS can write, as red, green, blue and alpha from 0 to 255. */
+  function colourOf(written) {
+    const dot = document.createElement("canvas");
+    dot.width = 1;
+    dot.height = 1;
+    const ctx = dot.getContext("2d");
+    ctx.fillStyle = written;
+    ctx.fillRect(0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  }
+
+  const brandColour = (name) =>
+    colourOf(getComputedStyle(root).getPropertyValue(`--brand-${name}`).trim() || "#000");
+
+  /** What subtitles.js draws and when, for a piece that has subtitles. */
+  let subtitles;
+
+  /**
+   * Gives subtitles.js the template's place for the clip's subtitles. The renderer puts that
+   * script in the page with them; its style goes before the template's own.
+   */
+  async function addSubtitles() {
+    const place = document.querySelector("[data-subtitles]");
+    if (!data.subtitles) {
+      place?.remove();
+      return;
+    }
+    if (!place) throw new Error("the template has no place for subtitles: an element with data-subtitles");
+    const sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = "/shared/subtitles.css";
+    const loaded = new Promise((done, failed) => {
+      sheet.onload = done;
+      sheet.onerror = () => failed(new Error("the style of subtitles could not be loaded"));
+    });
+    const base = document.querySelector('link[href="/shared/base.css"]');
+    if (base) base.after(sheet);
+    else document.head.prepend(sheet);
+    await loaded;
+    // White letters stand on the band of a key: an accent too light for them goes darker.
+    const [accent, dark, letters] = ["accent", "primary", "on-primary"].map(brandColour);
+    const band = mixed(accent, dark, needOf(accent, letters, dark, LEAST_BAND)).map(Math.round);
+    subtitles = window.RELSPOT_SUBTITLES(place, data.subtitles, `rgb(${band.join(" ")})`);
+  }
+
   /** Writes a box on the page, as --rect-name-x, -y, -w and -h. */
   function writeRect(name, x, y, width, height) {
     root.style.setProperty(`--rect-${name}-x`, `${x}px`);
@@ -391,6 +436,8 @@
   /** The most that is ever asked for, and the least that is worth it. */
   const MOST_NEED = 0.92;
   const LEAST_NEED = 0.04;
+  /** The least contrast of the large letters of a subtitle with the band behind their foot. */
+  const LEAST_BAND = 2.4;
 
   /** The relative luminance of a colour, as WCAG counts it. */
   function luminance([r, g, b]) {
@@ -445,14 +492,7 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
-    /** Any colour CSS can write, as red, green, blue and alpha from 0 to 255. */
-    const colour = (written) => {
-      clear();
-      ctx.fillStyle = written;
-      ctx.fillRect(0, 0, 1, 1);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    };
-    const shade = colour(getComputedStyle(root).getPropertyValue("--brand-primary").trim() || "#000");
+    const shade = brandColour("primary");
 
     /** Draws a picture, or one moment of a clip, as it lies in its slot. */
     const draw = ({ img, slot, item, fit, blurred }, moment) => {
@@ -503,7 +543,7 @@
         el instanceof HTMLImageElement ? [el.getBoundingClientRect()] : [...range.getClientRects()];
       const seen = rects.filter((rect) => rect.width > 0 && rect.height > 0);
       if (seen.length === 0) return [];
-      return [{ name, wanted: Number(wanted), rects: seen, text: colour(getComputedStyle(el).color) }];
+      return [{ name, wanted: Number(wanted), rects: seen, text: colourOf(getComputedStyle(el).color) }];
     });
 
     const needs = new Map();
@@ -719,6 +759,9 @@
       const to = Math.min(last, Math.round(timing.endTime));
       if (from <= last && to >= from) spans.push([from, to]);
     }
+    for (const [from, to] of subtitles?.stretches() ?? []) {
+      if (from * 1000 <= last) spans.push([from * 1000, Math.min(last, to * 1000)]);
+    }
     spans.sort((a, b) => a[0] - b[0]);
     for (const [from, to] of spans) {
       const before = report.timeline.at(-1);
@@ -727,6 +770,7 @@
     }
     window.RELSPOT_SEEK = (seconds) => {
       for (const animation of animations) animation.currentTime = seconds * 1000;
+      subtitles?.draw(seconds);
       return { videoBlur: videoBlur() };
     };
   }
@@ -741,13 +785,16 @@
     applyConditions();
     fillFields();
     const scenes = addScenes();
+    await addSubtitles();
     const pictures = fillSlots();
     await drawn([...pictures, ...looks, ...setLogos()]);
     await fontsLoaded();
     fitText();
+    subtitles?.lay();
     await fontsLoaded();
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     findOverflow();
+    if (subtitles) report.overflow.push(...subtitles.overflow);
     // A page that does not play has them to say whether they fit, and not to show.
     if (!plays) for (const el of scenes) el.remove();
     findLowRes(pictures);
@@ -758,6 +805,8 @@
     if (moving) {
       rest.remove();
       holdTime();
+    } else {
+      subtitles?.rest(data.subtitles.atSec ?? 0);
     }
     window.RELSPOT_READY = true;
   }

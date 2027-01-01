@@ -1,0 +1,15 @@
+{
+  "id": "rt-subtitles",
+  "name": "قالب اختبار الترجمة",
+  "description": "لا شيء فيه غير المقطع وما يُكتب من كلامه.",
+  "version": 1,
+  "kinds": ["video"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [],
+  "media": [
+    { "slot": "main", "accepts": ["video"], "min": 1, "max": 1, "fits": ["cover"], "defaultFit": "cover" }
+  ],
+  "motion": { "inSec": 1, "outSec": 1 },
+  "subtitles": { "raisedUntilSec": 2 },
+  "example": { "fields": {} }
+}
