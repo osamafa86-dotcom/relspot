@@ -30,10 +30,27 @@ export class VoiceError extends Error {
   }
 }
 
+/** A word, or the space between two, and when it is said. */
+export interface TimedWord {
+  text: string;
+  from: number;
+  to: number;
+  speaker: string;
+}
+
 /** Writes out what is said in a sound file. */
 export interface Transcriber {
   transcribe(file: string, mime: string): Promise<{ text: string; language: string | null }>;
+  /** Word by word, with who speaks. For a long recording, which may take minutes. */
+  words(
+    file: string,
+    mime: string,
+    signal?: AbortSignal,
+  ): Promise<{ words: TimedWord[]; language: string | null }>;
 }
+
+/** The time a long recording may take, whatever is set for a voice message. */
+const LONG_MS = 5 * 60_000;
 
 /** The longest piece of the service's own words that a failure quotes. */
 const REASON_SHOWN = 200;
@@ -67,62 +84,85 @@ export function createTranscriber(opts: {
     (opts.apiKey === "" ? text : text.replaceAll(opts.apiKey, "***")).slice(0, REASON_SHOWN);
   const why = (error: unknown): string => clean(error instanceof Error ? error.message : String(error));
 
+  const ask = async (
+    file: string,
+    mime: string,
+    more: Record<string, string>,
+    timeMs: number,
+    given?: AbortSignal,
+  ): Promise<{ text: string; language: string | null; words: unknown }> => {
+    const form = new FormData();
+    form.set("model_id", model);
+    form.set("tag_audio_events", "false");
+    for (const [name, value] of Object.entries(more)) form.set(name, value);
+    try {
+      form.set("file", await openAsBlob(file, { type: mime }), path.basename(file));
+    } catch (error) {
+      throw new VoiceError("unavailable", `the sound file could not be read (${why(error)})`);
+    }
+
+    // One clock for the request and its answer: a service that never answers ends here.
+    const time = AbortSignal.timeout(timeMs);
+    const signal = given === undefined ? time : AbortSignal.any([time, given]);
+    let response: Response;
+    let body: unknown;
+    try {
+      response = await send(address, {
+        method: "POST",
+        headers: { "xi-api-key": opts.apiKey },
+        body: form,
+        signal,
+      });
+      body = await response.json().catch(() => undefined);
+    } catch (error) {
+      if (time.aborted) {
+        throw new VoiceError("unavailable", `the voice service did not answer within ${timeMs} ms`);
+      }
+      throw new VoiceError("unavailable", `the voice service could not be reached (${why(error)})`);
+    }
+
+    if (!response.ok) {
+      const { status } = response;
+      const reason = clean(reasonOf(body));
+      const said = reason === "" ? "" : `: ${reason}`;
+      if (status === 401 || status === 403) {
+        throw new VoiceError("auth", `the key was refused (${status})${said}`, status);
+      }
+      if (status === 429 || status >= 500) {
+        throw new VoiceError("unavailable", `the voice service answered ${status}${said}`, status);
+      }
+      throw new VoiceError("refused", `the voice service refused the sound (${status})${said}`, status);
+    }
+    const answer = body as { text?: unknown; language_code?: unknown; words?: unknown } | undefined;
+    if (typeof answer?.text !== "string") {
+      throw new VoiceError("unavailable", "the voice service answered without a transcript", response.status);
+    }
+    return {
+      text: answer.text.trim(),
+      language: typeof answer.language_code === "string" ? answer.language_code : null,
+      words: answer.words,
+    };
+  };
+
   return {
     async transcribe(file, mime) {
-      const form = new FormData();
-      form.set("model_id", model);
-      form.set("tag_audio_events", "false");
-      try {
-        form.set("file", await openAsBlob(file, { type: mime }), path.basename(file));
-      } catch (error) {
-        throw new VoiceError("unavailable", `the sound file could not be read (${why(error)})`);
-      }
-
-      // One clock for the request and its answer: a service that never answers ends here.
-      const signal = AbortSignal.timeout(timeoutMs);
-      let response: Response;
-      let body: unknown;
-      try {
-        response = await send(address, {
-          method: "POST",
-          headers: { "xi-api-key": opts.apiKey },
-          body: form,
-          signal,
-        });
-        body = await response.json().catch(() => undefined);
-      } catch (error) {
-        if (signal.aborted) {
-          throw new VoiceError("unavailable", `the voice service did not answer within ${timeoutMs} ms`);
-        }
-        throw new VoiceError("unavailable", `the voice service could not be reached (${why(error)})`);
-      }
-
-      if (!response.ok) {
-        const { status } = response;
-        const reason = clean(reasonOf(body));
-        const said = reason === "" ? "" : `: ${reason}`;
-        if (status === 401 || status === 403) {
-          throw new VoiceError("auth", `the key was refused (${status})${said}`, status);
-        }
-        if (status === 429 || status >= 500) {
-          throw new VoiceError("unavailable", `the voice service answered ${status}${said}`, status);
-        }
-        throw new VoiceError("refused", `the voice service refused the sound (${status})${said}`, status);
-      }
-      const answer = body as { text?: unknown; language_code?: unknown } | undefined;
-      if (typeof answer?.text !== "string") {
-        throw new VoiceError(
-          "unavailable",
-          "the voice service answered without a transcript",
-          response.status,
-        );
-      }
-      return {
-        text: answer.text.trim(),
-        language: typeof answer.language_code === "string" ? answer.language_code : null,
-      };
+      const { text, language } = await ask(file, mime, {}, timeoutMs);
+      return { text, language };
+    },
+    async words(file, mime, signal) {
+      const asked = { diarize: "true", timestamps_granularity: "word" };
+      const { words, language } = await ask(file, mime, asked, Math.max(timeoutMs, LONG_MS), signal);
+      return { words: (Array.isArray(words) ? words : []).flatMap(timedWord), language };
     },
   };
+}
+
+/** One entry of the service's list of words. What is not one is left out. */
+function timedWord(entry: unknown): TimedWord[] {
+  const { text, start, end, speaker_id, type } = (entry ?? {}) as Record<string, unknown>;
+  if (typeof text !== "string" || typeof start !== "number" || typeof end !== "number") return [];
+  if (type !== "word" && type !== "spacing") return [];
+  return [{ text, from: start, to: end, speaker: typeof speaker_id === "string" ? speaker_id : "speaker_0" }];
 }
 
 /** One second of a tone as a WAV file: what the doctor has transcribed to prove the key. */

@@ -123,7 +123,6 @@ export interface ChatInput {
   timeZone: string;
 }
 
-/** One request to Claude: the fixed instructions, and the content of the user's turn. */
 /** A sound given to a model that hears. */
 export interface AudioBlock {
   type: "audio";
@@ -131,6 +130,7 @@ export interface AudioBlock {
   base64: string;
 }
 
+/** One request to a model: the fixed instructions, and the content of the user's turn. */
 export interface StepRequest {
   system: string;
   content: (Anthropic.Beta.BetaContentBlockParam | AudioBlock)[];
@@ -351,18 +351,18 @@ function describeTemplate(manifest: TemplateManifest): unknown {
   };
 }
 
-const catalogue = (templates: TemplateManifest[]): string =>
+export const catalogue = (templates: TemplateManifest[]): string =>
   `## The templates\n\n${JSON.stringify(templates.map(describeTemplate), null, 2)}`;
 
-const TAGS = ["editor_text", "editor_answer", "editor_instruction", "editor_message", "style_guide"];
+const TAGS = ["editor_text", "editor_answer", "editor_instruction", "editor_message", "style_guide", "notes"];
 const TAG_LIKE = new RegExp(`<\\s*/?\\s*(?:${TAGS.join("|")})\\s*>`, "gi");
 
 /** Text from outside, between tags it cannot close: whatever it says, it stays content. */
-function sealed(tag: string, text: string): string {
+export function sealed(tag: string, text: string): string {
   return `<${tag}>\n${text.replace(TAG_LIKE, "").trim()}\n</${tag}>`;
 }
 
-const image = (picture: Picture): Anthropic.Beta.BetaImageBlockParam => ({
+export const image = (picture: Picture): Anthropic.Beta.BetaImageBlockParam => ({
   type: "image",
   source: { type: "base64", media_type: picture.mediaType, data: picture.base64 },
 });
@@ -386,7 +386,7 @@ const clipNote = (media: MediaBrief[]): string =>
 /** Said of a request that came as words only. */
 const TEXT_ALONE = "The request is text alone: the editor sent no picture and no clip.";
 
-const refused = (problems: string[] | undefined, what: string): string[] =>
+export const refused = (problems: string[] | undefined, what: string): string[] =>
   problems && problems.length > 0
     ? [
         `The program refused ${what}. Return a corrected one. What was wrong:\n${problems.map((p) => `- ${p}`).join("\n")}`,
@@ -417,6 +417,11 @@ export function understandRequest(input: UnderstandInput): StepRequest {
   };
 }
 
+/** A draft as a model is shown it: how a montage is cut is not its business here. */
+function shownDraft({ cut: _, story: __, ...draft }: Draft): string {
+  return JSON.stringify(draft, null, 2);
+}
+
 /** The second step: a change the editor asked for, applied to the current draft. */
 export function editRequest(input: EditInput): StepRequest {
   const previews = `${plural(input.previews.length, "preview picture")} of the current draft as the editor saw it`;
@@ -432,7 +437,7 @@ export function editRequest(input: EditInput): StepRequest {
         }${clipNote(input.media)}\nThe pictures sent:\n${mediaList(input.media)}`;
   const parts = [
     sent,
-    `The current draft:\n${JSON.stringify(input.current, null, 2)}`,
+    `The current draft:\n${shownDraft(input.current)}`,
     ...refused(input.problems, "your previous answer"),
     `The editor's original text:\n${sealed("editor_text", input.editorText)}`,
     `The editor's instruction:\n${sealed("editor_instruction", input.instruction)}`,
@@ -472,7 +477,7 @@ export function designRequest(input: DesignInput): StepRequest {
         : `\nThe request's pictures:\n${mediaList(input.media)}`
     }`,
     `The sizes the design must work in: ${input.sizes.join(", ")}`,
-    `The request's present draft:\n${JSON.stringify(input.current, null, 2)}`,
+    `The request's present draft:\n${shownDraft(input.current)}`,
     input.base.role === "current"
       ? `The present template, which the editor has seen and wants changed:\n\n${fileList(input.base.files)}`
       : `A template to learn the form from. Do not copy its look:\n\n${fileList(input.base.files)}`,

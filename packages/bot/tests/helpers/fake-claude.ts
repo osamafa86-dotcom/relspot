@@ -12,6 +12,8 @@ import type {
   UnderstandInput,
 } from "../../src/claude/prompts.ts";
 import type { ChatAnswer, DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
+import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../../src/montage/prompts.ts";
+import type { RawHeard, RawLook, RawScene, RawStory, RecutOutcome } from "../../src/montage/schemas.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
 type Texts = { platform: string; text: string }[];
@@ -21,6 +23,10 @@ interface Steps {
   texts: { input: TextsInput; output: Texts };
   design: { input: DesignInput; output: DesignOutcome };
   chat: { input: ChatInput; output: ChatAnswer };
+  listen: { input: ListenInput; output: RawHeard };
+  footage: { input: FootageInput; output: RawLook[] };
+  story: { input: StoryInput; output: { question: string | null; stories: RawStory[] } };
+  recut: { input: RecutInput; output: RecutOutcome };
 }
 /** The steps it answers. */
 type FakeStep = keyof Steps;
@@ -43,6 +49,26 @@ const USUAL_FIELDS: Record<string, FieldEntry[]> = {
   frame: [],
   text: [{ key: "headline", value: "افتتاح الخط الجديد" }],
 };
+
+/** The shots a list of them names, with their seconds, as the log writes them. */
+export const shotsListed = (text: string): { no: number; from: number; to: number }[] =>
+  [...text.matchAll(/^- (\d+) \| \S+ \| (?:([\d.]+)–([\d.]+) s|picture)/gm)].map((match) => ({
+    no: Number(match[1]),
+    from: Number(match[2] ?? 0),
+    to: Number(match[3] ?? 3),
+  }));
+
+export const plainScene = (shot: number, fromSec: number, toSec: number): RawScene => ({
+  shot,
+  fromSec,
+  toSec,
+  speed: 1,
+  whole: false,
+  join: "cut",
+  sound: "low",
+  voice: { file: "", fromSec: 0 },
+  text: { kind: "none", text: "", detail: "" },
+});
 
 export const usageEntry = (step: FakeStep): StepUsage => ({
   step,
@@ -72,6 +98,10 @@ export class FakeClaude implements ClaudePort {
     texts: [],
     design: [],
     chat: [],
+    listen: [],
+    footage: [],
+    story: [],
+    recut: [],
   };
   #gates = new Map<FakeStep, Promise<void>>();
   #waiting = new Map<FakeStep, number>();
@@ -190,6 +220,53 @@ export class FakeClaude implements ClaudePort {
       () => ({ reply: "حاضر", actions: [] }),
       this.#saidGates.get(input.said),
     );
+  }
+
+  /** Nobody speaks, unless a test says what is said. */
+  listen(input: ListenInput): Promise<StepResult<RawHeard>> {
+    return this.#answer("listen", input, () => ({ language: "", lines: [] }));
+  }
+
+  /** Every shot of the list, seen and usable. */
+  footage(input: FootageInput): Promise<StepResult<RawLook[]>> {
+    return this.#answer("footage", input, () =>
+      shotsListed(input.shots).map(({ no }) => ({
+        shot: no,
+        seen: `لقطة رقم ${no}`,
+        use: "usable",
+        whole: false,
+        focus: [{ picture: 1, x: 0.5, y: 0.5 }],
+      })),
+    );
+  }
+
+  /** Two stories: the shots as they come, and the other way round. */
+  story(input: StoryInput): Promise<StepResult<{ question: string | null; stories: RawStory[] }>> {
+    return this.#answer("story", input, () => {
+      const scenes = shotsListed(input.material)
+        .slice(0, 8)
+        .map(({ no, from, to }) => plainScene(no, from, Math.min(to, from + 3)));
+      const templateId = input.pinnedTemplateId ?? "news";
+      const story = (title: string, order: RawScene[]): RawStory => ({
+        title,
+        summary: `تبدأ باللقطة ${order[0]?.shot ?? "؟"}.`,
+        language: "ar",
+        templateId,
+        sizes: [],
+        fields: USUAL_FIELDS[templateId] ?? [],
+        scenes: order,
+        music: { file: "", fromSec: 0, level: 1 },
+      });
+      return {
+        question: null,
+        stories: [story("كما جرت", scenes), story("من النهاية", [...scenes].reverse())],
+      };
+    });
+  }
+
+  /** The video as it is. */
+  recut(input: RecutInput): Promise<StepResult<RecutOutcome>> {
+    return this.#answer("recut", input, () => ({ outcome: "story", story: input.current, note: "" }));
   }
 
   async #answer<S extends FakeStep>(

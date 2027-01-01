@@ -17,6 +17,8 @@ import {
   toDesignOutcome,
   toEditOutcome,
 } from "../claude/schemas.ts";
+import { footageRequest, listenRequest, recutRequest, storyRequest } from "../montage/prompts.ts";
+import { footageSchema, heardSchema, recutSchema, storySchema, toRecutOutcome } from "../montage/schemas.ts";
 import type { AiStep } from "./steps.ts";
 
 export interface AskOptions {
@@ -34,6 +36,8 @@ export type Ask = <T>(
   opts?: AskOptions,
 ) => Promise<StepResult<T>>;
 
+const until = (signal: AbortSignal | undefined): AskOptions => (signal === undefined ? {} : { signal });
+
 /** The steps of the bot over whatever answers them. */
 export function portOf(ask: Ask): ClaudePort {
   return {
@@ -47,14 +51,22 @@ export function portOf(ask: Ask): ClaudePort {
       return { output: output.texts, usage };
     },
     async design(input, signal) {
-      const { output, usage } = await ask(
-        "design",
-        designRequest(input),
-        designSchema,
-        signal === undefined ? {} : { signal },
-      );
+      const { output, usage } = await ask("design", designRequest(input), designSchema, until(signal));
       return { output: toDesignOutcome(output), usage };
     },
     chat: (input) => ask("chat", chatRequest(input), chatSchema),
+    listen: (input, signal) => ask("listen", listenRequest(input), heardSchema, until(signal)),
+    async footage(input, signal) {
+      const { output, usage } = await ask("footage", footageRequest(input), footageSchema, until(signal));
+      return { output: output.shots, usage };
+    },
+    async story(input, signal) {
+      const { output, usage } = await ask("story", storyRequest(input), storySchema, until(signal));
+      return { output: { question: output.question.trim() || null, stories: output.stories }, usage };
+    },
+    async recut(input, signal) {
+      const { output, usage } = await ask("recut", recutRequest(input), recutSchema, until(signal));
+      return { output: toRecutOutcome(output), usage };
+    },
   };
 }

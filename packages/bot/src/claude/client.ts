@@ -3,6 +3,8 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { type Ask, portOf } from "../ai/port.ts";
 import { MONTAGE_MS } from "../ai/steps.ts";
 import { type AiStep, type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
+import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../montage/prompts.ts";
+import type { RawHeard, RawLook, RawStory, RecutOutcome } from "../montage/schemas.ts";
 import type { StepUsage } from "../store/store.ts";
 import type {
   ChatInput,
@@ -54,6 +56,17 @@ export interface ClaudePort {
   design(input: DesignInput, signal?: AbortSignal): Promise<StepResult<DesignOutcome>>;
   /** One round of a conversation: what to say to the person, and what the bot is to do first. */
   chat(input: ChatInput): Promise<StepResult<ChatAnswer>>;
+  /** Writes out what is said in a sound. Needs a model that hears. */
+  listen(input: ListenInput, signal?: AbortSignal): Promise<StepResult<RawHeard>>;
+  /** Says what is seen in the shots of some sheets. */
+  footage(input: FootageInput, signal?: AbortSignal): Promise<StepResult<RawLook[]>>;
+  /** Two or three stories out of a montage's material, or the one question before them. */
+  story(
+    input: StoryInput,
+    signal?: AbortSignal,
+  ): Promise<StepResult<{ question: string | null; stories: RawStory[] }>>;
+  /** Changes a montage's video as the editor asked. */
+  recut(input: RecutInput, signal?: AbortSignal): Promise<StepResult<RecutOutcome>>;
 }
 
 /** What asking a provider about its key and its models found. */

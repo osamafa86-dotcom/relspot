@@ -1,6 +1,7 @@
-import { MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
+import { type Cut, MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
 import { z } from "zod";
 import type { DesignFile } from "../design-files.ts";
+import type { RawStory } from "../montage/schemas.ts";
 
 // These shapes are sent to the API as the form its answer must take. The API accepts no
 // number or length limits there and no objects with open-ended keys, so field values travel
@@ -26,6 +27,12 @@ export interface Draft {
   /** Only when the editor asked for text on other slides. */
   slideFields: { mediaId: string; fields: FieldEntry[] }[];
   placements: { mediaId: string; fit: MediaFit | null; focusX: number | null; focusY: number | null }[];
+  /**
+   * A montage's video, which stands where a clip would, and the story it was cut from. The
+   * bot keeps them with the draft; no model is asked for them in this shape.
+   */
+  cut?: Cut;
+  story?: RawStory;
 }
 
 /** An edit either gives the changed draft or says the change is beyond the templates. */

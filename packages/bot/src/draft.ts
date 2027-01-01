@@ -1,4 +1,5 @@
 import {
+  cutMedia,
   type FieldDef,
   type FieldValue,
   type JobSpec,
@@ -171,11 +172,14 @@ export function buildJobSpec(
     );
   }
 
-  const sent = media.map((item) => item.id).join(", ");
-  const firstId = media[0]?.id;
+  // A montage is one piece, whatever it is cut from: its cut stands where a clip would.
+  const { cut } = draft;
+  const shown = cut === undefined ? media : [{ id: cut.id, kind: "video" as const }];
+  const sent = shown.map((item) => item.id).join(", ");
+  const firstId = shown[0]?.id;
   const slides = new Map<string, FieldEntry[]>();
   for (const slide of draft.slideFields) {
-    if (!media.some((item) => item.id === slide.mediaId)) {
+    if (!shown.some((item) => item.id === slide.mediaId)) {
       problems.push(`slideFields names "${slide.mediaId}", which is not one of the pictures (${sent})`);
     } else if (slide.mediaId === firstId) {
       problems.push(`slideFields names "${slide.mediaId}", the first slide; its text goes in fields`);
@@ -187,7 +191,7 @@ export function buildJobSpec(
   }
   const placements = new Map<string, Draft["placements"][number]>();
   for (const placement of draft.placements) {
-    if (!media.some((item) => item.id === placement.mediaId)) {
+    if (!shown.some((item) => item.id === placement.mediaId)) {
       problems.push(`placements names "${placement.mediaId}", which is not one of the pictures (${sent})`);
     } else if (placements.has(placement.mediaId)) {
       problems.push(`placements names "${placement.mediaId}" twice`);
@@ -196,13 +200,13 @@ export function buildJobSpec(
     }
   }
 
-  const album = media.length > 1;
+  const album = shown.length > 1;
   const common = { templateId: manifest.id, ...(language ? { lang: language } : {}), sizes };
   const pieces: Piece[] = [];
   const labels = new Map<string, string>();
   /** Pieces whose file found no place in the template: that is already said, once. */
   const unplaced = new Set<string>();
-  const add = (item: MediaItem | undefined, index: number): void => {
+  const add = (item: Pick<MediaItem, "id" | "kind"> | undefined, index: number): void => {
     const id = `p${index + 1}`;
     const where = album && item ? `slide ${index + 1} (${item.id}): ` : "";
     labels.set(id, where);
@@ -231,11 +235,12 @@ export function buildJobSpec(
     const bare = index > 0 && Object.keys(fields).length === 0;
     pieces.push({ id, ...common, ...(bare ? { identityOnly: true } : {}), fields, media: placed });
   };
-  if (media.length === 0) add(undefined, 0);
-  else media.forEach(add);
+  if (shown.length === 0) add(undefined, 0);
+  else shown.forEach(add);
+  const cuts = cut === undefined ? [] : [cut];
 
   for (const piece of pieces) {
-    for (const issue of validatePiece(piece, manifest, media)) {
+    for (const issue of validatePiece(piece, manifest, media, cuts)) {
       // The sizes were taken from the template's own list.
       if (issue.code === "size_unsupported") continue;
       // What follows from a file without a place is not a second problem.
@@ -245,7 +250,13 @@ export function buildJobSpec(
   }
   if (problems.length > 0) return { ok: false, problems };
 
-  const spec: JobSpec = { version: 1, media, pieces };
+  const used = cut === undefined ? undefined : new Set(cutMedia(cut));
+  const spec: JobSpec = {
+    version: 1,
+    media: used === undefined ? media : media.filter((item) => used.has(item.id)),
+    pieces,
+    ...(cut === undefined ? {} : { cuts }),
+  };
   try {
     parseJobSpec(spec);
   } catch (error) {
