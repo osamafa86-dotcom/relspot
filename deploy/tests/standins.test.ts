@@ -251,6 +251,11 @@ describe("the stand-in for Claude", () => {
     expect(said(await ask({ shots: {} }))).toEqual({ shots: [] });
     expect(said(await ask({ question: {}, stories: {} }))).toEqual({ question: "", stories: [] });
     expect(said(await ask({ outcome: {}, designerBrief: {}, story: {} }))).toEqual({ outcome: "story" });
+    // The pages of the team: which ones a request is for, and the identity of one.
+    s.answer("outlets", { outlets: [2] });
+    s.answer("outlet", { name: "صفحة" });
+    expect(said(await ask({ outlets: {} }))).toEqual({ outlets: [2] });
+    expect(said(await ask({ name: {}, headingFont: {} }))).toEqual({ name: "صفحة" });
     expect(s.asked.map((request) => [request.step, request.nth])).toEqual([
       ["understand", 0],
       ["understand", 1],
@@ -260,6 +265,8 @@ describe("the stand-in for Claude", () => {
       ["footage", 0],
       ["story", 0],
       ["recut", 0],
+      ["outlets", 0],
+      ["outlet", 0],
     ]);
 
     expect((await client.models.retrieve("claude-opus-5-6")).id).toBe("claude-opus-5-6");

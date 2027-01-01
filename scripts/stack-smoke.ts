@@ -1,7 +1,8 @@
 // Runs the whole stack the way a server does: the kit's own script, the real images, real
 // Docker networks. Only Telegram and Claude are stand-ins, in this process. It writes the
 // settings file with the kit's own script, installs, talks to the bot as an admin would,
-// has a style designed and saves it for the team, looks at what each container can reach,
+// has a style designed and saves it for the team, adds a page with an identity of its own,
+// looks at what each container can reach,
 // lets a deploy fail, changes a setting, backs up and stops. Nothing of a run leaves this machine, and no key is used.
 // Run with: npm run stack-smoke
 //
@@ -106,6 +107,29 @@ function approves(request: ClaudeRequest): unknown {
   };
 }
 const ONE_NEWS_DRAFT = draft("news", ["1:1"], NEWS_DRAFT.fields);
+
+/** A page an admin adds: its dark ground is a blue that nothing of the team's own brand has. */
+const PAGE = "الشمال بوست";
+const PAGE_BLUE = "#1428DC";
+const PAGE_IDENTITY = {
+  ...{ name: PAGE, aliases: ["الشمال"], language: "ar" },
+  ...{ primary: PAGE_BLUE, onPrimary: "#FFFFFF", accent: "#F2C200", onAccent: "#111111" },
+  ...{ background: "#FFFFFF", text: "#111111", muted: "#555555" },
+  // The first file the admin sends is its logo.
+  ...{ logo: "f1", logoOnDark: "", headingFont: "", headingWeight: 0, bodyFont: "", bodyWeight: 0 },
+  ...{ templates: [], sizes: ["1:1"], networks: [], headlineMax: 0, sourceRequired: false, banned: [] },
+  ...{ maxVideoSec: 0, notes: "", style: "", hashtags: [], signature: "" },
+  ...{ said: ["name", "language"], remarks: [] },
+};
+const PAGE_LOGO = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360"><rect x="40" y="40" width="280" height="280" rx="60" fill="#F2C200"/><rect x="380" y="120" width="460" height="120" fill="#F2C200"/></svg>`;
+const QUOTE_DRAFT = draft(
+  "quote",
+  ["1:1"],
+  [
+    { key: "quote", value: "المدينة تستحق نقلاً عاماً يليق بأهلها" },
+    { key: "speaker", value: "رئيس البلدية" },
+  ],
+);
 
 /** What marks the style the stand-in designs: a frame in a colour no template of the team has. */
 const FRAME_OF_THE_STYLE = `
@@ -868,6 +892,45 @@ async function main(): Promise<void> {
   }
   ok(`sent as a document: ${montage.name}, ${montageRead}, ${finalCut.toFixed(1)} s`);
 
+  title("A page with an identity of its own is added from the chat, and a post is made for both pages");
+  s.text(admin, "/outlets");
+  const pages = await s.waitFor("the list of the team's pages", withButton("o:new"));
+  s.press(admin, pages.id, "o:new");
+  await s.waitFor("what to send for a new page", (m) => m.id > pages.id && withButton("o:cancel")(m));
+  const logo = path.join(workspace, "logo.png");
+  await sharp(Buffer.from(PAGE_LOGO)).png().toFile(logo);
+  s.document(admin, logo, { name: "logo.png", mime: "image/png" });
+  s.text(admin, `اسمها ${PAGE}، وكل ما فيها بالعربية`);
+  const received = await s.waitFor("a card of what came for the page", withButton("o:prepare"), 120_000);
+  s.answer("outlet", PAGE_IDENTITY);
+  const beforeSample = s.sent.length;
+  s.press(admin, received.id, "o:prepare");
+  const sample = await s.waitFor("the sample of the page", withButton("o:ok:"), 300_000);
+  const [drawn] = s.sent.slice(beforeSample).flatMap((m) => m.files);
+  if (drawn === undefined) return fail("the sample of the page has no picture");
+  if (!(sample.text ?? "").includes(PAGE)) fail(`what was understood of the page: ${sample.text}`);
+  s.press(admin, sample.id, buttonOf(sample, "o:ok:"));
+  await s.waitFor(
+    "word that the page is kept",
+    (m) => m.chatId === admin.id && m.id >= sample.id && (m.text ?? "").includes("أُضيفت المنصة"),
+  );
+  ok(`its logo and a sentence became a sample of ${drawn.bytes.length >> 10} KB, and the page was approved`);
+
+  s.answer("outlets", { outlets: [1, 2] });
+  s.answer("understand", QUOTE_DRAFT);
+  s.photo(admin, PHOTO, `للصفحتين: ${NEWS}`);
+  const ours = await toPreview(s, 8);
+  const theirs = await toPreview(s, 9);
+  const blueOf = async ({ previews }: { previews: Buffer[] }): Promise<number> =>
+    (await colours(previews[0] as Buffer)).blue;
+  const [inOurs, inTheirs] = [await blueOf(ours), await blueOf(theirs)];
+  if (inTheirs < 0.2 || inOurs > 0.05) {
+    fail(`the page's blue takes ${percent(inTheirs)} of its own post and ${percent(inOurs)} of the other`);
+  }
+  ok(
+    `one message became two requests: ${percent(inTheirs)} of the new page's post is its blue, ${percent(inOurs)} of the other's`,
+  );
+
   title("What each container can reach");
   const bot = await containerOf("bot");
   const fromBot = await reach(bot, `${standin}/health`);
@@ -1065,9 +1128,10 @@ async function main(): Promise<void> {
     const jobs = db.prepare("SELECT count(*) AS n FROM jobs").get().n;
     const templates = db.prepare("SELECT name FROM templates").all().map((row) => row.name);
     const groups = db.prepare("SELECT chat_id AS id FROM groups").all().map((row) => row.id);
+    const pages = db.prepare("SELECT count(*) AS n FROM outlets").get().n;
     db.close();
     for (const side of ["-wal", "-shm"]) rmSync(file + side, { force: true });
-    console.log(JSON.stringify({ names, version, jobs, templates, groups }));`;
+    console.log(JSON.stringify({ names, version, jobs, templates, groups, pages }));`;
   const found = JSON.parse(
     await docker(
       "run",
@@ -1082,18 +1146,26 @@ async function main(): Promise<void> {
       "-e",
       look,
     ),
-  ) as { names: string[]; version: string; jobs: number; templates: string[]; groups: number[] };
-  // The seven requests above, the style that was saved, and the group that was linked.
+  ) as {
+    names: string[];
+    version: string;
+    jobs: number;
+    templates: string[];
+    groups: number[];
+    pages: number;
+  };
+  // The nine requests above, the style that was saved, the group that was linked, and both pages.
   const complete =
     found.names.length === 1 &&
-    found.jobs === 7 &&
+    found.jobs === 9 &&
+    found.pages === 2 &&
     found.templates.join() === STYLE_NAME &&
     found.groups.join() === String(GROUP.id);
   if (!complete) {
     fail(`the backup holds: ${JSON.stringify(found)}`);
   }
   ok(
-    `${found.names[0]} is a whole database (schema version ${found.version}) with the seven requests, the template the team saved and the group that was linked`,
+    `${found.names[0]} is a whole database (schema version ${found.version}) with the nine requests, the template the team saved, the group that was linked and both pages`,
   );
 
   const status = await relspot("status");

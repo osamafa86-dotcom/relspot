@@ -365,3 +365,24 @@ The length of a montage (the owner's word: no ceiling, the material decides):
 - Ruling: a length the editor names is read by the model and measured by the program: 4 seconds or 15% off, whichever is more, and it is sent back once, then offered as it is — thin material cannot fill any length, and a video that exists is worth more than a refusal — cost if wrong: a video of another length, which the preview states.
 - Ruling: a story the disk has no room for is left out and the others are offered; a change that makes the video longer is checked in the same way — cost if wrong: a long story is missing from the choice, with a line in the log.
 - Ruling: the limits on what is read stay (60 files, 6000 MB, 60 minutes of footage): they bound the time and the cost of reading, not the video — cost if wrong: three settings.
+
+## Outlets: an identity for each page
+
+The design is `docs/superpowers/specs/2027-01-01-outlets-design.md`. What it left open, and what was decided:
+
+- Ruling: an outlet's logo is drawn as it is, without a plate behind it, in the area the built-in one takes, at most 1.35 times its height and 2.4 times its width — templates were written for a wide logo, and a plate would be a design of its own — cost if wrong: two numbers.
+- Ruling: an outlet other than the built-in one needs a logo before it can be approved — a post in its name with another page's logo is the one fault nobody would forgive — cost if wrong: an admin has to send a picture of the name.
+- Ruling: signature and hashtags are left off a text where they would take more than half of a network's room, the hashtags first — cost if wrong: such a post ends without them.
+- Ruling: a fault of style never stops a request: the text goes back to the model once, and what is left is said above the preview — cost if wrong: an editor has to read one line.
+- Ruling: a name in a text is found by the program, and only whether the work is asked for that outlet is asked of a model, as a part of the step `understand` — a request without a name costs nothing more — cost if wrong: a name written in a way the program does not know is not found, and the editor is asked.
+- Ruling: where the model cannot be asked and the text names another outlet than the group's, the editor is asked — cost if wrong: one question while the provider is down.
+- Ruling: [المنصة] on a post begins it again in the other identity, and edits made by words are lost; a montage's cut and a design of the request's own are kept unless the language differs — cost if wrong: an editor repeats an edit.
+- Ruling: for a request that is approved or delivered, another outlet means another request beside it — what was approved does not change — cost if wrong: one more request in the list.
+- Ruling: of several outlets the first in the list keeps the request's number, and the others get numbers of their own — cost if wrong: none.
+- Ruling: a topic without an outlet follows its group; a topic whose own outlet was deleted is asked about, and does not fall back to the group's — cost if wrong: one question for each request until it is linked anew.
+- Ruling: what a model says of an identity is put right by the program where it can be measured (contrast, the logo's light form, letters a typeface lacks), and the admin is told — cost if wrong: a colour that was meant is moved, which one sentence of the admin's undoes only as far as a text can be read on it.
+- Ruling: videos and links are refused as material for an identity — pictures of posts are what the model can read — cost if wrong: an admin takes screenshots.
+- Ruling: a page's sample is drawn in the first two of its sizes — enough to judge by, in the time of one preview — cost if wrong: a size is seen with the first request only.
+- Ruling: while an admin has a page open, what they say goes to the conversation first, which tells words about the page from words for a request; without a model to ask it is taken for the page — cost if wrong: one call for each sentence.
+- Ruling: a session of adding a page lets go of an admin's files and words after two idle hours, and is resumed from /outlets — cost if wrong: a press.
+- Ruling: the cost of reading an identity is kept in a table of its own — it belongs to no request — cost if wrong: one more table.

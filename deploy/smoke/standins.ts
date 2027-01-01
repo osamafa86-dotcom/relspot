@@ -42,7 +42,9 @@ export interface Sent {
   deleted: boolean;
 }
 
-export type ClaudeStep = "understand" | "edit" | "texts" | "design" | "chat" | "footage" | "story" | "recut";
+export type ClaudeStep =
+  | ("understand" | "edit" | "texts" | "design" | "chat" | "footage" | "story" | "recut")
+  | ("outlets" | "outlet");
 
 /** One request to the Messages API: the step it is, and how many of that step came before it. */
 export interface ClaudeRequest {
@@ -476,6 +478,9 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     if (properties.includes("shots")) return "footage";
     if (properties.includes("stories")) return "story";
     if (properties.includes("story")) return "recut";
+    // The pages of the team: which ones a request is for, and what the identity of one is.
+    if (properties.includes("outlets")) return "outlets";
+    if (properties.includes("headingFont")) return "outlet";
     return properties.includes("designerBrief") ? "edit" : "understand";
   };
 
