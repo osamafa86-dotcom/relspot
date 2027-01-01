@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { FileKind } from "@relspot/core";
@@ -6,6 +7,7 @@ import type { AiProvider, AiStep } from "../ai/steps.ts";
 import type { ChatDone } from "../claude/prompts.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
+import { filesOf, type OutletProfile, outletProfileSchema, plainProfile } from "../outlets/profile.ts";
 import { type Place, seatOf, type Where } from "../places.ts";
 import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 
@@ -59,6 +61,9 @@ export interface JobRow {
   archivedAt: number | null;
   /** Disk space the job's folder takes. */
   bytes: number;
+  /** The page it is made for, and the version of its identity it began with. Null until that is known. */
+  outletId: number | null;
+  outletVersion: number | null;
 }
 
 /** Where a file is that did not come through Telegram. */
@@ -133,6 +138,8 @@ export type JobPatch = Partial<
     | "mediaDeletedAt"
     | "archivedAt"
     | "bytes"
+    | "outletId"
+    | "outletVersion"
   >
 > & {
   /** The files of the template written for this job. Null takes them away. */
@@ -219,6 +226,29 @@ export interface GroupRow extends Place {
   topic: string | null;
   linkedBy: number;
   linkedAt: number;
+  /** The page its requests are for, when it is linked to one. */
+  outletId?: number;
+}
+
+/** A page the team publishes on, in one version of its identity. */
+export interface OutletRow {
+  id: number;
+  version: number;
+  /** The identity that came with the bot. */
+  builtin: boolean;
+  profile: OutletProfile;
+  /** The name of each of its files, and the number its bytes are kept under. */
+  files: Record<string, string>;
+  createdAt: number;
+  /** When it was taken from the list. What was begun for it goes on. */
+  deletedAt: number | null;
+}
+
+/** What one version of an outlet is written from: a file is given whole, or by the number it is kept under. */
+export interface OutletVersionInput {
+  profile: OutletProfile;
+  files: Record<string, Buffer | string>;
+  by: number | null;
 }
 
 type Row = Record<string, unknown>;
@@ -241,6 +271,8 @@ const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, BesideTheRow>, { column: str
   mediaDeletedAt: { column: "media_deleted_at", json: false },
   archivedAt: { column: "archived_at", json: false },
   bytes: { column: "bytes", json: false },
+  outletId: { column: "outlet_id", json: false },
+  outletVersion: { column: "outlet_version", json: false },
 };
 
 const json = (value: unknown): string | null =>
@@ -276,6 +308,8 @@ function toJob(row: Row): JobRow {
     mediaDeletedAt: row.media_deleted_at as number | null,
     archivedAt: row.archived_at as number | null,
     bytes: row.bytes as number,
+    outletId: row.outlet_id as number | null,
+    outletVersion: row.outlet_version as number | null,
   };
 }
 
@@ -309,6 +343,20 @@ function toGroup(row: Row): GroupRow {
     topic: row.topic as string | null,
     linkedBy: row.linked_by as number,
     linkedAt: row.linked_at as number,
+    ...(row.outlet_id === null ? {} : { outletId: row.outlet_id as number }),
+  };
+}
+
+function toOutlet(row: Row): OutletRow {
+  return {
+    id: row.id as number,
+    version: row.at_version as number,
+    builtin: row.builtin === 1,
+    // Read through its schema: a version written before a part was added has that part unset.
+    profile: outletProfileSchema.parse(parsed(row.profile)) as OutletProfile,
+    files: parsed(row.files) as Record<string, string>,
+    createdAt: row.created_at as number,
+    deletedAt: row.deleted_at as number | null,
   };
 }
 
@@ -1193,6 +1241,115 @@ export class Store {
     return row.n as number;
   }
 
+  // ----- outlets: the pages the team publishes on
+
+  /** Those requests can be made for: the built-in first, then by name. */
+  outlets(): OutletRow[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT o.*, v.version AS at_version, v.profile, v.files FROM outlets o
+         JOIN outlet_versions v ON v.outlet_id = o.id AND v.version = o.version
+         WHERE o.deleted_at IS NULL`,
+      )
+      .all() as Row[];
+    return rows
+      .map(toOutlet)
+      .sort(
+        (a, b) =>
+          Number(b.builtin) - Number(a.builtin) ||
+          a.profile.name.localeCompare(b.profile.name, "ar") ||
+          a.id - b.id,
+      );
+  }
+
+  /** One outlet as it is now, or in the version asked for. Also of one that was deleted. */
+  outlet(id: number, version?: number): OutletRow | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT o.*, v.version AS at_version, v.profile, v.files FROM outlets o
+         JOIN outlet_versions v ON v.outlet_id = o.id AND v.version = COALESCE(?, o.version)
+         WHERE o.id = ?`,
+      )
+      .get(version ?? null, id) as Row | undefined;
+    return row === undefined ? undefined : toOutlet(row);
+  }
+
+  addOutlet(o: OutletVersionInput & { builtin?: boolean }, now: number): OutletRow {
+    const add = this.#db.transaction((): number => {
+      const id = this.#db
+        .prepare("INSERT INTO outlets (builtin, version, created_at) VALUES (?, 1, ?)")
+        .run(o.builtin ? 1 : 0, now).lastInsertRowid as number;
+      this.#writeOutletVersion(id, 1, o, now);
+      return id;
+    });
+    return this.outlet(add.immediate()) as OutletRow;
+  }
+
+  /** Writes a new version of it. The requests that began with an older one keep that one. */
+  changeOutlet(id: number, o: OutletVersionInput, now: number): OutletRow {
+    this.#db
+      .transaction(() => {
+        const row = this.#db.prepare("SELECT version FROM outlets WHERE id = ?").get(id) as Row | undefined;
+        if (row === undefined) throw new Error(`there is no outlet ${id}`);
+        const version = (row.version as number) + 1;
+        this.#writeOutletVersion(id, version, o, now);
+        this.#db.prepare("UPDATE outlets SET version = ? WHERE id = ?").run(version, id);
+      })
+      .immediate();
+    return this.outlet(id) as OutletRow;
+  }
+
+  #writeOutletVersion(id: number, version: number, o: OutletVersionInput, now: number): void {
+    const files: Record<string, string> = {};
+    for (const name of filesOf(o.profile)) {
+      const given = o.files[name];
+      if (given === undefined) throw new Error(`the outlet names the file "${name}", which it was not given`);
+      const sha = typeof given === "string" ? given : createHash("sha256").update(given).digest("hex");
+      if (typeof given !== "string") {
+        this.#db
+          .prepare("INSERT INTO outlet_files (sha256, bytes) VALUES (?, ?) ON CONFLICT (sha256) DO NOTHING")
+          .run(sha, given);
+      } else if (this.outletFile(sha) === undefined) {
+        throw new Error(`the file "${name}" of the outlet is not kept`);
+      }
+      files[name] = sha;
+    }
+    this.#db
+      .prepare(
+        "INSERT INTO outlet_versions (outlet_id, version, profile, files, by_user, at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, version, JSON.stringify(o.profile), JSON.stringify(files), o.by, now);
+  }
+
+  /** Takes it from the list. False when it was gone already, or is the last one. */
+  deleteOutlet(id: number, now: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          `UPDATE outlets SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL
+             AND (SELECT COUNT(*) FROM outlets WHERE deleted_at IS NULL) > 1`,
+        )
+        .run(now, id).changes === 1
+    );
+  }
+
+  outletFile(sha: string): Buffer | undefined {
+    const row = this.#db.prepare("SELECT bytes FROM outlet_files WHERE sha256 = ?").get(sha) as
+      | Row
+      | undefined;
+    return row?.bytes as Buffer | undefined;
+  }
+
+  /**
+   * Makes an outlet of the identity the bot came with, once: it can be changed like any other,
+   * and one that was deleted stays away.
+   */
+  ensureBuiltinOutlet(name: string, now: number): void {
+    const there = this.#db.prepare("SELECT 1 FROM outlets WHERE builtin = 1").get();
+    if (there === undefined)
+      this.addOutlet({ profile: plainProfile(name), files: {}, builtin: true, by: null }, now);
+  }
+
   // ----- what a person's next text is for
 
   setAwaiting(where: Where, a: Awaiting | null, now = 0): void {
@@ -1247,12 +1404,13 @@ export class Store {
   linkGroup(g: GroupRow): void {
     this.#db
       .prepare(
-        `INSERT INTO groups (chat_id, thread_id, template_id, title, topic, linked_by, linked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO groups (chat_id, thread_id, template_id, title, topic, linked_by, linked_at, outlet_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (chat_id, thread_id) DO UPDATE SET template_id = excluded.template_id, title = excluded.title,
-           topic = COALESCE(excluded.topic, topic), linked_by = excluded.linked_by, linked_at = excluded.linked_at`,
+           topic = COALESCE(excluded.topic, topic), linked_by = excluded.linked_by, linked_at = excluded.linked_at,
+           outlet_id = excluded.outlet_id`,
       )
-      .run(g.chatId, g.threadId, g.templateId, g.title, g.topic, g.linkedBy, g.linkedAt);
+      .run(g.chatId, g.threadId, g.templateId, g.title, g.topic, g.linkedBy, g.linkedAt, g.outletId ?? null);
   }
 
   /** False when that place itself was not linked. */

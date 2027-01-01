@@ -1,0 +1,37 @@
+import { type OutletProfile, plainProfile } from "../../src/outlets/profile.ts";
+import type { OutletRow, Store } from "../../src/store/store.ts";
+
+/** An outlet made up for the tests: a page with a logo, two colours and a name in two spellings. */
+export const northProfile = (over: Partial<OutletProfile> = {}): OutletProfile => ({
+  ...plainProfile("الشمال بوست"),
+  aliases: ["الشمال", "North Post"],
+  colors: { primary: "#062B1C", accent: "#0A7A4B" },
+  logo: { file: "logo.png", fileOnDark: "logo-on-dark.png" },
+  ...over,
+});
+
+export const northFiles = (): Record<string, Buffer> => ({
+  "logo.png": Buffer.from("the north's logo"),
+  "logo-on-dark.png": Buffer.from("the north's logo on dark"),
+});
+
+/** Adds the made-up outlet beside what the store has. */
+export const addNorth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>
+  store.addOutlet({ profile: northProfile(over), files: northFiles(), by: 1001 }, 1000);
+
+/** A second one, with nothing of the first's. */
+export const addSouth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>
+  store.addOutlet(
+    {
+      profile: {
+        ...plainProfile("الجنوب"),
+        aliases: ["South"],
+        colors: { primary: "#2B0606", accent: "#C8102E" },
+        logo: { file: "logo.png", fileOnDark: "logo.png" },
+        ...over,
+      },
+      files: { "logo.png": Buffer.from("the south's logo") },
+      by: 1001,
+    },
+    2000,
+  );

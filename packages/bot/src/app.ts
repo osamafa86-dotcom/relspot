@@ -23,6 +23,7 @@ import { startHeartbeat } from "./heartbeat.ts";
 import { bringsMedia, bringsToMontage, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { NAME_MAX } from "./outlets/profile.ts";
 import { answerIn, mayMove, notModified } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
@@ -250,6 +251,12 @@ export function createApp(deps: AppDeps): App {
   });
   // The team's style guide is read once: a change to it takes effect at the next start.
   let voice = "";
+  try {
+    const { name } = JSON.parse(readFileSync(path.join(deps.renderer.brandDir, "brand.json"), "utf8"));
+    store.ensureBuiltinOutlet(String(name).slice(0, NAME_MAX), clock.now());
+  } catch (error) {
+    log.warn("the built-in identity could not be read: it is no page to choose", { error });
+  }
   try {
     voice = readFileSync(path.join(deps.renderer.brandDir, "voice.md"), "utf8");
   } catch (error) {

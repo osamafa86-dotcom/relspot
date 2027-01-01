@@ -1,7 +1,22 @@
 import Database from "better-sqlite3";
 
-/** Undoes what version 6 changed, so that a file written by this version is one of version 5. */
+/** Undoes what version 7 changed, so that a file written by this version is one of version 6. */
+export function backToVersion6(db: Database.Database): void {
+  db.exec(`
+    DROP TABLE outlet_sessions;
+    DROP TABLE outlet_files;
+    DROP TABLE outlet_versions;
+    DROP TABLE outlets;
+    ALTER TABLE jobs DROP COLUMN outlet_id;
+    ALTER TABLE jobs DROP COLUMN outlet_version;
+    ALTER TABLE groups DROP COLUMN outlet_id;
+  `);
+  db.prepare("UPDATE meta SET value = '6' WHERE key = 'schema_version'").run();
+}
+
+/** Undoes what versions 6 and 7 changed, so that a file written by this version is one of version 5. */
 export function backToVersion5(db: Database.Database): void {
+  backToVersion6(db);
   db.exec(`
     DROP TABLE job_footage;
     ALTER TABLE claude_usage DROP COLUMN provider;
@@ -12,7 +27,7 @@ export function backToVersion5(db: Database.Database): void {
   db.prepare("UPDATE meta SET value = '5' WHERE key = 'schema_version'").run();
 }
 
-/** Undoes what versions 5 and 6 changed, so that a file written by this version is one of version 4. */
+/** Undoes what versions 5 to 7 changed, so that a file written by this version is one of version 4. */
 export function backToVersion4(db: Database.Database): void {
   backToVersion5(db);
   db.exec(`

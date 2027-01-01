@@ -38,11 +38,6 @@ const used = (extra: Partial<StepUsage> = {}): StepUsage => ({
 });
 
 describe("schema 6", () => {
-  it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(6);
-    expect(opened().getMeta("schema_version")).toBe("6");
-  });
-
   it("gives a database of version 5 the shape of a new one, and keeps what was in it", async () => {
     const old = await version5((db) => {
       db.prepare(
@@ -56,7 +51,7 @@ describe("schema 6", () => {
       ).run();
     });
     const store = opened(old);
-    expect(store.getMeta("schema_version")).toBe("6");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(7)).toMatchObject({ editorText: "نص الخبر", kind: "post" });
     expect(store.usageOf(7)).toMatchObject([{ model: "gemini-flash-latest", inputTokens: 10 }]);
     const fresh = path.join(await tempDir(), "fresh.db");

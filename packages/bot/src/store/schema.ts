@@ -1,5 +1,5 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS job_templates (
  * who spoke to the bot in a group without being users of it. And what the bot waits for from
  * each person in each place: until then a chat had one person.
  */
-const GROUP_TABLES = `
+const groupTables = (added = ""): string => `
 CREATE TABLE IF NOT EXISTS groups (
   chat_id     INTEGER NOT NULL,
   thread_id   INTEGER NOT NULL,
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS groups (
   title       TEXT NOT NULL,
   topic       TEXT,
   linked_by   INTEGER NOT NULL,
-  linked_at   INTEGER NOT NULL,
+  linked_at   INTEGER NOT NULL${added},
   PRIMARY KEY (chat_id, thread_id)
 );
 
@@ -94,6 +94,43 @@ CREATE TABLE IF NOT EXISTS job_footage (
 `;
 
 /**
+ * What version 7 added: the pages the team publishes on, each with its own identity. Every
+ * change to one is a new version of it, and a request keeps the one it began with. A file is
+ * kept once, under the number of its bytes, whichever versions hold it. And what an admin is
+ * gathering for a page that is not there yet, or for a change to one.
+ */
+const OUTLET_TABLES = `
+CREATE TABLE IF NOT EXISTS outlets (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  builtin    INTEGER NOT NULL,
+  version    INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  deleted_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS outlet_versions (
+  outlet_id INTEGER NOT NULL REFERENCES outlets (id),
+  version   INTEGER NOT NULL,
+  profile   TEXT NOT NULL,
+  files     TEXT NOT NULL,
+  by_user   INTEGER,
+  at        INTEGER NOT NULL,
+  PRIMARY KEY (outlet_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS outlet_files (
+  sha256 TEXT PRIMARY KEY,
+  bytes  BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outlet_sessions (
+  user_id    INTEGER PRIMARY KEY,
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`;
+
+/**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
@@ -110,7 +147,7 @@ export const MIGRATIONS: Record<number, string> = {
 ALTER TABLE jobs ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE jobs ADD COLUMN reply_to INTEGER;
 ALTER TABLE chat_turns ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 0;
-${GROUP_TABLES}
+${groupTables()}
 INSERT INTO chat_waits (chat_id, thread_id, user_id, kind, job_id, at)
   SELECT chat_id, 0, chat_id, kind, job_id, 0 FROM chat_state;
 DROP TABLE chat_state;
@@ -122,6 +159,12 @@ ALTER TABLE claude_usage ADD COLUMN cost_usd REAL;
 ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'post';
 ALTER TABLE job_media ADD COLUMN source TEXT;
 ${MONTAGE_TABLES}`,
+  // The pages the team publishes on: which one a request and a group are of.
+  6: `
+ALTER TABLE jobs ADD COLUMN outlet_id INTEGER;
+ALTER TABLE jobs ADD COLUMN outlet_version INTEGER;
+ALTER TABLE groups ADD COLUMN outlet_id INTEGER;
+${OUTLET_TABLES}`,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -168,7 +211,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   thread_id          INTEGER NOT NULL DEFAULT 0,
   reply_to           INTEGER,
   -- 'post', or 'montage': one video cut from all its files.
-  kind               TEXT NOT NULL DEFAULT 'post'
+  kind               TEXT NOT NULL DEFAULT 'post',
+  -- The page it is made for, and the version of its identity it began with.
+  outlet_id          INTEGER,
+  outlet_version     INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs (owner_id, id);
@@ -242,4 +288,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-${GROUP_TABLES}${TEMPLATE_TABLES}${MONTAGE_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
+${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
