@@ -38,6 +38,13 @@
     }
   ],
   "motion": { "inSec": 2.95, "outSec": 5.25, "fullSec": 14, "tailSec": 2.6 },
+  "sceneTexts": {
+    "kinds": ["statement", "label", "number", "quote"],
+    "fromSec": 7.4,
+    "untilSec": 4.1,
+    "maxChars": 90,
+    "detailMaxChars": 60
+  },
   "example": {
     "fields": {
       "category": "Gündem",

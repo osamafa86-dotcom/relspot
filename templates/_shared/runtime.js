@@ -109,6 +109,37 @@
     }
   }
 
+  /**
+   * Puts the text of each scene of a montage on the page: a copy of the <template> marked
+   * data-scene-text with its kind, standing where the <template> stood. Its time is in --from
+   * and --to, and the text goes into data-scene="text" and data-scene="detail".
+   */
+  function addScenes() {
+    const made = [];
+    for (const shape of document.querySelectorAll("template[data-scene-text]")) {
+      const kinds = shape.dataset.sceneText.split(/\s+/);
+      for (const scene of data.scenes ?? []) {
+        if (!kinds.includes(scene.kind)) continue;
+        const copy = shape.content.cloneNode(true);
+        for (const el of copy.querySelectorAll("[data-scene-if]")) {
+          if (!scene[el.dataset.sceneIf]) el.remove();
+        }
+        for (const el of copy.querySelectorAll("[data-scene]")) {
+          el.replaceChildren(...directed(scene[el.dataset.scene] ?? ""));
+        }
+        for (const el of [...copy.children]) {
+          el.dataset.sceneId = scene.id;
+          el.style.setProperty("--from", `${scene.from}s`);
+          el.style.setProperty("--to", `${scene.to}s`);
+          shape.before(el);
+          made.push(el);
+        }
+      }
+      shape.remove();
+    }
+    return made;
+  }
+
   function addPicture(slot, item, fit, blurred) {
     const img = document.createElement("img");
     img.alt = "";
@@ -268,13 +299,14 @@
       seen.set(`${field}|${kind}`, issue);
       report.overflow.push(issue);
     };
-    for (const el of document.querySelectorAll("[data-field]")) {
+    for (const el of document.querySelectorAll("[data-field], [data-scene]")) {
       if (el.textContent.trim() === "") continue;
+      const name = el.dataset.field ?? `scene:${el.closest("[data-scene-id]").dataset.sceneId}`;
       const fitted = el.closest("[data-fit]");
       if (overflows(el) || (fitted && overflows(fitted)) || cutByAncestor(el)) {
         // By how much: what a shorter text must make up. Never less than a hundredth over.
         const ratio = Math.max(1.01, excess(el), excess(fitted), cutExcess(el));
-        add(el.dataset.field, "clipped", Math.round(ratio * 100) / 100);
+        add(name, "clipped", Math.round(ratio * 100) / 100);
       }
       const box = el.getBoundingClientRect();
       if (
@@ -283,7 +315,7 @@
         box.right > window.innerWidth + TOLERANCE ||
         box.bottom > window.innerHeight + TOLERANCE
       ) {
-        add(el.dataset.field, "outside");
+        add(name, "outside");
       }
     }
   }
@@ -525,6 +557,7 @@
     describeRoot();
     applyConditions();
     fillFields();
+    const scenes = addScenes();
     const pictures = fillSlots();
     await drawn([...pictures, ...setLogos()]);
     await fontsLoaded();
@@ -532,6 +565,8 @@
     await fontsLoaded();
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     findOverflow();
+    // A page that does not play has them to say whether they fit, and not to show.
+    if (!plays) for (const el of scenes) el.remove();
     findLowRes(pictures);
     findVideoSlots();
     measureRects();

@@ -6,11 +6,9 @@ import { type Cut, cutFrames, cutSec, DISSOLVE_SEC, type Scene, sceneFrames } fr
 import { JobCancelledError } from "../cancel.ts";
 import { runFfmpeg } from "../ffmpeg.ts";
 import { mapLimited } from "../limited.ts";
-import type { PreparedImage, PreparedMedia, PreparedSound, PreparedVideo } from "../media.ts";
+import type { CutSource, PreparedImage, PreparedVideo } from "../media.ts";
 import { MIX_RATE, mixCut } from "./mix.ts";
 import { type Frame, reading, type Taken } from "./scene-file.ts";
-
-export type CutSource = PreparedMedia | PreparedSound;
 
 /** Said anew when the same scene would come out otherwise: what an older version made is not used. */
 const RECIPE = 1;

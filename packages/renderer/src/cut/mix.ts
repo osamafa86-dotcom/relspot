@@ -1,15 +1,12 @@
 import { type Cut, cutSec, DISSOLVE_SEC, sceneStarts } from "@relspot/core";
 import { runFfmpeg } from "../ffmpeg.ts";
 import { mapLimited } from "../limited.ts";
-import type { PreparedMedia, PreparedSound } from "../media.ts";
-import { VIDEO_FORMATS } from "../video-probe.ts";
+import type { CutSource } from "../media.ts";
+import { SOUND_FORMATS } from "../video-probe.ts";
 
 /** A mix is stereo, in numbers from -1 to 1, at this many a second for each side. */
 export const MIX_RATE = 48_000;
 const SIDES = 2;
-/** What a file with sound may come in. */
-export const SOUND_FORMATS = `${VIDEO_FORMATS},mp3,wav,ogg,flac,aac,aiff`;
-
 /** Two sounds change places over this long at a cut: short enough to be one, long enough not to click. */
 const SEAM_SEC = 0.012;
 /** How far a scene's own sound goes down when it is only there for the air of the place. */
@@ -47,7 +44,7 @@ interface Heard {
   tail: number;
 }
 
-type Sources = ReadonlyMap<string, PreparedMedia | PreparedSound>;
+type Sources = ReadonlyMap<string, CutSource>;
 
 /** What is heard of each scene. Scenes that go on with the same sound make one stretch. */
 export function heardOf(cut: Cut, sources: Sources): Heard[] {

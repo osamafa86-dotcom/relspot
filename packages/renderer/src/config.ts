@@ -57,6 +57,8 @@ export interface VideoSettings {
   patience: number;
   /** How many clips are rendered at the same time. */
   parallel: number;
+  /** How many scenes of a montage are made at the same time. */
+  scenes: number;
   /**
    * The least a picture of 1080x1920 is worth sending at, in kbit/s; other sizes by their
    * pixels. A clip that a limit on its file would leave less is refused, not written.
@@ -129,7 +131,7 @@ function preset(env: Env, name: string, fallback: string): string {
   return raw;
 }
 
-function videoSettings(env: Env, cores: number): VideoSettings {
+function videoSettings(env: Env, cores: number, memoryBytes: number): VideoSettings {
   const scale = integer(env, "RELSPOT_VIDEO_SCALE", 1, 1, 2);
   const video: VideoSettings = {
     scale: scale === 2 ? 2 : 1,
@@ -153,6 +155,14 @@ function videoSettings(env: Env, cores: number): VideoSettings {
     patience: integer(env, "RELSPOT_VIDEO_PATIENCE", 600, 1),
     // One clip already uses every core, and a 4K encode a good part of the memory.
     parallel: integer(env, "RELSPOT_VIDEO_PARALLEL", 1, 1, 16),
+    // A scene read from 4K footage takes about two cores and 1.2 GiB.
+    scenes: integer(
+      env,
+      "RELSPOT_VIDEO_SCENES",
+      Math.max(2, Math.floor(Math.min(cores / 2, memoryBytes / (1.2 * GiB)))),
+      1,
+      64,
+    ),
     minKbps: integer(env, "RELSPOT_VIDEO_MIN_KBPS", 2500, 1, 1_000_000),
   };
   const loudness = text(env, "RELSPOT_AUDIO_LOUDNESS")?.toLowerCase();
@@ -211,7 +221,7 @@ export function loadRendererConfig(
         integer(env, "RELSPOT_TEMPLATE_MAX_MB", Math.ceil(DEFAULT_TEMPLATE_LIMITS.maxBytes / MB), 1) * MB,
     },
     pageTimeoutMs: integer(env, "RELSPOT_PAGE_TIMEOUT_MS", 15000, 1000),
-    video: videoSettings(env, cores),
+    video: videoSettings(env, cores, memoryBytes),
   };
   const chromiumPath = text(env, "RELSPOT_CHROMIUM_PATH");
   if (chromiumPath !== undefined) config.chromiumPath = chromiumPath;

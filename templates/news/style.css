@@ -219,7 +219,7 @@ html[data-mode="overlay"] .chip .play {
   text-wrap: balance;
 }
 
-.highlight .ink {
+:is(.highlight, .scene-box) .ink {
   padding: 0.059em 0.176em 0.068em;
   background: var(--brand-accent);
   -webkit-box-decoration-break: clone;
@@ -426,12 +426,12 @@ html[data-motion] .logo {
 
 /* Each line of the highlight is a red body and, over it, the words, seen only inside the body
    while they move. At rest nothing is cut: a letter may reach over its box. */
-.highlight .rs-line {
+:is(.highlight, .scene-box) .rs-line {
   --open: var(--line-w);
   --give: 80px;
 }
 
-.highlight .rs-line::before {
+:is(.highlight, .scene-box) .rs-line::before {
   content: "";
   position: absolute;
   inset-block: 0;
@@ -440,11 +440,11 @@ html[data-motion] .logo {
   background: var(--brand-accent);
 }
 
-.highlight .rs-line-text .ink {
+:is(.highlight, .scene-box) .rs-line-text .ink {
   background: none;
 }
 
-.highlight .rs-line-mask {
+:is(.highlight, .scene-box) .rs-line-mask {
   --out: calc(-1 * var(--give));
   --closed: calc(var(--line-w) - var(--open));
   clip-path: inset(
@@ -454,7 +454,7 @@ html[data-motion] .logo {
 }
 
 /* The lines of one text follow each other: closer together when there are many. */
-:is(.headline, .highlight) .rs-line {
+:is(.headline, .highlight, .scene-text, .scene-detail) .rs-line {
   --turn: calc(var(--line) * min(0.1s, 0.3s / max(1, var(--lines) - 1)));
 }
 
@@ -615,6 +615,184 @@ html[data-motion="full"] .strip-source {
   animation:
     strip-source-in 0.8s var(--arriving) calc(var(--leave) + 2.15s) both,
     fade-out 0.35s linear var(--close) forwards;
+}
+
+/* ---------------------------------------------------------------------------------------
+   The texts of a montage's scenes: in the card's place, from --from to --to. They come and
+   go as the parts of the card do, by the same curves and lengths: a line slides up behind
+   the lower edge of its box, a red box opens out of a square, a small text clears.
+   --------------------------------------------------------------------------------------- */
+
+.scene {
+  position: absolute;
+  inset-inline: var(--edge);
+  bottom: var(--card-bottom);
+  isolation: isolate;
+  --go: calc(var(--to) - 0.62s);
+}
+
+html[data-size="16x9"] .scene {
+  inset-inline-end: auto;
+  width: 1100px;
+}
+
+.scene-dim {
+  position: absolute;
+  z-index: -1;
+  top: -420px;
+  bottom: calc(-1 * var(--card-bottom));
+  inset-inline: calc(-1 * var(--edge));
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--shade) 46%, transparent) 420px,
+    color-mix(in srgb, var(--shade) 62%, transparent) calc(100% - var(--card-bottom)),
+    color-mix(in srgb, var(--shade) 50%, transparent) 100%
+  );
+}
+
+html[data-size="16x9"] .scene-dim {
+  inset-inline-end: -724px;
+}
+
+.scene-mark {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 26px;
+  background: var(--brand-accent);
+}
+
+.scene-text {
+  max-height: 430px;
+  line-height: 1.16;
+  text-transform: uppercase;
+  text-wrap: balance;
+  text-shadow: var(--halo);
+}
+
+.scene-detail {
+  margin-top: 18px;
+  font-size: var(--text-size);
+  font-weight: 600;
+  line-height: 1.38;
+  text-wrap: balance;
+  text-shadow: var(--halo);
+}
+
+.scene-box {
+  color: var(--brand-on-accent);
+  line-height: 1.29;
+  text-shadow: none;
+}
+
+.scene-detail.scene-box {
+  max-height: 190px;
+}
+
+/* No less than the height the face itself asks for: a lower line would count as a text that does not fit. */
+.scene-number {
+  line-height: 1.1;
+}
+
+.scene-quote {
+  font-weight: 700;
+  line-height: 1.34;
+  text-transform: none;
+}
+
+.scene-sign {
+  height: 84px;
+  color: var(--brand-accent);
+  font-size: 190px;
+  line-height: 1;
+}
+
+.scene-sign::before {
+  content: "\201c";
+}
+
+html[dir="rtl"] .scene-sign::before {
+  content: "\201d";
+}
+
+html[data-motion="full"] .scene-dim {
+  animation:
+    fade-in 0.55s linear var(--from) both,
+    fade-out 0.5s linear calc(var(--to) - 0.5s) forwards;
+}
+
+html[data-motion="full"] .scene-mark {
+  animation:
+    pop-in 0.23s cubic-bezier(0.333, 0.667, 0.667, 1) var(--from) both,
+    pops-out 0.23s cubic-bezier(0.667, 0, 0.667, 0.333) calc(var(--go) + 0.2s) forwards;
+}
+
+html[data-motion="full"] .scene-sign {
+  animation:
+    clears 0.6s var(--rs-settle) var(--from) both,
+    clouds 0.32s var(--leaving) var(--go) forwards;
+}
+
+html[data-motion="full"] .scene-line .rs-line-mask {
+  animation:
+    edge-opens 0.97s linear calc(var(--from) + 0.08s + var(--turn)) both,
+    edge-closes 0.13s linear calc(var(--go) + var(--turn) / 2) forwards;
+}
+
+html[data-motion="full"] .scene-line .rs-line-text {
+  animation:
+    headline-in 0.97s var(--ease) calc(var(--from) + 0.08s + var(--turn)) both,
+    headline-out 0.45s var(--rs-glide) calc(var(--go) + var(--turn) / 2) forwards,
+    gone 0.01s linear calc(var(--to) - 0.01s) forwards;
+}
+
+html[data-motion="full"] .scene-box {
+  --start: var(--from);
+}
+
+html[data-motion="full"] .scene-detail.scene-box {
+  --start: calc(var(--from) + 0.3s);
+}
+
+html[data-motion="full"] .scene-box .rs-line {
+  animation:
+    box-opens 0.7s var(--rs-settle) calc(var(--start) + 0.25s + var(--turn)) both,
+    give-opens 0.867s linear calc(var(--start) + 0.4s + var(--turn)) both,
+    give-closes 0.1s linear var(--go) forwards,
+    box-shuts 0.4s var(--rs-glide) calc(var(--go) + 0.2s) forwards,
+    gone 0.01s linear calc(var(--to) - 0.01s) forwards;
+}
+
+html[data-motion="full"] .scene-box .rs-line::before {
+  animation:
+    square-pops 0.23s cubic-bezier(0.333, 0.667, 0.667, 1) calc(var(--start) + var(--turn)) both,
+    square-rests 0.01s linear calc(var(--start) + 0.27s + var(--turn)) forwards;
+}
+
+html[data-motion="full"] .scene-box .rs-line-text {
+  animation:
+    appear 0.01s linear calc(var(--start) + 0.4s + var(--turn)) both,
+    words-in 0.867s var(--ease) calc(var(--start) + 0.4s + var(--turn)) both,
+    words-out 0.42s var(--rs-glide) var(--go) forwards,
+    gone 0.01s linear calc(var(--go) + 0.43s) forwards;
+}
+
+html[data-motion="full"] .scene-small .rs-line {
+  animation:
+    clears 0.775s var(--rs-settle) calc(var(--from) + 0.55s + var(--turn)) both,
+    clouds 0.32s var(--leaving) var(--go) forwards;
+}
+
+@keyframes pops-out {
+  to {
+    transform: scale(0);
+  }
+}
+
+@keyframes box-shuts {
+  to {
+    --open: 0px;
+  }
 }
 
 /* A slide that carries the brand only has no card to fold: the square appears with the end card. */

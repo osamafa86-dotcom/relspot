@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { MediaItem } from "@relspot/core";
-import { locate, MediaError, type PreparedVideo } from "./media.ts";
+import { locate, MediaError, type PreparedSound, type PreparedVideo } from "./media.ts";
 
 const run = promisify(execFile);
 
@@ -12,6 +12,9 @@ const run = promisify(execFile);
  * and to the network; it is allowed to read these plain containers from disk and nothing else.
  */
 export const VIDEO_FORMATS = "mov,matroska,avi,mpegts,mpeg,flv,asf";
+
+/** The containers a file that is only heard may have: those, and the plain sound files. */
+export const SOUND_FORMATS = `${VIDEO_FORMATS},mp3,wav,ogg,flac,aac,aiff`;
 
 /** What goes before every clip FFmpeg or ffprobe is given to read. */
 export const VIDEO_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", VIDEO_FORMATS] as const;
@@ -147,6 +150,30 @@ export async function probeVideo(
     hdr: video.color_transfer === "smpte2084" || video.color_transfer === "arib-std-b67",
     matrix: matrixOf(video.color_space, width, height),
   };
+}
+
+/** Reads how long a file's sound is. It fails with MediaError, as a clip does. */
+export async function probeSound(
+  jobDir: string,
+  item: MediaItem,
+  limits: { timeoutMs: number },
+): Promise<PreparedSound> {
+  const file = await locate(item, jobDir);
+  const input = ["-protocol_whitelist", "file", "-format_whitelist", SOUND_FORMATS];
+  const shown = ["-select_streams", "a:0", "-show_entries", "stream=codec_type:format=duration"];
+  try {
+    const { stdout } = await run("ffprobe", ["-v", "error", ...input, ...shown, "-of", "json", file], {
+      timeout: limits.timeoutMs,
+    });
+    const probe = JSON.parse(stdout) as { format?: { duration?: string }; streams?: unknown[] };
+    const durationSec = Number(probe.format?.duration);
+    if ((probe.streams?.length ?? 0) > 0 && durationSec > 0) {
+      return { id: item.id, kind: "audio", file, durationSec };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+  }
+  throw new MediaError("corrupt", item.id, `"${item.file}" has no sound that can be read`);
 }
 
 /** The instants a clip is looked at: a tenth, a half and nine tenths of the way through. */

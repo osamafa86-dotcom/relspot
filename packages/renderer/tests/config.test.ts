@@ -129,6 +129,7 @@ describe("the settings of clips", () => {
       maxPixels: 7680 * 4320,
       patience: 600,
       parallel: 1,
+      scenes: 8,
       minKbps: 2500,
     });
   });
@@ -136,6 +137,8 @@ describe("the settings of clips", () => {
   it("renders as many clips at a time as it is set to", () => {
     expect(cfg({ RELSPOT_VIDEO_PARALLEL: "3" }).video.parallel).toBe(3);
     expect(() => cfg({ RELSPOT_VIDEO_PARALLEL: "0" })).toThrow(/RELSPOT_VIDEO_PARALLEL/);
+    expect(cfg({ RELSPOT_VIDEO_SCENES: "6" }).video.scenes).toBe(6);
+    expect(cfg({}).video.scenes).toBeGreaterThanOrEqual(2);
   });
 
   it("follows the container's cores", () => {

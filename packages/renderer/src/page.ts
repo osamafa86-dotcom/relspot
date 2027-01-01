@@ -1,4 +1,4 @@
-import type { FieldDef, FieldValue, MediaFit, MediaKind, MotionForm, SizeId } from "@relspot/core";
+import type { FieldDef, FieldValue, MediaFit, MediaKind, MotionForm, SceneText, SizeId } from "@relspot/core";
 import type { Browser, CDPSession, Page } from "playwright";
 import { type Brand, brandCss } from "./brand.ts";
 import { findMissingGlyphs, type GlyphIssue } from "./glyphs.ts";
@@ -43,6 +43,14 @@ export interface PageData {
   duration?: number | undefined;
   /** Which form of its motion the template plays in a clip of that length. */
   motion?: MotionForm | undefined;
+  /** What the scenes of a montage have to say, and when, in seconds of the whole. */
+  scenes?: PageScene[] | undefined;
+}
+
+export interface PageScene extends SceneText {
+  id: string;
+  from: number;
+  to: number;
 }
 
 /** Where a clip goes in the page, and how it fills its place. */
@@ -62,6 +70,7 @@ export interface VideoSlot {
 }
 
 export interface OverflowIssue {
+  /** The field's key, or "scene:" and a scene's id for the text of a scene. */
   field: string;
   /** "clipped": the text does not fit its box. "outside": the box leaves the picture. */
   kind: "clipped" | "outside";

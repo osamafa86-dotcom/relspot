@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  type Cut,
   type FieldValue,
   type MediaItem,
   type MediaPlacement,
@@ -69,9 +70,14 @@ export interface TemplateHarness {
   deps(): RenderDeps;
   /**
    * Opens the template with the case's content. The caller closes the page. With a `clip`,
-   * every slot holds a clip of that length and the page is the layer drawn over it.
+   * every slot holds a clip of that length and the page is the layer drawn over it: of the
+   * cut, when one is given, and as the still of its preview when that is asked for.
    */
-  open(c: Omit<FitCase, "name">, size: SizeId, clip?: { duration: number }): Promise<OpenedPage>;
+  open(
+    c: Omit<FitCase, "name">,
+    size: SizeId,
+    clip?: { duration: number; cut?: Cut; still?: boolean },
+  ): Promise<OpenedPage>;
 }
 
 /** Sets up what a test file needs to open one of the repository's templates. */
@@ -98,7 +104,7 @@ export function templateHarness(templateId: string): TemplateHarness {
   }
 
   /** A clip of the shape: the page never opens it, the footage is laid under the page afterwards. */
-  const footage = (shape: Shape, durationSec: number): PreparedMedia => {
+  const footage = (shape: Shape, durationSec: number, cut?: Cut): PreparedMedia => {
     const [width, height] = SHAPES[shape];
     return {
       id: shape,
@@ -111,6 +117,7 @@ export function templateHarness(templateId: string): TemplateHarness {
       hasAudio: false,
       hdr: false,
       matrix: "bt709",
+      ...(cut === undefined ? {} : { from: { cut, sources: new Map() } }),
     };
   };
 
@@ -122,7 +129,7 @@ export function templateHarness(templateId: string): TemplateHarness {
       const media: PreparedMedia[] = [];
       const placed: Piece["media"] = {};
       for (const [slot, shape] of Object.entries(c.media ?? {})) {
-        const item = clip ? footage(shape, clip.duration) : await picture(shape);
+        const item = clip ? footage(shape, clip.duration, clip.cut) : await picture(shape);
         if (!media.includes(item)) media.push(item);
         placed[slot] = [{ mediaId: item.id, ...(c.fit ? { fit: c.fit } : {}) }];
       }
@@ -137,7 +144,9 @@ export function templateHarness(templateId: string): TemplateHarness {
       };
       const items: MediaItem[] = media.map((m) => ({ id: m.id, kind: m.kind, file: path.basename(m.file) }));
       expect(validatePiece(piece, template.manifest, items)).toEqual([]);
-      const how = clip ? ({ mode: "overlay", clipSec: clip.duration } as const) : {};
+      const how = clip
+        ? { mode: "overlay" as const, ...(clip.still === true ? {} : { clipSec: clip.duration }) }
+        : {};
       return deps.pool.run((browser) =>
         openTemplatePage(browser, {
           template,

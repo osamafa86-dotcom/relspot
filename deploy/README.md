@@ -320,6 +320,7 @@ done: the bot is logged out, and stopped until it is started
 | `RELSPOT_VIDEO_PREVIEW_CRF`     | `16`              | جودة المعاينة. ما خالف فيها إعداد النهائي يُلغي استعمالها ملفًّا نهائيًّا                                           |
 | `RELSPOT_VIDEO_PREVIEW_PRESET`  | `veryfast`        | جهد ضغط المعاينة                                                                                               |
 | `RELSPOT_VIDEO_PARALLEL`        | `1`               | عدد المقاطع التي تُخرَج معًا. المقطع الواحد يستعمل كل الأنوية                                                      |
+| `RELSPOT_VIDEO_SCENES`          | حسب الجهاز        | مشاهد المونتاج التي تُصنع معًا: واحد لكل نواتين بقدر ما تسمح الذاكرة، واثنان على الأقل                            |
 | `RELSPOT_VIDEO_PATIENCE`        | `600`             | ثواني العمل المسموحة لكل ثانية من المقطع قبل أن يُترك الإخراج                                                    |
 | `RELSPOT_VIDEO_MIN_KBPS`        | `2500`            | أقلّ معدّل تُرسَل به صورة 1080×1920 حين يضغطها حدّ الملف، ولغيرها بنسبة بكسلاتها                                     |
 | `RELSPOT_VIDEO_MAX_PIXELS`      | إطار 8K           | أكبر إطار يُقبل من مقطع وارد                                                                                    |

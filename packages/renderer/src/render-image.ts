@@ -1,6 +1,14 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type FieldValue, motionForm, type Piece, playedSec, SIZES, type SizeId } from "@relspot/core";
+import {
+  type FieldValue,
+  motionForm,
+  type Piece,
+  playedSec,
+  SIZES,
+  type SizeId,
+  sceneTextTimes,
+} from "@relspot/core";
 import type { Browser } from "playwright";
 import sharp from "sharp";
 import type { Brand } from "./brand.ts";
@@ -8,7 +16,7 @@ import type { BrowserPool } from "./browser.ts";
 import type { RendererConfig } from "./config.ts";
 import { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
 import type { MadeClips } from "./made-clips.ts";
-import type { PreparedMedia } from "./media.ts";
+import type { PreparedMedia, PreparedVideo } from "./media.ts";
 import {
   type OpenedPage,
   type OverflowIssue,
@@ -155,7 +163,18 @@ export function buildPageData(
     });
   }
 
-  const { motion } = template.manifest;
+  const { motion, sceneTexts } = template.manifest;
+  const clip = media.find((item): item is PreparedVideo => item.kind === "video");
+  const played = clip === undefined ? 0 : playedSec(motion, clip.durationSec);
+  // There is room for them only in a clip that plays the whole of the template's motion.
+  const times =
+    clip?.from === undefined || sceneTexts === undefined || motionForm(motion, played) !== "full"
+      ? []
+      : sceneTextTimes(clip.from.cut, sceneTexts, played);
+  const scenes = times.map(({ sceneId, text, fromSec, toSec }) => ({
+    ...{ id: sceneId, from: fromSec, to: toSec },
+    ...text,
+  }));
   const duration = opts.clipSec === undefined ? undefined : playedSec(motion, opts.clipSec);
   return {
     mode: opts.mode ?? "image",
@@ -171,6 +190,7 @@ export function buildPageData(
       logoOnDarkUrl: `/brand/${brand.logo.fileOnDark}`,
     },
     ...(duration === undefined ? {} : { duration, motion: motionForm(motion, duration) }),
+    ...(scenes.length === 0 ? {} : { scenes }),
   };
 }
 

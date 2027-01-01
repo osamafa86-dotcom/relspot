@@ -1,6 +1,9 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  type Cut,
+  cutMedia,
+  cutSec,
   type JobSpec,
   JobSpecError,
   OWN_TEMPLATE_ID,
@@ -14,8 +17,10 @@ import { loadBrand } from "./brand.ts";
 import { BrowserPool } from "./browser.ts";
 import { JobCancelledError } from "./cancel.ts";
 import type { RendererConfig } from "./config.ts";
+import { forgetScenes } from "./cut/assemble.ts";
+import { mapLimited } from "./limited.ts";
 import { MadeClips } from "./made-clips.ts";
-import { MediaError, type PreparedMedia, prepareImage } from "./media.ts";
+import { type CutSource, MediaError, type PreparedMedia, type PreparedVideo, prepareImage } from "./media.ts";
 import { TemplatePageError, TemplateTimeoutError } from "./page.ts";
 import {
   BlockedRequestError,
@@ -34,7 +39,7 @@ import {
   type TemplateProblem,
 } from "./templates.ts";
 import { Turns } from "./turns.ts";
-import { probeVideo } from "./video-probe.ts";
+import { probeSound, probeVideo } from "./video-probe.ts";
 
 /**
  * "preview" is for the editor to judge by: of a clip, one size in motion. "final" is what
@@ -112,6 +117,9 @@ export interface RenderProgress {
 }
 
 export { JobCancelledError };
+
+/** As many files of a cut are read at the same time. */
+const READ_AT_ONCE = 4;
 
 /** The job's own template is there and cannot be used. */
 class OwnTemplateError extends Error {
@@ -267,8 +275,10 @@ export async function renderJob(
   if (own !== undefined && !(own instanceof Error)) catalog.set(OWN_TEMPLATE_ID, own);
   deps = { ...deps, catalog };
   const mediaById = new Map(spec.media.map((item) => [item.id, item]));
+  const cuts = new Map((spec.cuts ?? []).map((cut) => [cut.id, cut]));
+  /** The clips a piece places: a file, or a cut, which is a clip once it is put together. */
   const clipsOf = (piece: Piece): string[] =>
-    mediaIdsOf(piece).filter((id) => mediaById.get(id)?.kind === "video");
+    mediaIdsOf(piece).filter((id) => cuts.has(id) || mediaById.get(id)?.kind === "video");
   /** A piece with a clip is previewed as its stills and one moving clip. */
   const stepsOf = (piece: Piece): number =>
     piece.sizes.length + (moving && clipsOf(piece).length > 0 ? 1 : 0);
@@ -325,19 +335,21 @@ export async function renderJob(
     maxPixels: deps.config.maxInputPixels,
     timeoutMs: deps.config.mediaTimeoutMs,
   };
-  const preparing = new Map<string, Promise<PreparedMedia | MediaError>>();
-  const prepared = (id: string): Promise<PreparedMedia | MediaError> => {
+  const preparing = new Map<string, Promise<CutSource | MediaError>>();
+  const prepared = (id: string): Promise<CutSource | MediaError> => {
     let pending = preparing.get(id);
     if (!pending) {
       const item = mediaById.get(id);
       if (!item) throw new Error(`media "${id}" is not part of the job`);
-      const reading: Promise<PreparedMedia> =
+      const reading: Promise<CutSource> =
         item.kind === "video"
           ? probeVideo(jobDir, item, {
               maxPixels: deps.config.video.maxPixels,
               timeoutMs: limits.timeoutMs,
             })
-          : prepareImage(item, jobDir, limits);
+          : item.kind === "audio"
+            ? probeSound(jobDir, item, limits)
+            : prepareImage(item, jobDir, limits);
       pending = reading.catch((error: unknown) => {
         if (error instanceof MediaError) return error;
         throw error;
@@ -346,6 +358,34 @@ export async function renderJob(
     }
     return pending;
   };
+
+  /** The clip a cut stands for, as far as it is known before its place is. */
+  const preparedCut = async (cut: Cut, size: SizeId): Promise<PreparedVideo | MediaError> => {
+    const sources = new Map<string, CutSource>();
+    const ids = cutMedia(cut);
+    const all = await mapLimited(ids, READ_AT_ONCE, prepared);
+    for (const [index, source] of all.entries()) {
+      if (source instanceof MediaError) return source;
+      sources.set(ids[index] as string, source);
+    }
+    const sounds = (id: string | undefined): boolean => {
+      const source = id === undefined ? undefined : sources.get(id);
+      return source?.kind === "audio" || (source?.kind === "video" && source.hasAudio);
+    };
+    const { width, height } = SIZES[size];
+    return {
+      ...{ id: cut.id, kind: "video", file: "", width, height },
+      ...{ durationSec: cutSec(cut), fps: cut.fps, hdr: false, matrix: "bt709" },
+      hasAudio:
+        sounds(cut.music?.mediaId) ||
+        cut.scenes.some(({ voice, sound, mediaId }) =>
+          sounds(voice?.mediaId ?? (sound === "off" ? undefined : mediaId)),
+        ),
+      from: { cut, sources },
+    };
+  };
+  /** The files of the folder of scenes that this render's cuts stand on. */
+  const scenes = new Set<string>();
 
   const renderPiece = async (piece: Piece): Promise<{ outputs: JobOutput[]; failures: JobFailure[] }> => {
     const failed = (failure: Omit<JobFailure, "pieceId">) => {
@@ -369,7 +409,7 @@ export async function renderJob(
           details: misplaced,
         });
       }
-      const issues = validatePiece(piece, template.manifest, spec.media);
+      const issues = validatePiece(piece, template.manifest, spec.media, spec.cuts);
       if (issues.length > 0) {
         return failed({
           code: "invalid_piece",
@@ -388,9 +428,14 @@ export async function renderJob(
 
       stopIfCancelled();
       const media: PreparedMedia[] = [];
-      for (const item of await Promise.all(ids.map(prepared))) {
+      const reading = ids.map((id) => {
+        const cut = cuts.get(id);
+        return cut === undefined ? prepared(id) : preparedCut(cut, piece.sizes[0] as SizeId);
+      });
+      for (const item of await Promise.all(reading)) {
         if (item instanceof MediaError) return failed(describeFailure(item));
-        media.push(item);
+        // A template has no place for a sound: the check above refuses it.
+        if (item.kind !== "audio") media.push(item);
       }
 
       const outputs: JobOutput[] = [];
@@ -437,6 +482,9 @@ export async function renderJob(
                 size,
                 out: path.join(jobDir, file),
                 onProgress: partway(),
+                onScenes: (files) => {
+                  for (const one of files) scenes.add(one);
+                },
                 ...(opts.maxFileBytes === undefined ? {} : { maxFileBytes: opts.maxFileBytes }),
               });
               return { pieceId: piece.id, size, file, ...done, kind: "video" };
@@ -518,6 +566,8 @@ export async function renderJob(
   const pieces = await Promise.all(spec.pieces.map(renderPiece));
   // Every picture that had started has finished by now, so nothing is still writing.
   stopIfCancelled();
+  // What an earlier cut stood on and this one does not takes room for nothing.
+  if (scenes.size > 0) await forgetScenes(jobDir, scenes);
   const failures = pieces.flatMap((p) => p.failures);
   const result: JobResult = {
     ok: failures.length === 0,

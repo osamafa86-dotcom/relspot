@@ -7,7 +7,7 @@ import type { RendererConfig } from "../config.ts";
 import { FfmpegError, runFfmpeg } from "../ffmpeg.ts";
 import { locate, MediaError, type MediaErrorCode, type PreparedVideo, prepareImage } from "../media.ts";
 import { outputFps } from "../timeline.ts";
-import { probeVideo, TONEMAP, VIDEO_FORMATS } from "../video-probe.ts";
+import { probeVideo, SOUND_FORMATS, TONEMAP, VIDEO_FORMATS } from "../video-probe.ts";
 import {
   difference,
   fitted,
@@ -104,8 +104,6 @@ const LOOKS = { usual: 2, long: 1, longSec: 180, least: 8 };
 const SPEECH_PART_SEC = 300;
 const SPEECH_KBPS = 32;
 const SILENT_LUFS = -60;
-/** A file with sound and no picture comes in one of these. */
-const SOUND_FORMATS = `${VIDEO_FORMATS},mp3,wav,ogg,flac,aac,aiff`;
 const SOUND_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", SOUND_FORMATS] as const;
 const LEAST_PATIENCE_MS = 5 * 60 * 1000;
 

@@ -165,6 +165,8 @@ export async function captureOverlay(
     workers: number;
     urgent: boolean;
     signal?: AbortSignal;
+    /** Hears where the clip goes, in output pixels, before the first frame is drawn. */
+    onPlaced?: (slot: VideoSlot) => void;
     /** Hears of each drawn frame: how many are drawn, of how many that are to be drawn. */
     onFrame?: (done: number, total: number) => void;
     /** Draws every frame, moving or not. For tests: the result must not differ. */
@@ -210,6 +212,12 @@ export async function captureOverlay(
         assertSound(id, first);
         const placed = first.videoSlots.find((slot) => slot.mediaId === video.id);
         if (!placed) throw new TemplatePageError(`template "${id}" has no place for the clip "${video.id}"`);
+
+        const whole = {
+          width: Math.round(data.size.width * input.scale),
+          height: Math.round(data.size.height * input.scale),
+        };
+        input.onPlaced?.(outputSlot(placed, input.scale, whole));
 
         const played = playedSec(template.manifest.motion, video.durationSec);
         const plan = input.everyFrame

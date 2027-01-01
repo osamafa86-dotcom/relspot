@@ -57,6 +57,62 @@
       <p class="source" data-if="source"><span data-field="source"></span></p>
     </div>
 
+    <!-- Over a montage: what a scene has to say, in the card's place once the card has folded. -->
+    <template data-scene-text="statement">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <div class="scene-mark"></div>
+        <p class="scene-text scene-line rs-heading" data-lines data-fit="40,84" data-fit-16x9="40,92">
+          <span data-scene="text"></span>
+        </p>
+        <p class="scene-detail scene-small" data-scene-if="detail" data-lines><span data-scene="detail"></span></p>
+      </div>
+    </template>
+    <template data-scene-text="label">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-text scene-box rs-heading" data-lines data-fit="38,76" data-fit-16x9="38,84">
+          <span class="ink" data-scene="text"></span>
+        </p>
+        <p class="scene-detail scene-small" data-scene-if="detail" data-lines><span data-scene="detail"></span></p>
+      </div>
+    </template>
+    <template data-scene-text="number">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-text scene-line scene-number rs-heading" data-lines data-fit="40,250">
+          <span data-scene="text"></span>
+        </p>
+        <p
+          class="scene-detail scene-box rs-heading"
+          data-scene-if="detail"
+          data-lines
+          data-fit="30,54"
+          data-fit-16x9="30,60"
+        >
+          <span class="ink" data-scene="detail"></span>
+        </p>
+      </div>
+    </template>
+    <template data-scene-text="quote">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-sign rs-heading"></p>
+        <p class="scene-text scene-line scene-quote" data-lines data-fit="36,62" data-fit-16x9="36,68">
+          <span data-scene="text"></span>
+        </p>
+        <p
+          class="scene-detail scene-box rs-heading"
+          data-scene-if="detail"
+          data-lines
+          data-fit="26,40"
+          data-fit-16x9="26,44"
+        >
+          <span class="ink" data-scene="detail"></span>
+        </p>
+      </div>
+    </template>
+
     <!-- Over a clip: the red square that travels from the card to the strip and to the end card. -->
     <div class="square" data-motion-only></div>
   </body>

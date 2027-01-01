@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { MediaItem } from "@relspot/core";
+import type { Cut, MediaItem } from "@relspot/core";
 import sharp from "sharp";
 
 const run = promisify(execFile);
@@ -35,6 +35,11 @@ export interface PreparedVideo {
   hdr: boolean;
   /** The matrix its colours are stored with. */
   matrix: "bt709" | "bt601" | "bt2020";
+  /**
+   * It is a cut that was not put together yet: that is done when its place in the page is
+   * known. `file` is empty until then, and `width` and `height` are the page's.
+   */
+  from?: { cut: Cut; sources: ReadonlyMap<string, CutSource> };
 }
 
 export type PreparedMedia = PreparedImage | PreparedVideo;
@@ -46,6 +51,9 @@ export interface PreparedSound {
   file: string;
   durationSec: number;
 }
+
+/** What a cut is made from. */
+export type CutSource = PreparedMedia | PreparedSound;
 
 /** How large an input may be and how long reading it may take. All three are settings. */
 export interface MediaLimits {

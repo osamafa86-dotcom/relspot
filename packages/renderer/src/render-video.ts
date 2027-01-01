@@ -1,12 +1,21 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { type Motion, type Piece, playedSec, SIZES, type SizeId } from "@relspot/core";
+import {
+  cutFrames,
+  type Motion,
+  type Piece,
+  playedSec,
+  SIZES,
+  type SizeId,
+  sceneFrames,
+} from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
-import { captureOverlay, captureStillOverlay } from "./capture.ts";
+import { captureOverlay, captureStillOverlay, type OverlayFrames } from "./capture.ts";
 import { composeStill, composeVideo, type EncodeSettings, leastRate, rateUnder, tooLong } from "./compose.ts";
 import type { VideoSettings } from "./config.ts";
-import type { MediaError, PreparedMedia, PreparedVideo } from "./media.ts";
+import { assembleCut, cutPicture } from "./cut/assemble.ts";
+import type { CutSource, MediaError, PreparedMedia, PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
 import type { RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
@@ -37,8 +46,28 @@ function clipOf(media: PreparedMedia[]): PreparedVideo {
   return clip;
 }
 
-/** By how much the footage is enlarged to fill its place: over 1, it has fewer pixels than its place. */
+/**
+ * By how much the footage is enlarged to fill its place: over 1, it has fewer pixels than
+ * its place. Of a cut it is what more than half of its time is enlarged by.
+ */
 function enlarged(video: PreparedVideo, place: VideoSlot, scale: number): number {
+  if (video.from !== undefined) {
+    const { cut, sources } = video.from;
+    const scenes = cut.scenes.flatMap((scene) => {
+      const source = sources.get(scene.mediaId);
+      if (source === undefined || source.kind === "audio") return [];
+      const across = (place.width * scale) / source.width;
+      const down = (place.height * scale) / source.height;
+      const by = scene.whole === true ? Math.min(across, down) : Math.max(across, down);
+      return [{ by, frames: sceneFrames(scene, cut.fps) }];
+    });
+    let left = cutFrames(cut) / 2;
+    for (const { by, frames } of scenes.sort((a, b) => a.by - b.by)) {
+      left -= frames;
+      if (left < 0) return by;
+    }
+    return scenes.at(-1)?.by ?? 1;
+  }
   const across = (place.width * scale) / video.width;
   const down = (place.height * scale) / video.height;
   return place.fit === "cover" ? Math.max(across, down) : Math.min(across, down);
@@ -119,19 +148,20 @@ async function madeFrom(
   input: VideoRequest & { maxFileBytes?: number },
   how: { encode: EncodeSettings; maxFps: number; scale: number },
 ): Promise<string> {
-  const media = await Promise.all(
-    input.media.map(async (item) => {
-      // A clip may be of gigabytes and stays as it came; a picture is prepared anew for each render.
-      const { size, mtimeMs } = await stat(item.file);
-      const is =
-        item.kind === "video"
-          ? [size, mtimeMs]
-          : createHash("sha256")
-              .update(await readFile(item.file))
-              .digest("hex");
-      return { ...item, is };
-    }),
-  );
+  const identity = async (item: CutSource): Promise<unknown> => {
+    if (item.kind === "video" && item.from !== undefined) {
+      const { cut, sources } = item.from;
+      return [cut, await Promise.all([...sources].map(async ([id, source]) => [id, await identity(source)]))];
+    }
+    // A clip may be of gigabytes and stays as it came; a picture is prepared anew for each render.
+    if (item.kind === "image") {
+      const content = await readFile(item.file);
+      return { ...item, is: createHash("sha256").update(content).digest("hex") };
+    }
+    const { size, mtimeMs } = await stat(item.file);
+    return { ...item, is: [size, mtimeMs] };
+  };
+  const media = await Promise.all(input.media.map(identity));
   const { piece, size, template, maxFileBytes } = input;
   return JSON.stringify([piece, size, media, await folderDigest(template.dir), how, maxFileBytes ?? null]);
 }
@@ -142,10 +172,17 @@ async function madeFrom(
  * `onProgress` hears how far it has come, from 0 to 1: drawing is the first two fifths.
  * Its frames are removed from the job's work folder when it ends, however it ends. A final
  * that would come out as the preview already did is that preview's file.
+ *
+ * A cut is put together while the design is drawn: as soon as its place is known. `onScenes`
+ * hears which files of the folder of scenes it stands on.
  */
 export async function renderVideo(
   deps: RenderDeps,
-  input: VideoRequest & { maxFileBytes?: number; onProgress?: (part: number) => void },
+  input: VideoRequest & {
+    maxFileBytes?: number;
+    onProgress?: (part: number) => void;
+    onScenes?: (files: readonly string[]) => void;
+  },
 ): Promise<RenderedClip> {
   const settings = deps.config.video;
   const { motion } = input.template.manifest;
@@ -232,26 +269,84 @@ export async function renderVideo(
     // Taken before the work: what changes under it is not what the clip was made from.
     const key = await from(scale);
     const started = performance.now();
-    const frames = await captureOverlay(deps, {
-      ...common,
-      scale,
-      fps: outputFps(video.fps, maxFps, video.clockFps),
-      dir: own,
-      workers: settings.captureWorkers,
-      ...(input.signal ? { signal: input.signal } : {}),
-      onFrame: (done, total) => tell((0.4 * done) / total),
-    });
+    const patience = (seconds: number): number =>
+      Math.max(LEAST_PATIENCE_MS, settings.patience * 1000 * seconds);
+    // One that fails calls the other off: neither is of any use alone.
+    const both = new AbortController();
+    const onAbort = (): void => both.abort();
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+    stopIfCancelled();
+    const { from: cut } = video;
+    // Of a cut, drawing and putting it together run side by side: half of the way in all.
+    const first = { part: cut === undefined ? 0.4 : 0.55, drawn: 0, put: 0 };
+    const along = (): void =>
+      tell(first.part * (cut === undefined ? first.drawn : 0.35 * first.drawn + 0.65 * first.put));
+    let putting: Promise<PreparedVideo> | undefined;
+    let wrong: unknown;
+    const spoils = (error: unknown): never => {
+      wrong ??= error;
+      both.abort();
+      throw error;
+    };
+    const put = async (slot: VideoSlot): Promise<PreparedVideo> => {
+      if (cut === undefined) return video;
+      const made = await assembleCut(input.jobDir, cut.cut, cut.sources, {
+        width: slot.width,
+        height: slot.height,
+        jobs: settings.scenes,
+        threads: Math.min(4, settings.threads),
+        timeoutMs: patience(video.durationSec),
+        signal: both.signal,
+        onProgress: (part) => {
+          first.put = part;
+          along();
+        },
+      });
+      input.onScenes?.(made.files);
+      return made.video;
+    };
+    let frames: OverlayFrames;
+    let footage: PreparedVideo;
+    try {
+      const drawing = captureOverlay(deps, {
+        ...common,
+        scale,
+        fps: outputFps(video.fps, maxFps, video.clockFps),
+        dir: own,
+        workers: settings.captureWorkers,
+        signal: both.signal,
+        onPlaced: (slot) => {
+          putting = put(slot).catch(spoils);
+          // It is waited for below; until then a failure is not one that nobody heard of.
+          putting.catch(() => undefined);
+        },
+        onFrame: (done, total) => {
+          first.drawn = done / total;
+          along();
+        },
+      }).catch(spoils);
+      const ended = await Promise.allSettled([drawing]);
+      await putting?.catch(() => undefined);
+      stopIfCancelled();
+      if (wrong !== undefined) throw wrong;
+      const [drew] = ended;
+      if (drew.status === "rejected") throw drew.reason;
+      frames = drew.value;
+      footage = (await putting) ?? video;
+    } finally {
+      input.signal?.removeEventListener("abort", onAbort);
+    }
     const delivered = final ? scale : finalScale(deps, video, frames.pageSlot);
     const drawn = performance.now();
     const done = await composeVideo({
-      video,
+      video: footage,
       frames,
       out: input.out,
       settings: encode,
-      timeoutMs: Math.max(LEAST_PATIENCE_MS, settings.patience * 1000 * playedSec(motion, video.durationSec)),
+      timeoutMs: patience(playedSec(motion, video.durationSec)),
       ...(input.maxFileBytes === undefined ? {} : { maxBytes: input.maxFileBytes }),
       ...(input.signal ? { signal: input.signal } : {}),
-      onProgress: (part) => tell(0.4 + 0.6 * part),
+      onProgress: (part) => tell(first.part + (1 - first.part) * part),
     });
     const seconds = (ms: number): number => Math.round(ms / 100) / 10;
     const said: RenderedClip = {
@@ -288,6 +383,7 @@ export async function renderVideoStill(
   const video = clipOf(input.media);
   const final = input.quality === "final";
   const png = path.join(input.jobDir, "work", `still-${slug(input)}.png`);
+  const picture = path.join(input.jobDir, "work", `still-${slug(input)}.mov`);
   try {
     const still = await captureStillOverlay(deps, {
       template: input.template,
@@ -302,22 +398,32 @@ export async function renderVideoStill(
         if (input.signal?.aborted) throw new JobCancelledError();
       },
     });
+    const atSec = Math.min(
+      input.template.manifest.motion?.inSec ?? Number.POSITIVE_INFINITY,
+      video.durationSec / 2,
+    );
+    const run = {
+      timeoutMs: deps.config.mediaTimeoutMs,
+      ...(input.signal ? { signal: input.signal } : {}),
+    };
+    const shown =
+      video.from === undefined
+        ? video
+        : await cutPicture(video.from.cut, video.from.sources, {
+            ...{ width: still.slot.width, height: still.slot.height, atSec, file: picture, ...run },
+          });
     await composeStill({
-      video,
+      video: shown,
       overlayPng: png,
       slot: still.slot,
       width: still.width,
       height: still.height,
       scale: still.scale,
       blur: still.blur,
-      atSec: Math.min(
-        input.template.manifest.motion?.inSec ?? Number.POSITIVE_INFINITY,
-        video.durationSec / 2,
-      ),
+      atSec: shown === video ? atSec : 0,
       out: input.out,
       quality: final ? deps.config.jpegQuality : PREVIEW_JPEG_QUALITY,
-      timeoutMs: deps.config.mediaTimeoutMs,
-      ...(input.signal ? { signal: input.signal } : {}),
+      ...run,
     });
     return {
       width: still.width,
@@ -328,5 +434,6 @@ export async function renderVideoStill(
     };
   } finally {
     await rm(png, { force: true });
+    await rm(picture, { force: true });
   }
 }
