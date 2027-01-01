@@ -3,6 +3,7 @@ import { SCENE_TEXT_KINDS, type SceneTextRules } from "./cut.ts";
 import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
 import type { Motion } from "./motion.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
+import type { SubtitleRules } from "./subtitles.ts";
 
 export const MEDIA_KINDS = ["image", "video"] as const;
 /** What a template shows in its slots. */
@@ -38,6 +39,8 @@ export interface TemplateManifest {
   motion?: Motion | undefined;
   /** The template shows the texts of a cut's scenes, in this time. Without it they are not shown. */
   sceneTexts?: SceneTextRules | undefined;
+  /** The template shows what is said in its clip. Without it a piece of it takes no subtitles. */
+  subtitles?: SubtitleRules | undefined;
   example: { fields: Record<string, FieldValue> };
 }
 
@@ -124,6 +127,7 @@ const manifestSchema = z.strictObject({
       detailMaxChars: z.number().int().positive(),
     })
     .optional(),
+  subtitles: z.strictObject({ raisedUntilSec: z.number().min(0).optional() }).optional(),
   example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
 });
 
@@ -173,6 +177,9 @@ export function parseManifest(json: unknown): TemplateManifest {
   });
   if (m.motion?.fullSec !== undefined && m.motion.fullSec < m.motion.inSec + m.motion.outSec) {
     issues.push("motion.fullSec: shorter than inSec and outSec together");
+  }
+  if (m.subtitles !== undefined && !m.media.some((slot) => takes(slot, "video"))) {
+    issues.push("subtitles: no slot of the template takes a clip");
   }
   for (const d of findDuplicates(m.sizes)) issues.push(`sizes.${d.index}: duplicate size "${d.value}"`);
   for (const d of findDuplicates(m.kinds)) issues.push(`kinds.${d.index}: duplicate kind "${d.value}"`);

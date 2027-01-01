@@ -12,6 +12,7 @@ import {
   takes,
 } from "./manifest.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
+import { type Subtitles, subtitleIssues, subtitlesSchema } from "./subtitles.ts";
 
 /** One input file of a job. `file` is relative to `<jobDir>/input`. */
 export interface MediaItem {
@@ -43,6 +44,8 @@ export interface Piece {
   identityOnly?: boolean | undefined;
   fields: Record<string, FieldValue>;
   media: Record<string, MediaPlacement[]>;
+  /** What is said in the piece's clip, at the foot of the screen. Times are those of the clip. */
+  subtitles?: Subtitles | undefined;
   sizes: SizeId[];
 }
 
@@ -81,6 +84,7 @@ const pieceSchema = z.strictObject({
   identityOnly: z.boolean().optional(),
   fields: z.record(z.string(), fieldValueSchema),
   media: z.record(z.string(), z.array(placementSchema)),
+  subtitles: subtitlesSchema.optional(),
   sizes: z.array(z.enum(SIZE_IDS)).min(1),
 });
 const jobSchema = z.strictObject({
@@ -121,6 +125,9 @@ export function parseJobSpec(json: unknown): JobSpec {
   );
   job.pieces.forEach((p, i) => {
     dupes(p.sizes, `pieces.${i}.sizes`, "size");
+    for (const issue of p.subtitles === undefined ? [] : subtitleIssues(p.subtitles)) {
+      issues.push(`pieces.${i}.subtitles.${issue}`);
+    }
   });
   if (issues.length > 0) throw new JobSpecError(issues);
   return job;
@@ -134,7 +141,9 @@ export type PieceIssueCode =
   | "unknown_media"
   | "bad_fit"
   | "size_unsupported"
-  | "identity_only";
+  | "identity_only"
+  | "subtitles_unsupported"
+  | "subtitles_no_clip";
 
 export interface PieceIssue {
   code: PieceIssueCode;
@@ -228,6 +237,23 @@ export function validatePiece(
         issues.push({ code: "bad_fit", path, message: `${slot.slot} does not support fit ${placement.fit}` });
       }
     });
+  }
+
+  if (piece.subtitles !== undefined) {
+    const placed = Object.values(piece.media).flat();
+    if (manifest.subtitles === undefined) {
+      issues.push({
+        code: "subtitles_unsupported",
+        path: "subtitles",
+        message: "this template shows no subtitles",
+      });
+    } else if (!placed.some(({ mediaId }) => kindOf.get(mediaId) === "video")) {
+      issues.push({
+        code: "subtitles_no_clip",
+        path: "subtitles",
+        message: "subtitles stand over a clip, and this piece has none",
+      });
+    }
   }
 
   for (const size of piece.sizes) {

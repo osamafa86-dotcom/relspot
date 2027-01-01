@@ -52,4 +52,13 @@ export {
 export { type Motion, type MotionForm, motionForm, playedSec } from "./motion.ts";
 export { SIZE_IDS, SIZES, type SizeId } from "./sizes.ts";
 export { splitPhrase } from "./split.ts";
+export {
+  type Cue,
+  cueParts,
+  SUBTITLE_LOOKS,
+  type SubtitleLook,
+  type SubtitleRules,
+  type Subtitles,
+  srtOf,
+} from "./subtitles.ts";
 export { buildVersion } from "./version.ts";
