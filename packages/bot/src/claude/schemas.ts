@@ -5,6 +5,12 @@ import type { DesignChange, DesignFile } from "../design-files.ts";
 export type { DesignChange };
 
 import { type RawStory, storyShape } from "../montage/schemas.ts";
+import {
+  type ClipLines,
+  clipLinesSchema,
+  type KeptTranslation,
+  keptTranslationSchema,
+} from "../translation/schemas.ts";
 
 // These shapes are sent to the API as the form its answer must take. The API accepts no
 // number or length limits there and no objects with open-ended keys, so field values travel
@@ -36,6 +42,10 @@ export interface Draft {
    */
   cut?: Cut;
   story?: RawStory;
+  /** What the texts were translated from. `language` is then the one they are in now. */
+  translation?: KeptTranslation;
+  /** The lines under its clips. */
+  subtitles?: ClipLines[];
 }
 
 /** An edit either gives the changed draft or says the change is beyond the templates. */
@@ -95,12 +105,14 @@ export const draftSchema: z.ZodType<Draft> = z.strictObject({
   ...draftParts,
 });
 
-/** A draft as the bot keeps it: with the video and the story a montage adds to it. */
+/** A draft as the bot keeps it: with the video and the story a montage adds to it, and what translating does. */
 export const keptDraftSchema: z.ZodType<Draft> = z.strictObject({
   outcome: z.enum(["proposal", "question"]),
   ...draftParts,
   cut: cutSchema.optional(),
   story: storyShape.optional(),
+  translation: keptTranslationSchema.optional(),
+  subtitles: z.array(clipLinesSchema).optional(),
 });
 
 type RawEdit = Omit<Draft, "outcome"> & {

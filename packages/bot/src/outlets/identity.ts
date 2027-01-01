@@ -26,8 +26,11 @@ export interface Identity {
     kinds: readonly MediaItem["kind"][],
     subtitled?: boolean,
   ): TemplateManifest[];
-  /** What it holds to, as the model is told it for this. Nothing to tell of one that sets nothing. */
-  rules(task: OutletTask): { outlet?: string };
+  /**
+   * What it holds to, as the model is told it for this. Nothing to tell of one that sets nothing.
+   * `translated`: the texts are written in the editor's language, and the program sees to its own.
+   */
+  rules(task: OutletTask, translated?: boolean): { outlet?: string };
 }
 
 export function identityOf(
@@ -56,8 +59,8 @@ export function identityOf(
       );
       return own.length > 0 ? own : all;
     },
-    rules: (task) => {
-      const words = outletInWords(profile, task);
+    rules: (task, translated) => {
+      const words = outletInWords(profile, task, translated);
       return words === "" ? {} : { outlet: words };
     },
   };

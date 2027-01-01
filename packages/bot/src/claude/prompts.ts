@@ -39,6 +39,10 @@ export interface UnderstandInput {
   aside?: string;
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
+  /** What people say in the clips. The program writes it under them itself. */
+  said?: string;
+  /** The program has the texts translated into this language once they are written. */
+  translatedTo?: string;
   /** What was wrong with the previous draft. */
   problems?: string[];
 }
@@ -53,6 +57,10 @@ export interface EditInput {
   previews: Picture[];
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
+  /** What the design shows: the texts of `current` in this language. */
+  translated?: { language: string } & Pick<Draft, "fields" | "slideFields">;
+  /** What is said in the clips stands under them, and is no part of the draft. */
+  subtitled?: true;
   problems?: string[];
 }
 
@@ -63,6 +71,10 @@ export interface TextsInput {
   platforms: Platform[];
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
+  /** What is said in the clips of the post, beside the editor's text. */
+  said?: string;
+  /** The program has the texts translated into this language once they are written. */
+  translatedTo?: string;
   problems?: string[];
 }
 
@@ -84,6 +96,10 @@ export interface DesignInput {
   brand: string;
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
+  /** What is said in the clips stands under them: the design has to keep the place for it. */
+  subtitled?: true;
+  /** The language its texts stand in, where they were translated. */
+  language?: string;
   /** "current": the template to change. "example": a template to learn the form from. */
   base: { role: "current" | "example"; files: DesignFile[] };
   /** A correction round: what was written, what the program found, and how each size looks. */
@@ -420,6 +436,10 @@ export const image = (picture: Picture): Anthropic.Beta.BetaImageBlockParam => (
   source: { type: "base64", media_type: picture.mediaType, data: picture.base64 },
 });
 
+/** A language as the instructions name it: Turkish (tr). */
+const languageIn = (tag: string): string =>
+  `${new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag} (${tag})`;
+
 const seconds = (durationSec: number): string => {
   const rounded = Number(durationSec.toFixed(1));
   return `${rounded} second${rounded === 1 ? "" : "s"}`;
@@ -454,6 +474,14 @@ export const asideOf = (aside: string | undefined): string[] =>
         `The program asked the editor which outlet this is for, which is settled. Their answer says more than that: follow what it asks of the work, as you would in their text.\n${sealed("editor_answer", aside)}`,
       ];
 
+/** Said of texts that are translated once they are written: they are to be written as the editor did. */
+const translatedLater = (language: string | undefined): string[] =>
+  language === undefined
+    ? []
+    : [
+        `The work is wanted in ${languageIn(language)}, and the program has a translator see to that once you are done. So write every text in the language of the editor's own text, translate nothing, and leave out the words that only ask for a language.`,
+      ];
+
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** The first step: from the editor's pictures or clips and text to a draft. */
@@ -471,6 +499,12 @@ export function understandRequest(input: UnderstandInput): StepRequest {
       : []),
     ...asideOf(input.aside),
     ...outletRules(input.outlet),
+    ...(input.said === undefined
+      ? []
+      : [
+          `What is said in the clips, as a program wrote it down:\n${sealed("transcript", input.said)}\nThe program writes it under the clips as subtitles itself. It tells you what the clip is about; it is no text for the fields, and the words that ask for subtitles are none either. Of the templates, "speech" is made for this: take it unless the editor asks for another or it is not offered. Its texts are all optional: fill those the editor's own text has something for and leave the others out.`,
+        ]),
+    ...translatedLater(input.translatedTo),
     ...refused(input.problems, "your previous draft"),
     sealed("editor_text", input.editorText),
   ];
@@ -480,9 +514,16 @@ export function understandRequest(input: UnderstandInput): StepRequest {
   };
 }
 
-/** A draft as a model is shown it: how a montage is cut is not its business here. */
-function shownDraft({ cut: _, story: __, ...draft }: Draft): string {
-  return JSON.stringify(draft, null, 2);
+/** A draft as a model is shown it: how a montage is cut, and what stands under a clip, is not its business here. */
+function shownDraft(draft: Draft): string {
+  const { cut: _, story: __, translation: ___, subtitles: ____, ...shown } = draft;
+  return JSON.stringify(shown, null, 2);
+}
+
+/** The texts of a draft as its design has them, and what to give back for each. */
+function inTranslation({ language, fields, slideFields }: NonNullable<EditInput["translated"]>): string {
+  const name = languageIn(language);
+  return `The texts of the draft are shown in the language they were written in, which the editor reads. On the design they stand in ${name}, as a translator wrote them:\n${sealed("translation", JSON.stringify({ fields, slideFields }, null, 2))}\nGive every text back in the language of the draft. One that comes back as it was keeps its translation; one you change is translated again, so change only what the instruction changes. There is one exception: when the editor gives the ${name} words themselves, or asks for another wording of the ${name}, give that one field back in ${name}, whole, as it is to stand on the design. \`language\` stays as it is in the draft.`;
 }
 
 /** The second step: a change the editor asked for, applied to the current draft. */
@@ -501,6 +542,12 @@ export function editRequest(input: EditInput): StepRequest {
   const parts = [
     sent,
     `The current draft:\n${shownDraft(input.current)}`,
+    ...(input.translated === undefined ? [] : [inTranslation(input.translated)]),
+    ...(input.subtitled === true
+      ? [
+          "What is said in the clips stands under them as subtitles. The program draws them and changes their words itself: they are no part of the draft, and nothing of the instruction about them is for you.",
+        ]
+      : []),
     ...outletRules(input.outlet),
     ...refused(input.problems, "your previous answer"),
     `The editor's original text:\n${sealed("editor_text", input.editorText)}`,
@@ -542,6 +589,11 @@ export function designRequest(input: DesignInput): StepRequest {
     }`,
     `The sizes the design must work in: ${input.sizes.join(", ")}`,
     `The request's present draft:\n${shownDraft(input.current)}`,
+    ...(input.subtitled === true
+      ? [
+          'What is said in the clips of this request stands under them as subtitles, which the program draws. template.json must have "subtitles": {}, and the page must hold the element for them and keep their place free, as the contract says where it speaks of subtitles. Their own look is fixed: design nothing in their place and nothing that lies over it.',
+        ]
+      : []),
     ...outletRules(input.outlet),
     input.base.role === "current"
       ? `The present template, which the editor has seen and wants changed:\n\n${fileList(input.base.files)}`
@@ -555,6 +607,11 @@ export function designRequest(input: DesignInput): StepRequest {
             : 'The program found nothing wrong. Look at the pictures of your design, and answer "keep" if they show nothing to correct.',
         ]
       : []),
+    ...(input.language === undefined
+      ? []
+      : [
+          `The texts on the design are in ${languageIn(input.language)}, as the present draft has them: a translator wrote them from the editor's text. Give them in it, word for word, and never in the language of the editor's text.`,
+        ]),
     `The editor's original text:\n${sealed("editor_text", input.editorText)}`,
     `What the editor asked for:\n${sealed("editor_instruction", input.brief)}`,
   ];
@@ -578,8 +635,14 @@ export function textsRequest(input: TextsInput): StepRequest {
     `The platforms:\n${platforms}`,
     `The team's style guide:\n${sealed("style_guide", input.voice)}`,
     ...outletRules(input.outlet),
+    ...translatedLater(input.translatedTo),
     ...refused(input.problems, "your previous texts"),
     sealed("editor_text", input.editorText),
+    ...(input.said === undefined
+      ? []
+      : [
+          `The post is a clip, and this is what is said in it, as a program wrote it down. It may be used and quoted as the editor's text is:\n${sealed("transcript", input.said)}`,
+        ]),
   ];
   return { system: `${RULES}\n\n${TEXTS_TASK}`, content: [{ type: "text", text: parts.join("\n\n") }] };
 }

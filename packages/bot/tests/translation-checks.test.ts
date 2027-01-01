@@ -3,7 +3,7 @@ import type { Draft } from "../src/claude/schemas.ts";
 import type { TermRow } from "../src/store/store.ts";
 import { type TextProblem, textProblems } from "../src/translation/checks.ts";
 import { termsIn, termUsed } from "../src/translation/terms.ts";
-import { type Unit, unitsOf, withUnits } from "../src/translation/units.ts";
+import { asWritten, type Unit, unitsOf, withUnits } from "../src/translation/units.ts";
 import { builtinManifests, repositoryTemplates } from "./helpers/catalog.ts";
 
 const unit = (text: string, maxChars?: number): Unit => ({
@@ -181,5 +181,22 @@ describe("the texts of a draft", () => {
     expect(back.slideFields[0]?.fields).toEqual([{ key: "headline", value: "İkinci kare" }]);
     expect(back.cut?.scenes[1]?.text).toEqual({ kind: "number", text: "1500", detail: "kişi" });
     expect(draft.fields[1]?.value).toBe("افتتاح الخط");
+  });
+  it("are the editor's again where a translation stands, and no others", () => {
+    const shown: Draft = {
+      ...withUnits(draft, new Map([["field:headline", "Yeni hat açıldı"]])),
+      language: "tr",
+      translation: {
+        from: "ar",
+        to: "tr",
+        source: { "field:headline": "افتتاح الخط" },
+        first: { "field:headline": "Yeni hat açıldı" },
+        doubts: [],
+        reviewed: true,
+      },
+      subtitles: [],
+    };
+    expect(asWritten(shown)).toEqual(draft);
+    expect(asWritten({ ...draft, subtitles: [] })).toEqual(draft);
   });
 });

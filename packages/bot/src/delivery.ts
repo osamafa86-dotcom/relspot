@@ -1,5 +1,5 @@
 import path from "node:path";
-import { SIZES, type SizeId } from "@relspot/core";
+import { SIZES, type SizeId, type SubtitleLook } from "@relspot/core";
 import type { JobOutput, JobResult } from "@relspot/renderer";
 import { type Api, GrammyError, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import { previewButtons } from "./cards.ts";
@@ -99,6 +99,8 @@ export async function sendPreview(
     outlet?: string | undefined;
     /** There are several, so it can be taken to another. */
     several?: boolean;
+    /** What its subtitles are drawn in, when it has some. */
+    look?: SubtitleLook | undefined;
   },
 ): Promise<number[]> {
   const notes = [
@@ -109,6 +111,7 @@ export async function sendPreview(
   const buttons = previewButtons(job.id, job.specRev, {
     stories: opts.stories === true,
     several: opts.several === true,
+    look: opts.look,
   });
   const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
 
@@ -185,6 +188,20 @@ export async function sendPost(
     ...addressOf(job),
     reply_markup: new InlineKeyboard().text(label, "n"),
     link_preview_options: { is_disabled: true },
+  });
+  return sent.message_id;
+}
+
+/** Sends a text as a file of its own: the lines of a clip, or its SRT. Gives the message's id. */
+export async function sendTextFile(
+  api: Api,
+  job: JobRow,
+  file: { name: string; text: string; caption: string },
+): Promise<number> {
+  const sent = await api.sendDocument(job.chatId, new InputFile(Buffer.from(file.text, "utf8"), file.name), {
+    ...addressOf(job),
+    caption: file.caption,
+    disable_content_type_detection: true,
   });
   return sent.message_id;
 }

@@ -256,33 +256,46 @@ function pieces(text: string, max: number): string[] {
   return [words.slice(0, at), words.slice(at)].flatMap((half) => pieces(half.join(" "), max));
 }
 
+/** A line in these parts of its text, each in its share of the time. What is said stays with the first. */
+function parted<T extends Line>({ key, ...line }: T, texts: readonly string[], look: SubtitleLook): Line[] {
+  const max = LINE_MAX[look];
+  const letters = texts.reduce((sum, text) => sum + text.length, 0);
+  let at = line.fromSec;
+  return texts.map((text, index): Line => {
+    const fromSec = at;
+    at =
+      index === texts.length - 1
+        ? line.toSec
+        : round(at + ((line.toSec - line.fromSec) * text.length) / letters);
+    const fits = key !== undefined && endsWith(text, key) && countGraphemes(key) <= (max.key ?? 0);
+    return {
+      ...line,
+      fromSec,
+      toSec: at,
+      source: index === 0 ? line.source : "",
+      text,
+      ...(max.key === undefined ? {} : { key: fits ? key : endOf(text, max.key) }),
+    };
+  });
+}
+
 /**
  * Lines as a look shows them: with an end set apart where it has one, and divided where they
  * are longer than it takes, each part in its share of the time. The words stay as they are.
  */
-export function inLook(lines: readonly Line[], look: SubtitleLook): Line[] {
-  const max = LINE_MAX[look];
-  return lines.flatMap(({ key, ...line }) => {
-    const texts = pieces(line.text, max.text);
-    const letters = texts.reduce((sum, text) => sum + text.length, 0);
-    let at = line.fromSec;
-    return texts.map((text, index): Line => {
-      const fromSec = at;
-      at =
-        index === texts.length - 1
-          ? line.toSec
-          : round(at + ((line.toSec - line.fromSec) * text.length) / letters);
-      const fits = key !== undefined && endsWith(text, key) && countGraphemes(key) <= (max.key ?? 0);
-      return {
-        ...line,
-        fromSec,
-        toSec: at,
-        source: index === 0 ? line.source : "",
-        text,
-        ...(max.key === undefined ? {} : { key: fits ? key : endOf(text, max.key) }),
-      };
-    });
-  });
+export const inLook = (lines: readonly Line[], look: SubtitleLook): Line[] =>
+  lines.flatMap((line) => parted(line, pieces(line.text, LINE_MAX[look].text), look));
+
+/** A line in two, for a place that has no room for it whole. Undefined: it is one word. */
+export function halved(line: Line, look: SubtitleLook): Line[] | undefined {
+  const texts = pieces(line.text, countGraphemes(line.text) - 1);
+  return texts.length < 2 ? undefined : parted(line, texts, look);
+}
+
+/** The place of a cue's line among the lines it was made of, by the cue's id. */
+export function placeOfCue(lines: readonly Line[], id: string): number | undefined {
+  const order = lines.map((line, place) => ({ line, place })).sort((a, b) => a.line.fromSec - b.line.fromSec);
+  return order[Number(id.replace(/^c/, "")) - 1]?.place;
 }
 
 // ----- the cues as they are drawn

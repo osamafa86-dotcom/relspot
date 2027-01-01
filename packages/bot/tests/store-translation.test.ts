@@ -55,7 +55,7 @@ describe("schema 8", () => {
 });
 
 describe("what a request asks of language and subtitles", () => {
-  const asked: Wish = { language: "tr", subtitles: true, look: "headline", bare: false };
+  const asked: Wish = { language: "tr", subtitles: true, look: "headline", bare: false, material: true };
 
   it("is not known until someone looked, and is kept on the request", () => {
     const store = opened();

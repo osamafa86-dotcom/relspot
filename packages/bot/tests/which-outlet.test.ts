@@ -433,12 +433,20 @@ describe("[المنصة]", () => {
       expect(t.claude.inputs("design")).toHaveLength(rounds);
     });
 
-    it("begins anew for a page that writes in another language", async () => {
+    it("keeps the design for a page that writes in another language, and translates its texts", async () => {
       const t = await styled({ language: "tr" });
+      const files = t.store.ownTemplate(1);
+      const rounds = t.claude.inputs("design").length;
       await t.app.engine.chooseOutlets(1, [SOUTH], t.editor.id);
       await t.app.settled();
-      expect(job(t)).toMatchObject({ state: "proposed", outletId: SOUTH });
-      expect(t.claude.inputs("understand")).toHaveLength(2);
+      expect(job(t)).toMatchObject({
+        state: "proposed",
+        outletId: SOUTH,
+        draft: { templateId: "custom", language: "tr", translation: { from: "ar", to: "tr" } },
+      });
+      expect(t.store.ownTemplate(1)).toEqual(files);
+      expect(t.claude.inputs("understand")).toHaveLength(1);
+      expect(t.claude.inputs("design")).toHaveLength(rounds);
     });
   });
 

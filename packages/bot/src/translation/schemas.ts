@@ -124,3 +124,46 @@ export const learnedSchema = z.strictObject({
     .describe("Empty when the corrections settle no name and no term."),
 });
 export type RawLearned = z.output<typeof learnedSchema>;
+
+// ----- as a draft keeps them
+
+const keptLine = z.strictObject({
+  fromSec: z.number(),
+  toSec: z.number(),
+  source: z.string(),
+  text: z.string(),
+  key: z.string().optional(),
+  speaker: z.string().optional(),
+  /** What the translator wrote there, where a person wrote something else. */
+  was: z.string().optional(),
+});
+export type KeptLine = z.output<typeof keptLine>;
+
+/** The lines under one clip. */
+export const clipLinesSchema = z.strictObject({
+  mediaId: z.string(),
+  /** The language that is spoken. */
+  from: z.string(),
+  /** The one the lines are in. */
+  language: z.string(),
+  /** How long the clip lasts. */
+  sec: z.number(),
+  lines: z.array(keptLine),
+  /** What a person should check, in the words they read. */
+  doubts: z.array(z.string()),
+  reviewed: z.boolean(),
+});
+export type ClipLines = z.output<typeof clipLinesSchema>;
+
+/** What a draft's texts were translated from. */
+export const keptTranslationSchema = z.strictObject({
+  from: z.string(),
+  to: z.string(),
+  /** Each text before it was translated, by its unit. */
+  source: z.record(z.string(), z.string()),
+  /** Each as the translator wrote it, before anybody corrected it. */
+  first: z.record(z.string(), z.string()),
+  doubts: z.array(z.string()),
+  reviewed: z.boolean(),
+});
+export type KeptTranslation = z.output<typeof keptTranslationSchema>;

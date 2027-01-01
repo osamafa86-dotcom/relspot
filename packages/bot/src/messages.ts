@@ -8,6 +8,7 @@ import type { KitNotice, Lack } from "./outlets/answer.ts";
 import type { OutletNotice } from "./outlets/checks.ts";
 import type { BrandColor, OutletProfile } from "./outlets/profile.ts";
 import type { OutletPart } from "./outlets/schemas.ts";
+import type { TextProblem } from "./translation/checks.ts";
 
 /**
  * Everything an editor or an admin reads, in one place. The button labels are fixed by the
@@ -45,6 +46,8 @@ export const B = {
   story: (no: number): string => `القصة ${no}`,
   /** Under the preview of a montage that has other stories to offer. */
   otherStory: "قصة أخرى",
+  /** Draws the same lines in the other look. */
+  look: (look: SubtitleLook): string => `السبتايتل: ${LOOK_NAMES[look]}`,
   /** Links a group without a style of its own. */
   anyTemplate: "البوت يختار القالب",
   unlink: "إلغاء الربط",
@@ -87,8 +90,62 @@ export interface Design {
   slides: number;
   /** How many of the slides are clips. */
   clips: number;
-  fields: { label: string; value: string }[];
+  /** `source`: what a text was translated from. */
+  fields: { label: string; value: string; source?: string }[];
+  /** The language its texts were translated into. */
+  translated?: string;
+  subtitles?: SubtitlesShown;
+  /** What of the translation a person should check. */
+  doubts?: string[];
+  /** Nobody has read the translation against its original. */
+  unreviewed?: boolean;
 }
+
+/** The lines under the clips of a request, each with what is said while it stands. */
+export interface SubtitlesShown {
+  language: string;
+  look: SubtitleLook;
+  /** Those that are told of here. `clip`: the place of its clip, where there are several. */
+  lines: { no: number; clip?: number; atSec: number; source: string; text: string }[];
+  /** How many there are besides. */
+  more: number;
+}
+
+/** So many of the things to check are told of in a message. */
+const DOUBTS = 10;
+/** What a person should check, line by line. */
+function toCheck(doubts: readonly string[]): string[] {
+  const told = doubts.slice(0, DOUBTS).map((doubt) => short(doubt, 200));
+  const left = doubts.length - told.length;
+  if (told.length < 2) return told.map((doubt) => `للتأكد: ${doubt}`);
+  return ["للتأكد:", ...told.map((doubt) => `• ${doubt}`), ...(left > 0 ? [`• و${left} غيرها`] : [])];
+}
+
+/** A message of Telegram carries 4096. */
+const MESSAGE_PART = 4000;
+/** A text in parts of at most so many, each ending where a line or a word does when one can. */
+function cutIn(text: string, max: number): string[] {
+  if (text.length <= max) return [text];
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf("\n"), 0) || Math.max(head.lastIndexOf(" "), 0) || max;
+  return [text.slice(0, end), ...cutIn(text.slice(end).trimStart(), max)];
+}
+
+const subtitlesInWords = ({ language, look, lines, more }: SubtitlesShown): string => {
+  let clip = 0;
+  return [
+    `سبتايتل ${inLanguage(language)} · ${LOOK_NAMES[look]}`,
+    ...lines.flatMap((line) => {
+      const row = `${line.no}. ${playerTime(Math.floor(line.atSec))}`;
+      const own = line.source === "" || line.source === line.text;
+      const shown = own ? [`${row}  ${line.text}`] : [`${row}  ${line.source}`, `   ${line.text}`];
+      if (line.clip === undefined || line.clip === clip) return shown;
+      clip = line.clip;
+      return [`المقطع ${clip}:`, ...shown];
+    }),
+    ...(more > 0 ? [`… و${count(more, LINES)} في الملف.`] : []),
+  ].join("\n");
+};
 
 const described = (head: string[], design: Design): string => {
   const first = [...head, `المقاسات: ${design.sizes.join(" و ")}`];
@@ -96,10 +153,18 @@ const described = (head: string[], design: Design): string => {
     const slides = design.slides === 2 ? "شريحتان" : `${design.slides} شرائح`;
     first.push(design.clips > 0 ? `${slides}، منها ${design.clips} فيديو` : slides);
   } else if (design.clips > 0) first.push("فيديو");
-  const lines = design.fields.map(
-    (field, index) => `${field.label}${index === 0 ? " على التصميم" : ""}: «${short(field.value, 280)}»`,
-  );
-  return [first.join(" · "), ...lines].join("\n");
+  if (design.translated !== undefined) first.push(`مترجم إلى ${languageName(design.translated)}`);
+  const lines = design.fields.flatMap(({ label, value, source }, index) => [
+    `${label}${index === 0 ? " على التصميم" : ""}: «${short(source ?? value, 280)}»`,
+    ...(source === undefined ? [] : [`«${short(value, 280)}»`]),
+  ]);
+  const { subtitles, doubts = [], unreviewed = false } = design;
+  const check = [...toCheck(doubts), ...(unreviewed ? [M.notReviewed] : [])];
+  return [
+    [first.join(" · "), ...lines].join("\n"),
+    ...(subtitles === undefined ? [] : [subtitlesInWords(subtitles)]),
+    ...(check.length === 0 ? [] : [check.join("\n")]),
+  ].join("\n\n");
 };
 
 const guillemets = (words: string[]): string => words.map((word) => `«${word}»`).join("، ");
@@ -111,6 +176,8 @@ const forOutlet = (name: string | undefined): string => (name === undefined ? ""
 /** A language as an Arabic reader calls it. */
 const languageName = (tag: string): string =>
   new Intl.DisplayNames(["ar"], { type: "language" }).of(tag) ?? tag;
+/** «بالتركية» */
+const inLanguage = (tag: string): string => `ب${languageName(tag)}`;
 
 const ORDINALS = [
   "الأول",
@@ -149,6 +216,7 @@ const FONTS = ["خط واحد", "خطان", "خطوط", "خطاً"] as const;
 const GROUPS = ["جروب واحد", "جروبان", "جروبات", "جروباً"] as const;
 const LETTERS = ["حرف واحد", "حرفان", "أحرف", "حرفاً"] as const;
 const SCENES = ["مشهد واحد", "مشهدان", "مشاهد", "مشهداً"] as const;
+const LINES = ["سطر واحد", "سطران", "أسطر", "سطراً"] as const;
 
 /** A moment of a video, or its length, as a player shows it: 1:04. */
 const playerTime = (seconds: number): string => {
@@ -288,6 +356,9 @@ export type MontageStep =
   /** `part`: how much of all the footage is read, from 0 to 1. */
   | { step: "scouting"; part: number }
   | { step: "telling" };
+
+/** Where the writing out and the translating of what is said in a clip stand. */
+export type SubtitleStep = { step: "hearing" | "translating"; done: number; total: number };
 
 /** A montage's stories, with what they were told from. */
 export interface StoriesShown {
@@ -517,6 +588,68 @@ export const M = {
     ].join("\n"),
   /** The text of one scene, where a field of the template would be named. */
   sceneText: (no: number): string => `نص المشهد ${no}`,
+
+  // ----- another language, and what is said in a clip under it
+  subtitleStep: (jobId: number, { step, done, total }: SubtitleStep): string => {
+    const far = total > 1 ? ` (${done} من ${total})` : "";
+    return `الطلب #${jobId} · ${step === "hearing" ? "أسمع ما يُقال" : "أترجم ما قيل"}${far}…`;
+  },
+  /** One line of the subtitles, where a field of the template would be named. */
+  lineText: (no: number): string => `السطر ${no}`,
+  subtitlesText: "السبتايتل",
+  /** To a clip that came with nothing but the wish for subtitles. */
+  noSpeech: (jobId: number): string =>
+    `الطلب #${jobId}: لا أسمع كلاماً في المقطع لأكتبه سبتايتل. أرسله مع نص الخبر لأصمّمه.`,
+  noSpeechGoesOn: "لا أسمع كلاماً في المقطع، فجهّزته بلا سبتايتل.",
+  noEars: (jobId: number): string =>
+    `الطلب #${jobId}: كتابة الكلام المنطوق غير مفعّلة على السيرفر. تحتاج مفتاح Gemini أو ElevenLabs، وإضافته عند المسؤول.`,
+  clipUnheard: (jobId: number): string =>
+    `الطلب #${jobId}: تعذّر سماع ما يُقال في المقطع كاملاً. حاول مرة أخرى.`,
+  badTranslation: (jobId: number): string => `الطلب #${jobId}: تعذّرت ترجمة النص. حاول مرة أخرى.`,
+  notReviewed: "لم يراجع أحد هذه الترجمة على أصلها. اقرأها قبل الاعتماد.",
+  linesMissing: (lines: number): string =>
+    `بلا ترجمة: ${count(lines, LINES)}، مكانها «…». اكتب ما يقابلها برقم السطر.`,
+  /** What the program has against a translation, for whoever approves it. `source`: the original. */
+  translationDoubt: (source: string, problem: TextProblem): string => {
+    const of = `«${short(source, 60)}»`;
+    switch (problem.code) {
+      case "empty":
+        return `بلا ترجمة: ${of}`;
+      case "figure":
+        return `الرقم ${ltr(problem.figure)} في ${of} لا يظهر في الترجمة.`;
+      case "term":
+        return `«${problem.source}» في القاموس ${ltr(problem.target)}، ولم تُكتب كذلك في ترجمة ${of}.`;
+      case "script":
+        return `بقيت «${problem.word}» دون ترجمة.`;
+      case "not_said":
+        return `قد لا يطابق المكتوب ما قيل: ${of}`;
+      case "banned":
+        return `كلمات لا تستعملها هذه المنصة في ترجمة ${of}: ${guillemets(problem.words)}.`;
+      case "long":
+        return `أطول من مكانه: ترجمة ${of}.`;
+    }
+  },
+  /** Under the file with every line, where a message had no room for them. */
+  linesFile: (jobId: number): string =>
+    `كل سطور السبتايتل للطلب #${jobId} مع أصلها. لتصحيح سطر اكتب رقمه ونصه: «السطر 14: …».`,
+  srtCaption: (jobId: number, language: string, clip?: number): string =>
+    `ملف السبتايتل SRT ${inLanguage(language)}${clip === undefined ? "" : ` · المقطع ${clip}`} · الطلب #${jobId}`,
+  /** The posts in the language they were written in first, in as many messages as they take. */
+  postsRead: (language: string, posts: string[], doubts: string[]): string[] => {
+    const head = `للاطلاع لا للنشر: ما تقوله النصوص السابقة ${inLanguage(language)}`;
+    const check = toCheck(doubts);
+    const messages: string[] = [];
+    for (const part of [head, ...posts, check.join("\n")].flatMap((text) => cutIn(text, MESSAGE_PART))) {
+      const last = messages.at(-1);
+      if (part === "") continue;
+      if (last === undefined || last.length + part.length + 2 > MESSAGE_PART) messages.push(part);
+      else messages[messages.length - 1] = `${last}\n\n${part}`;
+    }
+    return messages;
+  },
+  /** A request for one more language could not be made. */
+  noRoomForLanguage: (language: string): string =>
+    `لا تتوفر الآن مساحة على الخادم لنسخة من هذا الطلب ${inLanguage(language)}. اطلبها بعد انتهاء الطلبات الجارية.`,
   nothingToShow: (jobId: number): string =>
     `المونتاج #${jobId}: لم أستطع قراءة أي مقطع أو صورة مما أرسلت. تأكد أن الملفات تعمل عندك وأرسلها من جديد.`,
   unreadFiles: (names: string[]): string => `لم أستطع قراءة: ${nameList(names)}. القصص من الباقي.`,
@@ -940,7 +1073,7 @@ export const M = {
       case "length":
         return `⚠️ مدة الفيديو ${playerTime(notice.sec)}، وحدّ هذه المنصة ${playerTime(notice.max)}.`;
       case "translated":
-        return `النص مترجم إلى ${languageName(notice.language)} كما تكتب هذه المنصة. راجع الترجمة قبل الاعتماد.`;
+        return `النص مترجم إلى ${languageName(notice.language)}. راجع الترجمة قبل الاعتماد.`;
     }
   },
   // ----- adding and changing a page

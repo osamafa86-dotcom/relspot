@@ -39,6 +39,8 @@ export interface SentFile {
   /** Where the file was read from, when it was sent from the disk. */
   path?: string;
   bytes?: number;
+  /** What a file that was never on the disk holds. */
+  text?: string;
 }
 
 /** One message the bot sent, as the chat shows it now. */
@@ -917,7 +919,13 @@ export class FakeTelegram {
       // Reading a file that is not there fails before anything is sent.
       return { name: file.filename ?? path.basename(data), path: data, bytes: statSync(data).size };
     }
-    if (data instanceof Uint8Array) return { name: file.filename ?? "file", bytes: data.length };
+    if (data instanceof Uint8Array) {
+      return {
+        name: file.filename ?? "file",
+        bytes: data.length,
+        text: Buffer.from(data).toString("utf8"),
+      };
+    }
     throw new Error("FakeTelegram takes files from a path or from bytes");
   }
 

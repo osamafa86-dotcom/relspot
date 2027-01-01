@@ -30,14 +30,19 @@ export function bannedIn(text: string, banned: readonly string[]): string[] {
 const bannedProblem = (words: string[]): string =>
   `it uses words this outlet never uses: ${words.map((word) => `"${word}"`).join(", ")}. Say the same without them`;
 
-/** A design's headline as its reader takes it in: with the field that goes on from it. */
-function headlineOf(draft: Draft, manifest: TemplateManifest): string {
+/** The fields a template's headline is read from: its own, and the one that goes on from it. */
+export function headlineFields(manifest: TemplateManifest): string[] {
   const texts = manifest.fields.filter((def) => def.type === "text");
   const main = texts.find((def) => /headline|title/i.test(def.key));
-  if (main === undefined) return "";
   return texts
-    .filter((def) => def === main || def.splitFrom === main.key)
-    .map((def) => draft.fields.find((entry) => entry.key === def.key)?.value.trim() ?? "")
+    .filter((def) => main !== undefined && (def === main || def.splitFrom === main.key))
+    .map((def) => def.key);
+}
+
+/** A design's headline as its reader takes it in. */
+function headlineOf(draft: Draft, manifest: TemplateManifest): string {
+  return headlineFields(manifest)
+    .map((key) => draft.fields.find((entry) => entry.key === key)?.value.trim() ?? "")
     .filter((value) => value !== "")
     .join(" ");
 }
@@ -85,9 +90,14 @@ export function draftProblems(
     if (!named) notices.push({ code: "source" });
   }
   const from = draft.language.split("-")[0]?.toLowerCase();
-  if (language !== null && from !== language.split("-")[0]?.toLowerCase()) {
-    notices.push({ code: "translated", language });
-  }
+  // The stories of a montage are still written in the page's language at once.
+  const told =
+    draft.cut !== undefined && language !== null && from !== language.split("-")[0]?.toLowerCase()
+      ? language
+      : undefined;
+  const to =
+    draft.translation?.to ?? draft.subtitles?.find((clip) => clip.from !== clip.language)?.language ?? told;
+  if (to !== undefined) notices.push({ code: "translated", language: to });
   return { correct, notices };
 }
 

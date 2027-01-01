@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -7,8 +8,11 @@ import {
   type JobSpec,
   type MediaItem,
   OWN_TEMPLATE_ID,
+  SIZES,
   type SizeId,
+  type SubtitleLook,
   sceneStarts,
+  srtOf,
   type TemplateManifest,
   takes,
 } from "@relspot/core";
@@ -61,6 +65,7 @@ import {
   sendPreview,
   sendSheets,
   sendStills,
+  sendTextFile,
 } from "./delivery.ts";
 import {
   checkDesign,
@@ -87,18 +92,25 @@ import { DriveError } from "./drive.ts";
 import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, shareFile, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
-import { B, M, type MontageStep } from "./messages.ts";
+import { B, M, type MontageStep, type SubtitleStep } from "./messages.ts";
 import { canBeApart } from "./montage/gather.ts";
 import { MontageStage, storyChosen } from "./montage/stage.ts";
 import { CUT_ID } from "./montage/story.ts";
-import { draftProblems, type OutletNotice, roomFor, textProblems, withEnd } from "./outlets/checks.ts";
+import {
+  draftProblems,
+  headlineFields,
+  type OutletNotice,
+  roomFor,
+  textProblems,
+  withEnd,
+} from "./outlets/checks.ts";
 import { type Identity, identityOf } from "./outlets/identity.ts";
 import { layOutBrand } from "./outlets/kit.ts";
 import { outletCalled, outletsAnswered, whichOutlets } from "./outlets/which.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
 import { Stop } from "./stop.ts";
-import type { JobFailure, JobMediaRow, JobRow, OutletRow, StepUsage } from "./store/store.ts";
+import type { JobFailure, JobMediaRow, JobRow, OutletRow, StepUsage, Wish } from "./store/store.ts";
 import {
   checkTemplateName,
   cleanTemplateName,
@@ -106,6 +118,18 @@ import {
   teamTemplatesDir,
 } from "./team-templates.ts";
 import { DownloadError, type TelegramFiles, transferLimits } from "./telegram-files.ts";
+import { writtenIn } from "./translation/checks.ts";
+import { cuesOf, inLook } from "./translation/cues.ts";
+import { type ClipLines, dividedLines, lineOfCue, linesAsFile, numberedLines } from "./translation/lines.ts";
+import {
+  type About,
+  languageOf,
+  sameLanguage,
+  type TightUnit,
+  TranslationStage,
+} from "./translation/stage.ts";
+import { asWritten, unitsOf } from "./translation/units.ts";
+import { speaksOfLanguages } from "./translation/wish.ts";
 
 export type EngineDeps = AppDeps & {
   api: Api;
@@ -146,7 +170,12 @@ interface Shortening {
   /** The field and the size that were too tight first: what the editor is told if nothing helps. */
   label: string;
   size: string;
+  /** Words were taken out. A line that was only divided has all of its own. */
+  words?: true;
 }
+
+/** What a render found too small and the program sees to itself: a line under a clip, by its number, or a translated text. */
+type Small = { line: number } | TightUnit;
 
 /** What the designer is asked for. */
 interface DesignAsk {
@@ -178,6 +207,14 @@ interface Notes {
   askedOutlet?: true;
   /** More outlets it is for: each gets a request of its own once its material is there. */
   alsoFor?: number[];
+  /** More languages it is wanted in: each gets a request of its own once its texts are written. */
+  alsoIn?: string[];
+  /** The texts of it, written for a request like this one: they are only translated here. */
+  base?: Draft;
+  /** What was made of its clips' words already. */
+  lines?: ClipLines[];
+  /** What the last render found too small, as far as the program sees to it. */
+  small?: Small[];
 }
 
 interface Designed {
@@ -195,7 +232,7 @@ interface Failed {
 
 /** How understanding a request ended. A montage has stories in place of a proposal. */
 type Outcome =
-  | ({ kind: "proposal" } & Designed)
+  | ({ kind: "proposal"; remarks?: string[] } & Designed)
   | { kind: "stories"; stories: Draft[] }
   | { kind: "question"; question: string }
   /** Nobody can tell which outlet it is for: the editor is asked. */
@@ -210,7 +247,8 @@ type Outcome =
 type Revision =
   | ({ kind: "draft"; remarks?: string[] } & Designed)
   | { kind: "stories"; stories: Draft[] }
-  | { kind: "designer"; brief: string }
+  /** `words`: what is asked of the designer. `draft`: what the same words changed already. */
+  | { kind: "designer"; brief: string; words?: string; draft?: Draft }
   | { kind: "note"; text: string };
 
 /** A design that passed its check well enough to be previewed. */
@@ -290,6 +328,8 @@ interface Texts {
   complete: boolean;
   /** Words the outlet never uses that the texts still have. */
   banned: string[];
+  /** What translated texts say, in the language they were written in, and what to check of them. */
+  written?: { language: string; byPlatform: Map<string, string>; doubts: string[] };
 }
 
 /** One Telegram message carries this many UTF-16 units. */
@@ -307,6 +347,19 @@ const ANOTHER_TEMPLATE = "another template";
 const FOR_OUTLETS = "for an outlet";
 /** And of the word that its posts have words the outlet never uses. */
 const BANNED_NOTE = "note:banned";
+/** And of the file with every line of its subtitles. */
+const LINES_SENT = "the lines in a file";
+/** The template of what is said in a clip, and the one that has nothing beside it. */
+const SPEECH_TEMPLATE = "speech";
+const BARE_TEMPLATE = "subtitles";
+/** Before the id of a cue, in the name the renderer gives to its line. */
+const CUE_FIELD = "cue:";
+/** The name it gives to the lines under a clip together. */
+const LINES_FIELD = "subtitles";
+/** A text is longer in another language: one that is to be translated is written for this much of the room. */
+const BEFORE_TRANSLATION = 0.8;
+/** A request that asks nothing of language. */
+const AS_IT_IS: Wish = { language: null, subtitles: false, look: null, bare: false, material: true };
 /** While a job is here, its design can still be changed in words. */
 /** Here a request can be taken to another outlet. */
 const RETARGETABLE: JobState[] = ["asking", "proposed", "preview_ready"];
@@ -373,8 +426,16 @@ const subtitled = (job: Pick<JobRow, "wish">): boolean => job.wish?.subtitles ==
 const notesOf = (job: JobRow): Notes =>
   job.pending !== null && typeof job.pending === "object" ? (job.pending as Notes) : {};
 
-/** The language of a tag, without its country or script. */
-const primary = (tag: string): string => tag.split("-")[0]?.toLowerCase() ?? "";
+/** Nothing at all, where there are none. */
+const orNone = (notes: Notes): Notes | null => (Object.keys(notes).length === 0 ? null : notes);
+
+/** Of what a request carries, what holds however often it is begun anew. */
+const lasting = ({ pinnedTemplateId, alsoIn, base, lines }: Notes): Notes => ({
+  ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
+  ...(alsoIn === undefined ? {} : { alsoIn }),
+  ...(base === undefined ? {} : { base }),
+  ...(lines === undefined ? {} : { lines }),
+});
 
 /** Telegram no longer has the message, or no longer lets it change: the card goes into a new one. */
 const gone = (error: unknown): boolean =>
@@ -452,6 +513,7 @@ export class JobEngine {
   /** The montages being read, told or changed: each can be given up. */
   #readings = new Map<number, AbortController>();
   #montage: MontageStage;
+  #translation: TranslationStage;
   /** The jobs whose design the editor stopped, until that design has ended. */
   #halted = new Set<number>();
   /** The open question for a new style, by job: its message, and the clock it waits by. */
@@ -463,6 +525,7 @@ export class JobEngine {
   constructor(deps: EngineDeps) {
     this.#deps = deps;
     this.#montage = new MontageStage({ ...deps, ask: (jobId, request) => this.#ask(jobId, request) });
+    this.#translation = new TranslationStage({ ...deps, ask: (jobId, request) => this.#ask(jobId, request) });
     this.#queue = new RenderQueue({
       slots: deps.config.queueSlots,
       store: deps.store,
@@ -770,7 +833,7 @@ export class JobEngine {
     const { store, clock } = this.#deps;
     const job = store.getJob(jobId);
     if (job?.state !== "asking") return false;
-    const { question, pinnedTemplateId, askedOutlet } = notesOf(job);
+    const { question, askedOutlet, ...notes } = notesOf(job);
     if (askedOutlet === true) {
       this.#outletAnswered(job, text, by ?? job.ownerId);
       return true;
@@ -784,7 +847,11 @@ export class JobEngine {
         now: clock.now(),
         data: { question: question ?? "", answer: text },
       },
-      { pending: pinnedTemplateId === undefined ? null : { pinnedTemplateId } },
+      {
+        pending: orNone(lasting(notes)),
+        // What is asked of language may have changed with these words.
+        ...(speaksOfLanguages(text) ? { wish: null } : {}),
+      },
     );
     if (!moved) return false;
     await this.#goOn(job);
@@ -880,7 +947,7 @@ export class JobEngine {
     }
     if (SETTLED.includes(job.state)) {
       const more = wanted.filter((outlet) => outlet !== own);
-      for (const outlet of more) await this.#copyFor(job, outlet);
+      for (const outlet of more) await this.#copyFor(job, { outlet });
       return more.length > 0 ? "done" : "stale";
     }
     const target = own ?? wanted[0];
@@ -888,7 +955,8 @@ export class JobEngine {
     const others = wanted.filter((outlet) => outlet !== target);
     const outlet = { outletId: target.id, outletVersion: target.version };
     const pinned = this.#chosenTemplate(job) ?? this.#pinned(job);
-    const notes: Notes = pinned === undefined ? {} : { pinnedTemplateId: pinned };
+    const chosen: Notes = pinned === undefined ? {} : { pinnedTemplateId: pinned };
+    const notes: Notes = { ...lasting(notesOf(job)), ...chosen };
     if (job.state === "asking") {
       const alsoFor = others.map(({ id }) => id);
       const pending = alsoFor.length === 0 ? notes : { ...notes, alsoFor };
@@ -900,12 +968,13 @@ export class JobEngine {
       // It is that already: the menu goes, and the card or the preview stands as it was.
       await this.showProposal(jobId);
     } else {
-      const draft = this.#redrawable(job, target.profile.language);
+      const draft = this.#redrawable(job, target);
+      const base = draft === undefined ? this.#ownDesign(job) : undefined;
       const moved =
         draft === undefined
           ? store.moveJob(jobId, job.state, "understanding", event, {
               ...outlet,
-              pending: notes,
+              pending: base === undefined ? notes : { ...notes, base: asWritten(base) },
               // A design the editor has left is not what a later failure goes back to.
               designBefore: null,
               ...(job.kind === "montage" ? { draft: null } : {}),
@@ -925,7 +994,7 @@ export class JobEngine {
         this.#deps.track(this.begin(jobId));
       } else await this.#enqueued(jobId, "preview");
     }
-    for (const other of others) await this.#copyFor(job, other, pinned);
+    for (const other of others) await this.#copyFor(job, { outlet: other, notes: chosen });
     return "done";
   }
 
@@ -953,45 +1022,70 @@ export class JobEngine {
     return manifest !== undefined && this.#suits(job, manifest) ? manifest.id : undefined;
   }
 
-  /**
-   * What can be drawn for another outlet as it is: the video of a montage, and a post in a
-   * design of its own. Both took work to agree on. What it has against that outlet's rules is
-   * said above its preview. One whose words are in another language than the outlet's begins anew.
-   */
-  #redrawable(job: JobRow, language: string | null): Draft | undefined {
+  /** The draft of a post in a design of its own. That took work to agree on, and is not made anew. */
+  #ownDesign(job: JobRow): Draft | undefined {
     const draft = keptDraftSchema.safeParse(job.draft).data;
-    if (draft?.cut === undefined && draft?.templateId !== OWN_TEMPLATE_ID) return undefined;
-    return language === null || primary(language) === primary(draft.language) ? draft : undefined;
+    return draft?.cut === undefined && draft?.templateId === OWN_TEMPLATE_ID ? draft : undefined;
   }
 
   /**
-   * Makes a request like this one for another outlet: with its files, with what was seen and
-   * heard in those of a montage, and with its design where that can be drawn for it as it is.
-   * One that is under way for that outlet already is not made again: a button is pressed twice.
+   * What can be drawn for another outlet as it is: the video of a montage, and a post in a
+   * design of its own. What it has against that outlet's rules is said above its preview. The
+   * texts of a post in another language than the outlet's are translated first; a montage
+   * whose words are in one begins anew.
    */
-  async #copyFor(job: JobRow, outlet: OutletRow, pinned?: string): Promise<void> {
+  #redrawable(job: JobRow, { profile }: OutletRow): Draft | undefined {
+    const draft = this.#ownDesign(job) ?? keptDraftSchema.safeParse(job.draft).data;
+    if (draft === undefined || (draft.cut === undefined && draft.templateId !== OWN_TEMPLATE_ID)) {
+      return undefined;
+    }
+    const wanted = job.wish?.language ?? profile.language ?? draft.translation?.from ?? draft.language;
+    return sameLanguage(wanted, draft.language) ? draft : undefined;
+  }
+
+  /**
+   * Makes a request like this one for another outlet, or in another language: with its files,
+   * with what was seen and heard in them, and with its design where that can be drawn for it
+   * as it is. One that is under way already is not made again: a button is pressed twice.
+   */
+  async #copyFor(
+    job: JobRow,
+    { outlet, language, notes = {} }: { outlet?: OutletRow; language?: string; notes?: Notes },
+  ): Promise<void> {
     const { store, clock, admit, track, config, log } = this.#deps;
     if (admit !== undefined && (await admit(0)) !== "ok") {
-      await this.#tell(job, M.noRoomForOutlet(outlet.profile.name));
+      if (outlet !== undefined) await this.#tell(job, M.noRoomForOutlet(outlet.profile.name));
+      else if (language !== undefined) await this.#tell(job, M.noRoomForLanguage(language));
       return;
     }
-    const note = `like #${job.id}, for another outlet`;
+    const outletId = outlet?.id ?? job.outletId;
+    const note = `like #${job.id}, ${language === undefined ? "for another outlet" : `in ${language}`}`;
     const there = store
       .listJobs({ ownerId: job.ownerId, chatId: job.chatId, states: UNFINISHED })
-      .some((one) => one.outletId === outlet.id && store.events(one.id).some((event) => event.note === note));
+      .some((one) => one.outletId === outletId && store.events(one.id).some((event) => event.note === note));
     if (there) return;
+    const draft = outlet === undefined ? undefined : this.#redrawable(job, outlet);
+    const own = outlet === undefined || draft !== undefined ? undefined : this.#ownDesign(job);
+    const base = notes.base ?? (own === undefined ? undefined : asWritten(own));
+    // Its lines as they stand here, corrections and all. In another language they are made anew.
+    const lines = notes.lines ?? keptDraftSchema.safeParse(job.draft).data?.subtitles;
     // Nothing is awaited before it is on its way: as `collecting` it would be open to more files.
     const { id } = store.copyRequest(job.id, clock.now());
     const event = { actor: "bot", now: clock.now(), note };
+    const ownTemplate = store.ownTemplate(job.id);
     store.moveJob(id, "collecting", "understanding", event, {
-      outletId: outlet.id,
-      outletVersion: outlet.version,
-      pending: pinned === undefined ? null : { pinnedTemplateId: pinned },
+      outletId,
+      outletVersion: outlet === undefined ? job.outletVersion : outlet.version,
+      pending: orNone({
+        ...notes,
+        ...(base === undefined ? {} : { base }),
+        ...(lines === undefined ? {} : { lines }),
+      }),
+      wish: language === undefined ? job.wish : { ...(job.wish ?? AS_IT_IS), language },
+      ...(base?.templateId === OWN_TEMPLATE_ID && ownTemplate !== undefined ? { ownTemplate } : {}),
     });
     const from = jobDir(config.dataDir, job.id);
     const to = jobDir(config.dataDir, id);
-    const draft = this.#redrawable(job, outlet.profile.language);
-    const ownTemplate = store.ownTemplate(job.id);
     const work = this.exclusive(id, async () => {
       let drawable = false;
       try {
@@ -1006,7 +1100,7 @@ export class JobEngine {
         }
         if (job.kind === "montage") {
           await this.#montage.share(job.id, id, (name) => shareFile(from, to, name));
-        }
+        } else this.#translation.share(job.id, id);
         const copy = store.getJob(id);
         if (draft !== undefined && copy !== undefined) {
           // What is no longer on the disk comes from where it came from the first time.
@@ -1047,11 +1141,383 @@ export class JobEngine {
     const { alsoFor = [], ...notes } = notesOf(job);
     if (alsoFor.length === 0) return job;
     const outlets = store.outlets().filter(({ id }) => alsoFor.includes(id));
-    for (const outlet of outlets) await this.#copyFor(job, outlet, notes.pinnedTemplateId);
+    for (const outlet of outlets) await this.#copyFor(job, { outlet, notes: lasting(notes) });
     // Cut off before this, a start makes those that are not there yet, and none a second time.
-    const pending = Object.keys(notes).length === 0 ? null : notes;
+    const pending = orNone(notes);
     store.patchJob(job.id, { pending }, clock.now());
     return { ...job, pending };
+  }
+
+  // ----- another language, and what is said in the clips
+
+  /** Keeps this with what the request carries while it is worked on. */
+  #note(jobId: number, more: Notes): void {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.state !== "understanding") return;
+    store.patchJob(jobId, { pending: { ...notesOf(job), ...more } }, clock.now());
+  }
+
+  /** The request with this of its wish changed. */
+  #wished(job: JobRow, change: Partial<Wish>): JobRow {
+    const wish = { ...(job.wish ?? AS_IT_IS), ...change };
+    this.#deps.store.patchJob(job.id, { wish }, this.#deps.clock.now());
+    return { ...job, wish };
+  }
+
+  /**
+   * What the words of a request ask of language and subtitles. It is found out once and kept.
+   * A template that is made for what is said in a clip asks for subtitles without a word.
+   */
+  async #wishes(job: JobRow): Promise<JobRow> {
+    const { store, clock } = this.#deps;
+    if (job.wish !== null) return job;
+    const words = [job.editorText, this.#aside(job.id), this.#exchange(job.id)?.answer]
+      .filter((text) => text !== undefined && text.trim() !== "")
+      .join("\n");
+    const asked = await this.#translation.wish(job, words);
+    const { pinnedTemplateId = isGroup(job.chatId) ? store.groupOf(job)?.templateId : undefined } =
+      notesOf(job);
+    const made = this.#manifests().find(({ id }) => id === pinnedTemplateId)?.subtitles?.only === true;
+    const subtitles = asked?.subtitles === true || (made && this.#kinds(job).includes("video"));
+    // Words that speak of no language are looked through again in no time.
+    if (asked === undefined && !subtitles && !speaksOfLanguages(words)) return job;
+    const [language = null, ...alsoIn] = asked?.languages ?? [];
+    const wish: Wish = {
+      language,
+      subtitles,
+      look: asked?.look ?? null,
+      bare: asked?.bare ?? false,
+      material: asked?.material ?? words !== "",
+    };
+    const pending = alsoIn.length === 0 ? job.pending : { ...notesOf(job), alsoIn };
+    store.patchJob(job.id, { wish, pending }, clock.now());
+    return { ...job, wish, pending };
+  }
+
+  /** The language a request is wanted in: the one that was asked for, or its page's. Undefined: its editor's own. */
+  #target(job: JobRow): string | undefined {
+    return job.wish?.language ?? this.#identity(job).profile.language ?? undefined;
+  }
+
+  /** How the lines under its clips are drawn: as was asked, as its page has them, or as usual. */
+  #look(job: JobRow): SubtitleLook {
+    return job.wish?.look ?? this.#identity(job).profile.subtitleLook ?? "line";
+  }
+
+  /** What a translation for the request goes by. */
+  #about(job: JobRow, task: "design" | "posts" = "design"): About {
+    const { profile, rules } = this.#identity(job);
+    return {
+      ...(job.editorText.trim() === "" ? {} : { context: job.editorText }),
+      ...rules(task, true),
+      banned: profile.banned,
+    };
+  }
+
+  /** The further languages a request is wanted in get a request each, with its texts as they were written. */
+  async #spreadLanguages(job: JobRow, base: Draft): Promise<void> {
+    const { store, clock } = this.#deps;
+    const { alsoIn = [], lines: _, ...notes } = notesOf(job);
+    if (alsoIn.length === 0) return;
+    for (const language of alsoIn) {
+      await this.#copyFor(job, { language, notes: { ...lasting(notes), base: asWritten(base) } });
+    }
+    const now = store.getJob(job.id);
+    if (now?.state !== "understanding") return;
+    const { alsoIn: __, ...left } = notesOf(now);
+    store.patchJob(job.id, { pending: orNone(left) }, clock.now());
+  }
+
+  /** The design with its texts in this language, and its headline within what its page allows. */
+  async #translated(
+    job: JobRow,
+    { draft, manifest }: Pick<Designed, "draft" | "manifest">,
+    to: string | undefined,
+    opts: { before?: Draft | undefined; signal?: AbortSignal } = {},
+  ): Promise<Draft> {
+    const { log } = this.#deps;
+    if (to === undefined) return draft;
+    const texts = unitsOf(draft, manifest);
+    if (texts.length === 0) return { ...draft, language: to };
+    const words = texts.map(({ text }) => text).join(" ");
+    // A tag that does not go with the letters is the tag's mistake.
+    const seen = writtenIn(words, draft.language) === false ? languageOf(words) : undefined;
+    const from = seen ?? draft.language;
+    if (sameLanguage(from, to)) return { ...draft, language: from };
+    const about = this.#about(job);
+    const made = await this.#translation.texts(job, { ...draft, language: from }, manifest, {
+      to,
+      about,
+      ...opts,
+    });
+    const { profile } = this.#identity(job);
+    const long = draftProblems(profile, made, manifest).notices.find((notice) => notice.code === "long");
+    const headline = headlineFields(manifest).filter(
+      (key) => made.translation?.source[`field:${key}`] !== undefined,
+    );
+    const shown = (of: Draft | undefined, key: string): string | undefined =>
+      of?.fields.find((entry) => entry.key === key)?.value;
+    const fresh = headline.some((key) => shown(made, key) !== shown(opts.before, key));
+    if (long === undefined || headline.length === 0 || !fresh) return made;
+    const tight = headline.map((key) => ({ id: `field:${key}`, ratio: long.chars / long.max }));
+    try {
+      return (await this.#translation.shorter(job, made, manifest, tight, about)) ?? made;
+    } catch (error) {
+      if (opts.signal?.aborted === true) throw error;
+      // That it is long is said above the preview.
+      log.warn("a translated headline could not be made shorter", { jobId: job.id, error });
+      return made;
+    }
+  }
+
+  /** The lines that were made of these clips already, where they are in this language. */
+  #linesKept(job: JobRow, clips: readonly { id: string }[], to: string): ClipLines[] | undefined {
+    const kept = notesOf(job).lines ?? keptDraftSchema.safeParse(job.draft).data?.subtitles ?? [];
+    const lines = clips.flatMap(
+      ({ id }) => kept.find(({ mediaId, language }) => mediaId === id && sameLanguage(language, to)) ?? [],
+    );
+    return lines.length === clips.length ? lines : undefined;
+  }
+
+  /**
+   * A request whose clips get what is said in them under them. They are heard once; then the
+   * lines are written while the texts of the design are. It can be given up at any moment.
+   */
+  #subtitle(started: JobRow): Promise<Outcome | typeof DROPPED> {
+    return this.#reading(started.id, async (signal) => {
+      let job = started;
+      // It takes long enough to be given up: the button for that is there from the start.
+      await this.#show(job.id, this.#workingCard(job)).catch((error: unknown) =>
+        this.#deps.log.warn("a card could not be updated", { jobId: started.id, error }),
+      );
+      const status = this.#progress(job, signal);
+      const onStep = (at: SubtitleStep): void => void status.set(M.subtitleStep(job.id, at));
+      let stage: Stage = "download";
+      try {
+        this.#pinGroupStyle(job);
+        const media = await this.#download(job);
+        const hearing = this.#translation.hear(job, media.items, { signal, onStep });
+        // What is wrong with a file is said first by whoever reads it.
+        hearing.catch(() => undefined);
+        const briefs = await this.#inspect(job, media);
+        stage = "understanding";
+        const heard = await hearing;
+        // The others need not hear what was heard here.
+        job = await this.#spread(job);
+        const speaking = heard.filter(({ said = [] }) => said.length > 0);
+        const [first] = speaking;
+        if (first === undefined && job.wish?.material === false) {
+          throw new Stop("no_speech", "nobody speaks in the clips", M.noSpeech(job.id), false, stage);
+        }
+        if (first === undefined) {
+          const { pinnedTemplateId } = notesOf(job);
+          const pinned = this.#manifests().find(({ id }) => id === pinnedTemplateId);
+          // The template somebody chose is kept, and has no lines.
+          if (pinned?.subtitles?.only !== true) job = this.#wished(job, { subtitles: false, bare: false });
+        }
+        const asked = this.#target(job);
+        const to =
+          first === undefined
+            ? undefined
+            : (asked ?? languageOf(job.editorText) ?? this.#translation.spokenLanguage(first));
+        const writing =
+          to === undefined ? Promise.resolve([]) : this.#linesOf(job, speaking, to, { signal, onStep });
+        // It is waited for below; until then nobody would take its failure.
+        writing.catch(() => undefined);
+        const before = keptDraftSchema.safeParse(job.draft).data;
+        const drafted = await this.#written(job, media.items, briefs, {
+          ...(to === undefined ? {} : { to }),
+          ...(first === undefined ? {} : { said: this.#translation.words(speaking) }),
+        });
+        if (drafted.kind !== "proposal") {
+          // The lines are kept for when the question is answered.
+          await writing.catch(() => undefined);
+          return drafted;
+        }
+        await this.#spreadLanguages(job, drafted.draft);
+        const bare = unitsOf(drafted.draft, drafted.manifest).length === 0;
+        const [subtitles, draft] = await Promise.all([
+          writing,
+          this.#translated(job, drafted, bare ? (to ?? asked) : asked, { before, signal }),
+        ]);
+        const made = this.#rebuilt(job, subtitles.length === 0 ? draft : { ...draft, subtitles });
+        return {
+          kind: "proposal",
+          ...made,
+          ...(first === undefined ? { remarks: [M.noSpeechGoesOn] } : {}),
+        };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return this.#failed(job, stage, error);
+      } finally {
+        await status.stop();
+      }
+    });
+  }
+
+  /** The lines under the clips in this language: those that are there, or new ones, which are kept at once. */
+  async #linesOf(
+    job: JobRow,
+    speaking: Parameters<TranslationStage["lines"]>[1],
+    to: string,
+    run: { signal: AbortSignal; onStep: (at: SubtitleStep) => void },
+  ): Promise<ClipLines[]> {
+    const kept = this.#linesKept(job, speaking, to);
+    if (kept !== undefined) return kept;
+    const look = this.#look(job);
+    const lines = await this.#translation.lines(job, speaking, { to, look, about: this.#about(job), ...run });
+    this.#note(job.id, { lines });
+    return lines;
+  }
+
+  /**
+   * The draft of a request in the words of its editor: the one of a request like it, one
+   * without a word where there is none to write, or the model's.
+   */
+  async #written(
+    job: JobRow,
+    items: MediaItem[],
+    briefs: MediaBrief[],
+    clips: { said?: string; to?: string } = {},
+  ): Promise<Outcome> {
+    const { base } = notesOf(job);
+    const like = base === undefined ? undefined : this.#design(job, base);
+    if (like !== undefined) return { kind: "proposal", ...like };
+    const plain =
+      subtitled(job) && job.wish?.material === false ? this.#plain(job, briefs, clips.to) : undefined;
+    return plain === undefined ? this.#draft(job, items, briefs, clips.said) : { kind: "proposal", ...plain };
+  }
+
+  /** A design without a text of its own for the clips of a request: nobody has to be asked for one. */
+  #plain(job: JobRow, briefs: MediaBrief[], language = "ar"): Designed | undefined {
+    const pinned = this.#required(job);
+    const kinds = this.#kinds(job);
+    const wordless = (manifest: TemplateManifest): boolean =>
+      misfit(manifest, kinds, true) === undefined && manifest.fields.every((def) => !def.required);
+    const all = this.#manifests();
+    const offered = this.#offered(job, all, kinds, pinned);
+    const named = (among: TemplateManifest[], id: string): TemplateManifest[] =>
+      among.filter((manifest) => manifest.id === id);
+    const choice =
+      pinned === undefined
+        ? [...named(offered, SPEECH_TEMPLATE), ...offered, ...named(all, SPEECH_TEMPLATE), ...all]
+        : named(all, pinned);
+    const manifest = choice.find(wordless);
+    if (manifest === undefined) return undefined;
+    const draft: Draft = {
+      outcome: "proposal",
+      question: null,
+      language,
+      templateId: manifest.id,
+      sizes: this.#ownShape(job, briefs, manifest),
+      fields: [],
+      slideFields: [],
+      placements: [],
+    };
+    return this.#design(job, draft);
+  }
+
+  /** The template a request has to be made in: a chosen one, or the one that has nothing beside the lines. */
+  #required(job: JobRow): string | undefined {
+    const { pinnedTemplateId } = notesOf(job);
+    if (pinnedTemplateId !== undefined || job.wish?.bare !== true) return pinnedTemplateId;
+    return this.#manifests().some(({ id }) => id === BARE_TEMPLATE) ? BARE_TEMPLATE : undefined;
+  }
+
+  /** The size a clip is nearest to, where it is to stay as it is: nothing of it is cut away. */
+  #ownShape(job: JobRow, briefs: MediaBrief[], manifest: TemplateManifest): SizeId[] {
+    const clip = briefs.find(({ kind }) => kind === "video");
+    if (job.wish?.bare !== true || clip === undefined) return [];
+    const shape = Math.log(clip.width / clip.height);
+    const off = (size: SizeId): number => Math.abs(Math.log(SIZES[size].width / SIZES[size].height) - shape);
+    return [...manifest.sizes].sort((a, b) => off(a) - off(b)).slice(0, 1);
+  }
+
+  /** The draft with the job it describes, which is checked once more: its texts are others now. */
+  #rebuilt(job: JobRow, draft: Draft): Designed {
+    const made = this.#design(job, draft);
+    if (made !== undefined) return made;
+    const detail = "the draft no longer fits its template";
+    throw new Stop("bad_draft", detail, M.failed.understanding(job.id), true, "understanding");
+  }
+
+  /**
+   * Draws the lines of a request in this look. Their words stay as they are. "same" when they
+   * are drawn in it already, "stale" where nothing can be drawn anew.
+   */
+  async setLook(jobId: number, look: SubtitleLook, by: number): Promise<"done" | "same" | "stale"> {
+    const { store, clock, config } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined || !subtitled(job)) return "stale";
+    if (this.#look(job) === look) return "same";
+    const change = { wish: { ...(job.wish ?? AS_IT_IS), look }, specRev: job.specRev + 1 };
+    if (job.state === "proposed") {
+      store.patchJob(jobId, change, clock.now());
+      const design = this.#design({ ...job, ...change });
+      if (design === undefined) return "stale";
+      await writeJobSpec(jobDir(config.dataDir, jobId), design.spec);
+      const card = this.#proposalCard({ ...job, ...change }, design);
+      await this.#show(jobId, card);
+      await this.#linesFile({ ...job, ...change }, design.draft, card);
+      return "done";
+    }
+    const event = { actor: `user:${by}`, now: clock.now(), note: "another look", data: { look } };
+    if (!store.moveJob(jobId, "preview_ready", "preview_queued", event, { ...change, pending: null })) {
+      return "stale";
+    }
+    await this.#movedOn(jobId);
+    await this.#disarmPreviews(jobId);
+    await this.#enqueued(jobId, "preview");
+    return "done";
+  }
+
+  /**
+   * Makes the request in these languages too, each from the texts it was written in. "same"
+   * when it is in them already, "stale" while it has no texts yet.
+   */
+  async inLanguages(
+    jobId: number,
+    languages: readonly string[],
+    by: number,
+  ): Promise<"done" | "same" | "stale"> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    const draft = keptDraftSchema.safeParse(job?.draft).data;
+    if (job === undefined || draft === undefined || job.kind === "montage") return "stale";
+    const shown = draft.subtitles?.[0]?.language ?? draft.language;
+    const wanted = [...new Set(languages)].filter((language) => !sameLanguage(language, shown));
+    if (wanted.length === 0) return "same";
+    store.noteJob(jobId, {
+      actor: `user:${by}`,
+      now: clock.now(),
+      note: "in more languages",
+      data: { languages: wanted },
+    });
+    const base = asWritten(draft);
+    for (const language of wanted) await this.#copyFor(job, { language, notes: { base } });
+    return "done";
+  }
+
+  /** Every line in a file, where the card had no room for all: once for the lines as they are. */
+  async #linesFile(job: JobRow, draft: Draft, card: Pick<Card, "left"> | undefined): Promise<void> {
+    const { store, clock, api, log } = this.#deps;
+    if ((card?.left ?? 0) === 0 || draft.subtitles === undefined) return;
+    const text = linesAsFile(numberedLines(draft.subtitles, this.#look(job)));
+    const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
+    const sent = store.events(job.id).filter((event) => event.note === LINES_SENT);
+    if (sent.some((event) => (event.data as { hash?: string } | null)?.hash === hash)) return;
+    try {
+      const messageId = await sendTextFile(api, job, {
+        name: `relspot-${job.id}-lines.txt`,
+        text,
+        caption: M.linesFile(job.id),
+      });
+      store.linkMessage(job.chatId, messageId, job.id, "status", job.specRev);
+      store.noteJob(job.id, { actor: "bot", now: clock.now(), note: LINES_SENT, data: { hash } });
+    } catch (error) {
+      log.warn("the lines of a request could not be sent as a file", { jobId: job.id, error });
+    }
   }
 
   /**
@@ -2237,12 +2703,25 @@ export class JobEngine {
       const known = await this.#whichOutlet(job);
       if (known === undefined) outcome = { kind: "which" };
       else {
-        job = await this.#spread(known);
-        this.#pinGroupStyle(job);
-        const media = await this.#download(job);
-        const briefs = await this.#inspect(job, media);
-        stage = "understanding";
-        outcome = await this.#draft(job, media.items, briefs);
+        job = await this.#wishes(known);
+        if (subtitled(job)) {
+          const made = await this.#subtitle(job);
+          if (made === DROPPED) return;
+          outcome = made;
+        } else {
+          job = await this.#spread(job);
+          this.#pinGroupStyle(job);
+          const media = await this.#download(job);
+          const briefs = await this.#inspect(job, media);
+          stage = "understanding";
+          outcome = await this.#written(job, media.items, briefs);
+          if (outcome.kind === "proposal") {
+            await this.#spreadLanguages(job, outcome.draft);
+            const before = keptDraftSchema.safeParse(job.draft).data;
+            const draft = await this.#translated(job, outcome, this.#target(job), { before });
+            if (draft !== outcome.draft) outcome = { kind: "proposal", ...this.#rebuilt(job, draft) };
+          }
+        }
       }
     } catch (error) {
       outcome = this.#failed(job, stage, error);
@@ -2270,24 +2749,30 @@ export class JobEngine {
     }
   }
 
+  /** The job's card while it is read: it says how far that is, and has the button that ends it. */
+  #progress(job: JobRow, signal: AbortSignal): StatusMessage {
+    const { store, clock, api, log } = this.#deps;
+    const { buttons } = this.#workingCard(job);
+    const status = new StatusMessage(
+      api,
+      store,
+      clock,
+      { ...job, statusMessageId: store.getJob(job.id)?.receiptMessageId ?? null },
+      {
+        onlyEdit: true,
+        ...(buttons === undefined ? {} : { buttons }),
+        onError: (error) => log.warn("the status could not be updated", { jobId: job.id, error }),
+      },
+    );
+    // Whoever gives the work up writes on the card: nothing late may cover that.
+    signal.addEventListener("abort", () => void status.stop(), { once: true });
+    return status;
+  }
+
   /** Reads what came for a montage and has its stories told, and shows on its card how far that is. */
   #tellStories(job: JobRow): Promise<Outcome | typeof DROPPED> {
-    const { store, clock, api, log } = this.#deps;
     return this.#reading(job.id, async (signal) => {
-      const { buttons } = this.#workingCard(job);
-      const status = new StatusMessage(
-        api,
-        store,
-        clock,
-        { ...job, statusMessageId: store.getJob(job.id)?.receiptMessageId ?? null },
-        {
-          onlyEdit: true,
-          ...(buttons === undefined ? {} : { buttons }),
-          onError: (error) => log.warn("the status could not be updated", { jobId: job.id, error }),
-        },
-      );
-      // Whoever gives the work up writes on the card: nothing late may cover that.
-      signal.addEventListener("abort", () => void status.stop(), { once: true });
+      const status = this.#progress(job, signal);
       let stage: Stage = "download";
       const onStep = (at: MontageStep): void => {
         stage = at.step === "fetching" ? "download" : "understanding";
@@ -2454,10 +2939,16 @@ export class JobEngine {
    * when it does not keep to the rules of its outlet. What a second draft still has against
    * these is said above the preview: a rule of style stops nobody.
    */
-  async #draft(job: JobRow, items: MediaItem[], briefs: MediaBrief[]): Promise<Outcome> {
+  async #draft(job: JobRow, items: MediaItem[], briefs: MediaBrief[], said?: string): Promise<Outcome> {
     const { claude } = this.#deps;
-    const { pinnedTemplateId } = notesOf(job);
+    const pinnedTemplateId = this.#required(job);
     const { profile, sizes, rules } = this.#identity(job);
+    const to = this.#target(job);
+    // Words of the language they are to be in need no translation; letters alone do not tell two apart.
+    const translatedTo =
+      to !== undefined && (job.wish?.language != null || writtenIn(job.editorText, to) !== true)
+        ? to
+        : undefined;
     const kinds = items.map((item) => item.kind);
     const templates = this.#offered(job, this.#manifests(), kinds, pinnedTemplateId);
     const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
@@ -2468,7 +2959,9 @@ export class JobEngine {
       media: briefs,
       templates,
       defaultSizes: sizes,
-      ...rules("design"),
+      ...rules("design", true),
+      ...(said === undefined ? {} : { said }),
+      ...(translatedTo === undefined ? {} : { translatedTo }),
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       ...(exchange === undefined ? {} : { exchange }),
       ...(aside === undefined ? {} : { aside }),
@@ -2497,10 +2990,17 @@ export class JobEngine {
         ];
         continue;
       }
-      const built = buildJobSpec(draft, items, catalog, { sizes, language: profile.language });
+      const bare = job.wish?.bare === true && draft.sizes.length === 0 && manifest !== undefined;
+      const shaped = bare ? { ...draft, sizes: this.#ownShape(job, briefs, manifest) } : draft;
+      const built = buildJobSpec(shaped, items, catalog, this.#building(job));
       if (built.ok && manifest !== undefined) {
-        const proposal: Outcome = { kind: "proposal", draft, spec: built.spec, manifest };
+        const proposal: Outcome = { kind: "proposal", draft: shaped, spec: built.spec, manifest };
         const { correct } = draftProblems(profile, draft, manifest);
+        if (translatedTo !== undefined && this.#translatedItself(job, draft, manifest, translatedTo)) {
+          correct.push(
+            `the texts are in ${translatedTo}. Write them in the language of the editor's own text, in its words, and \`language\` with them: the translator does the rest`,
+          );
+        }
         if (correct.length === 0 || usable !== undefined) return proposal;
         usable = proposal;
         problems = correct;
@@ -2515,6 +3015,14 @@ export class JobEngine {
       M.failed.understanding(job.id),
       true,
     );
+  }
+
+  /** Whether the texts came in the language they are to be translated into, and the editor did not write in it. */
+  #translatedItself(job: JobRow, draft: Draft, manifest: TemplateManifest, to: string): boolean {
+    const words = unitsOf(draft, manifest)
+      .map(({ text }) => text)
+      .join(" ");
+    return writtenIn(job.editorText, to) === false && writtenIn(words, to) === true;
   }
 
   /** One request to Claude. What it used is recorded whether it worked or not. */
@@ -2635,6 +3143,7 @@ export class JobEngine {
     switch (outcome.kind) {
       case "proposal": {
         const specRev = job.specRev + 1;
+        const { remarks = [] } = outcome;
         await writeJobSpec(jobDir(config.dataDir, jobId), outcome.spec);
         await this.#measure(jobId);
         if (isGroup(job.chatId)) {
@@ -2644,12 +3153,18 @@ export class JobEngine {
             "understanding",
             "preview_queued",
             { actor: "bot", now: clock.now(), data: { templateId: outcome.manifest.id, specRev } },
-            { draft: outcome.draft, specRev, pending: null, failure: null },
+            {
+              draft: outcome.draft,
+              specRev,
+              pending: remarks.length === 0 ? null : { remarks },
+              failure: null,
+            },
           );
           if (moved) await this.#enqueued(jobId, "preview");
           break;
         }
-        await this.#show(jobId, this.#proposalCard(job, outcome), specRev);
+        const card = this.#proposalCard(job, outcome);
+        await this.#show(jobId, remarks.length === 0 ? card : withNote(remarks.join("\n"), card), specRev);
         moved = store.moveJob(
           jobId,
           "understanding",
@@ -2657,6 +3172,7 @@ export class JobEngine {
           { actor: "bot", now: clock.now(), data: { templateId: outcome.manifest.id, specRev } },
           { draft: outcome.draft, specRev, pending: null, failure: null },
         );
+        if (moved) await this.#linesFile(job, outcome.draft, card);
         break;
       }
       case "stories":
@@ -3044,7 +3560,7 @@ export class JobEngine {
     const said = [
       ...(designNote === undefined ? [] : [M.designNote(designNote)]),
       ...remarks,
-      ...(shortening === undefined ? [] : [M.shortened]),
+      ...(shortening?.words === true ? [M.shortened] : []),
       ...this.#outletNotices(job, result).map(M.outletNotice),
     ];
     const { shownName, several } = this.#identity(job);
@@ -3055,6 +3571,7 @@ export class JobEngine {
       lowRes,
       shown: stills.length > 0,
       stories: job.kind === "montage" && this.#montage.stories(job.id).length > 1,
+      look: this.#lookShown(job, keptDraftSchema.safeParse(job.draft).data),
       ...(said.length === 0 ? {} : { note: said.join("\n") }),
     });
     // Nothing is awaited between this look at the job and its move: it cannot leave in between.
@@ -3088,6 +3605,8 @@ export class JobEngine {
         await this.#show(job.id, record).catch((error: unknown) =>
           log.warn("a card could not be updated", { jobId: job.id, error }),
         );
+        const draft = keptDraftSchema.safeParse(job.draft).data;
+        if (draft !== undefined) await this.#linesFile(job, draft, record);
       }
       store.patchJob(job.id, { receiptMessageId: null }, clock.now());
     }
@@ -3115,9 +3634,26 @@ export class JobEngine {
       field?.startsWith(SCENE_FIELD) === true
         ? (draft?.cut?.scenes ?? []).findIndex(({ id }) => id === field.slice(SCENE_FIELD.length)) + 1
         : 0;
-    const label = (field: string | undefined): string => {
+    const clips = subtitled(job) ? (draft?.subtitles ?? []) : [];
+    const media = store.listMedia(job.id);
+    const placeOf = (pieceId: string | undefined): number => Number(pieceId?.slice(1)) - 1;
+    /** The number of the line among those the cards show, when the field is a line under a clip. */
+    const lineAt = (pieceId: string | undefined, field: string | undefined): number | undefined =>
+      field?.startsWith(CUE_FIELD) === true
+        ? lineOfCue(clips, this.#look(job), media[placeOf(pieceId)]?.mediaId, field.slice(CUE_FIELD.length))
+        : undefined;
+    /** The translated text that stands there. */
+    const unitAt = (pieceId: string, field: string): string | undefined => {
+      const place = placeOf(pieceId);
+      const unit = place === 0 ? `field:${field}` : `slide:${media[place]?.mediaId}:${field}`;
+      return draft?.translation?.source[unit] === undefined ? undefined : unit;
+    };
+    const label = (field: string | undefined, pieceId?: string): string => {
       const scene = sceneOf(field);
       if (scene > 0) return M.sceneText(scene);
+      const line = lineAt(pieceId, field);
+      if (line !== undefined) return M.lineText(line);
+      if (field === LINES_FIELD && clips.length > 0) return M.subtitlesText;
       return manifest?.fields.find((def) => def.key === field)?.label ?? "النص";
     };
     log.warn("a preview could not be rendered", { jobId: job.id, failures });
@@ -3152,7 +3688,7 @@ export class JobEngine {
         field?: string;
         characters?: string[];
       }[];
-      const note = M.missingGlyphs(label(issue?.field), issue?.characters ?? []);
+      const note = M.missingGlyphs(label(issue?.field, glyphs.pieceId), issue?.characters ?? []);
       await this.#backToProposal(job.id, "previewing", note, earlier?.original);
       return;
     }
@@ -3160,7 +3696,10 @@ export class JobEngine {
 
     const round = (earlier?.round ?? 0) + 1;
     const original = earlier?.original ?? keptDraftSchema.safeParse(job.draft).data;
-    const tightest = { label: earlier?.label ?? label(worst.field), size: earlier?.size ?? worst.size ?? "" };
+    const tightest = {
+      label: earlier?.label ?? label(worst.field, worst.pieceId),
+      size: earlier?.size ?? worst.size ?? "",
+    };
     if (round > config.fitAttempts || original === undefined) {
       await this.#backToProposal(
         job.id,
@@ -3170,8 +3709,19 @@ export class JobEngine {
       );
       return;
     }
+    // A line is divided and a translated text is translated more briefly: the rest the model shortens.
+    const small: Small[] = [];
+    const rest: Tight[] = [];
+    for (const box of tight) {
+      const line = lineAt(box.pieceId, box.field);
+      const unit = unitAt(box.pieceId, box.field);
+      if (line !== undefined) small.push({ line });
+      else if (unit !== undefined) small.push({ id: unit, ratio: box.ratio });
+      else rest.push(box);
+    }
+    const words = earlier?.words === true || rest.length > 0 || small.some((one) => "id" in one);
     const several = new Set(tight.map((box) => box.pieceId)).size > 1;
-    const lines = tight.map((box) => {
+    const lines = rest.map((box) => {
       const scene = sceneOf(box.field);
       const where = [
         scene > 0 ? `the text of scene ${scene}` : `field "${box.field}" (${label(box.field)})`,
@@ -3183,12 +3733,17 @@ export class JobEngine {
       return `- ${where}${much}`;
     });
     const notes: Notes = {
-      instruction: [
-        "This text does not fit its place in the design. Shorten it until it fits, keeping its meaning and its language, and change nothing else:",
-        ...lines,
-      ].join("\n"),
+      ...(rest.length === 0
+        ? {}
+        : {
+            instruction: [
+              "This text does not fit its place in the design. Shorten it until it fits, keeping its meaning and its language, and change nothing else:",
+              ...lines,
+            ].join("\n"),
+          }),
       origin: "shorten",
-      shortening: { round, original, ...tightest },
+      ...(small.length === 0 ? {} : { small }),
+      shortening: { round, original, ...tightest, ...(words ? { words } : {}) },
       ...(designNote === undefined ? {} : { designNote }),
       ...(remarks === undefined ? {} : { remarks }),
     };
@@ -3291,25 +3846,93 @@ export class JobEngine {
       } else revision = await this.#revise(job, notes);
     } catch (error) {
       // An edit that cannot be made leaves the design as it was: the job does not fail over it.
-      const code = error instanceof ClaudeError ? error.code : "internal";
+      const code = error instanceof ClaudeError || error instanceof Stop ? error.code : "internal";
       const by = (error instanceof ClaudeError ? error.by : undefined) ?? this.#deps.config.aiName;
       log.error("an edit failed", { jobId, origin: notes.origin, code, error });
       const text =
-        code === "refused"
-          ? M.editRefused(jobId, by)
-          : code === "unavailable" || code === "auth" || code === "credit"
-            ? M.claudeUnavailable(jobId, by)
-            : M.failed.edit(jobId);
+        error instanceof Stop
+          ? error.text
+          : code === "refused"
+            ? M.editRefused(jobId, by)
+            : code === "unavailable" || code === "auth" || code === "credit"
+              ? M.claudeUnavailable(jobId, by)
+              : M.failed.edit(jobId);
       revision = { kind: "note", text };
     }
     await this.#concludeEdit(jobId, notes, revision);
   }
 
-  /** Asks Claude to apply the change, and once more with what was wrong when the templates refuse the result. */
+  /**
+   * A change to a post in words. What they ask of the lines under its clips is done to these,
+   * and what the last render found too small is seen to by the program; the rest is an edit.
+   */
   async #revise(job: JobRow, notes: Notes): Promise<Revision> {
+    const shown = keptDraftSchema.parse(job.draft);
+    let instruction = notes.instruction ?? "";
+    let current = shown;
+    if (notes.small !== undefined) {
+      const fitted = await this.#fitted(job, shown, notes.small);
+      if (fitted === undefined) return { kind: "note", text: M.failed.edit(job.id) };
+      current = fitted;
+    } else if (notes.origin !== "shorten" && subtitled(job) && (shown.subtitles?.length ?? 0) > 0) {
+      const corrected = await this.#translation.correct(job, shown.subtitles ?? [], {
+        look: this.#look(job),
+        instruction,
+        about: this.#about(job),
+      });
+      if (corrected.kind === "question") {
+        return { kind: "note", text: M.editQuestion(job.id, corrected.question) };
+      }
+      if (corrected.kind === "lines") {
+        current = { ...shown, subtitles: corrected.clips };
+        instruction = corrected.rest;
+      }
+    }
+    const changed = !isDeepStrictEqual(current, shown);
+    if (instruction === "") {
+      return changed
+        ? { kind: "draft", ...this.#rebuilt(job, current) }
+        : { kind: "note", text: M.editNoChange(job.id) };
+    }
+    const revision = await this.#edited(job, { ...notes, instruction }, current);
+    if (!changed) return revision;
+    // What was done to the lines stands, whatever became of the rest.
+    if (revision.kind === "note") {
+      return { kind: "draft", ...this.#rebuilt(job, current), remarks: [revision.text] };
+    }
+    return revision.kind === "designer" ? { ...revision, words: instruction, draft: current } : revision;
+  }
+
+  /** The draft with what a render found too small in less room. Undefined: nothing more can be done for it. */
+  async #fitted(job: JobRow, draft: Draft, small: readonly Small[]): Promise<Draft | undefined> {
+    const lines = new Set(small.flatMap((one) => ("line" in one ? [one.line] : [])));
+    const texts = small.filter((one) => "id" in one);
+    let fitted = draft;
+    if (lines.size > 0) {
+      const subtitles = dividedLines(draft.subtitles ?? [], this.#look(job), lines);
+      if (subtitles === undefined) return undefined;
+      fitted = { ...fitted, subtitles };
+    }
+    if (texts.length === 0) return fitted;
+    const { manifest } = this.#rebuilt(job, draft);
+    return this.#translation.shorter(job, fitted, manifest, texts, this.#about(job));
+  }
+
+  /**
+   * Asks Claude to apply the change, and once more with what was wrong when the templates
+   * refuse the result. A translated draft is changed in the words it was written in, and only
+   * what changed is translated again.
+   */
+  async #edited(job: JobRow, notes: Notes, shown: Draft): Promise<Revision> {
     const { claude, log } = this.#deps;
-    const { profile, sizes, rules } = this.#identity(job);
-    const current = keptDraftSchema.parse(job.draft);
+    const { profile, rules } = this.#identity(job);
+    const { translation, subtitles } = shown;
+    const written = asWritten(shown);
+    const wordless = [...written.fields, ...written.slideFields].length === 0;
+    // Without a text of its own it has the language of its lines: a text would be in the editor's.
+    const current = wordless
+      ? { ...written, language: languageOf(job.editorText) ?? written.language }
+      : written;
     const media = await this.#download(job);
     const briefs = await this.#inspect(job, media);
     // The job's own template is one of those its text can be put into.
@@ -3321,7 +3944,17 @@ export class JobEngine {
       current,
       media: briefs,
       templates,
-      ...rules("design"),
+      ...rules("design", true),
+      ...(translation === undefined
+        ? {}
+        : {
+            translated: {
+              language: translation.to,
+              fields: shown.fields,
+              slideFields: shown.slideFields,
+            },
+          }),
+      ...(subtitled(job) && (subtitles?.length ?? 0) > 0 ? { subtitled: true } : {}),
       // Only a preview the editor has seen says anything about what they mean.
       previews: notes.origin === "preview" ? await this.#previewPictures(job) : [],
     };
@@ -3332,14 +3965,21 @@ export class JobEngine {
     };
     // What the design had against them before the change is not asked of the change.
     const before = new Set(lacks(current));
+    /** The edited draft as the design shows it. */
+    const done = async (draft: Draft, manifest: TemplateManifest): Promise<Revision> => {
+      const to = translation?.to ?? this.#target(job);
+      const texts = await this.#translated(job, { draft, manifest }, to, { before: shown });
+      const whole = subtitles === undefined ? texts : { ...texts, subtitles };
+      return { kind: "draft", ...this.#rebuilt(job, whole) };
+    };
 
     let problems: string[] | undefined;
-    let usable: Revision | undefined;
+    let usable: { draft: Draft; manifest: TemplateManifest } | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const outcome = await this.#ask(job.id, () =>
         claude.edit(problems === undefined ? input : { ...input, problems }),
       );
-      if (usable !== undefined && outcome.outcome !== "proposal") return usable;
+      if (usable !== undefined && outcome.outcome !== "proposal") break;
       if (outcome.outcome === "needs_designer") {
         // Text that does not fit is made shorter, never designed around.
         if (notes.origin === "shorten") return { kind: "note", text: M.failed.edit(job.id) };
@@ -3348,20 +3988,19 @@ export class JobEngine {
       if (outcome.outcome === "question" && outcome.question !== null) {
         return { kind: "note", text: M.editQuestion(job.id, outcome.question) };
       }
-      const built = buildJobSpec(outcome, media.items, catalog, { sizes, language: profile.language });
+      const built = buildJobSpec(outcome, media.items, catalog, this.#building(job));
       const manifest = outcome.templateId === null ? undefined : catalog.get(outcome.templateId);
       if (built.ok && manifest !== undefined) {
         if (isDeepStrictEqual(outcome, current)) return { kind: "note", text: M.editNoChange(job.id) };
-        const revision: Revision = { kind: "draft", draft: outcome, spec: built.spec, manifest };
         const brought = lacks(outcome).filter((problem) => !before.has(problem));
-        if (brought.length === 0 || usable !== undefined) return revision;
-        usable = revision;
+        if (brought.length === 0 || usable !== undefined) return done(outcome, manifest);
+        usable = { draft: outcome, manifest };
         problems = brought;
         continue;
       }
       problems = built.ok ? [`there is no template "${outcome.templateId}"`] : built.problems;
     }
-    if (usable !== undefined) return usable;
+    if (usable !== undefined) return done(usable.draft, usable.manifest);
     log.warn("an edited draft was refused twice", { jobId: job.id, problems });
     return { kind: "note", text: M.failed.edit(job.id) };
   }
@@ -3473,13 +4112,17 @@ export class JobEngine {
 
     if (revision.kind === "designer") {
       // The designer is asked in the editor's own words; how the edit read them is on record.
-      const design: DesignAsk = { kind: "change", brief: notes.instruction?.trim() || revision.brief };
+      const words = revision.words ?? notes.instruction;
+      const design: DesignAsk = { kind: "change", brief: words?.trim() || revision.brief };
+      // What the words changed already is drawn, whether a design comes of the rest or not.
+      const changed = revision.draft === undefined ? {} : { draft: revision.draft, specRev: job.specRev + 1 };
+      const from = revision.draft !== undefined && origin === "preview" ? "render" : origin;
       const moved = store.moveJob(
         jobId,
         "editing",
         "designing",
         { actor: "bot", now: clock.now(), note: "needs the designer", data: { brief: revision.brief } },
-        { pending: { design, origin } },
+        { ...changed, pending: { design, origin: from } },
       );
       if (!moved) {
         await this.#redraw(jobId);
@@ -3503,9 +4146,12 @@ export class JobEngine {
       await writeJobSpec(jobDir(config.dataDir, jobId), revision.spec);
       // A montage is changed in the video itself, and that is what is shown.
       if (origin === "proposal" && !isGroup(job.chatId) && job.kind !== "montage") {
-        await this.#show(jobId, this.#proposalCard(job, revision));
+        const card = this.#proposalCard(job, revision);
+        const note = revision.remarks?.join("\n");
+        await this.#show(jobId, note === undefined ? card : withNote(note, card));
         const moved = store.moveJob(jobId, "editing", "proposed", event, { ...patch, pending: null });
-        if (!moved) await this.#redraw(jobId);
+        if (moved) await this.#linesFile(job, revision.draft, card);
+        else await this.#redraw(jobId);
         return;
       }
       // While text is being shortened, the next render says whether this round was enough.
@@ -3641,7 +4287,9 @@ export class JobEngine {
       contract: basics.contract,
       baseCss: basics.baseCss,
       brand: await brandOfJob(jobDir(config.dataDir, job.id), basics),
-      ...identity.rules("design"),
+      ...identity.rules("design", job.kind !== "montage"),
+      ...(this.#lookShown(job, current) === undefined ? {} : { subtitled: true }),
+      ...(current.translation === undefined ? {} : { language: current.language }),
       // A template shown in place of an unreadable one is not the design the editor has seen.
       base: { role: ask.kind === "change" && base.present ? "current" : "example", files: base.files },
     };
@@ -3782,6 +4430,11 @@ export class JobEngine {
         `template.json: "sceneTexts" is missing. ${sceneTexts} scenes of the video carry a text of their own, and the design has to draw them as the contract says`,
       );
     }
+    if (this.#lookShown(job, about.current) !== undefined && manifest.subtitles === undefined) {
+      problems.push(
+        'template.json: "subtitles" is missing. What is said in the clip stands under it, and the design has to keep the place for it as the contract says',
+      );
+    }
     // A way of fitting a picture that the design's slot does not offer is left to the design.
     const placements = about.current.placements.map((placement) => {
       const item = about.items.find((candidate) => candidate.id === placement.mediaId);
@@ -3790,17 +4443,20 @@ export class JobEngine {
       return offered ? placement : { ...placement, fit: null };
     });
     // The later slides of an album are drawn with the picture and the brand alone.
-    const draft: Draft = {
-      ...about.current,
-      templateId: OWN_TEMPLATE_ID,
-      fields: written.fields,
-      slideFields: [],
-      placements,
-    };
+    const draft = this.#translation.carried(
+      about.current,
+      {
+        ...about.current,
+        templateId: OWN_TEMPLATE_ID,
+        fields: written.fields,
+        slideFields: [],
+        placements,
+      },
+      manifest,
+    );
     const catalog = new Map(this.#manifests().map((entry) => [entry.id, entry]));
     catalog.set(OWN_TEMPLATE_ID, manifest);
-    const { sizes, profile } = this.#identity(job);
-    const built = buildJobSpec(draft, about.items, catalog, { sizes, language: profile.language });
+    const built = buildJobSpec(draft, about.items, catalog, this.#building(job));
     if (!built.ok) {
       problems.push(...built.problems.map((problem) => `the request does not fit the design: ${problem}`));
     }
@@ -4145,6 +4801,7 @@ export class JobEngine {
         store.markDelivered(jobId, job.round, key, messageId, clock.now());
         store.linkMessage(job.chatId, messageId, jobId, "final", job.specRev);
       }
+      await this.#deliverLines(job, sent);
       // Said once for the round, after the files: a clip was held under what Telegram takes.
       if (outputs.some((output) => output.limited === true) && !sent.has(LIMITED_NOTE)) {
         const note = await this.#tell(job, M.fileLimited(this.#sendable().limitMb));
@@ -4188,6 +4845,25 @@ export class JobEngine {
     if (this.#deps.archive !== undefined) this.#deps.track(this.#archive(jobId));
   }
 
+  /** The lines under each clip as a file of their own, for a network that takes them beside the video. */
+  async #deliverLines(job: JobRow, sent: ReadonlySet<string>): Promise<void> {
+    const { store, clock, api } = this.#deps;
+    const clips = subtitled(job) ? (keptDraftSchema.safeParse(job.draft).data?.subtitles ?? []) : [];
+    const media = store.listMedia(job.id).map(({ mediaId }) => mediaId);
+    for (const { mediaId, language, lines, sec } of clips) {
+      const key = `srt:${mediaId}:${language}`;
+      const place = media.indexOf(mediaId) + 1;
+      if (sent.has(key) || place === 0) continue;
+      const messageId = await sendTextFile(api, job, {
+        name: `relspot-${job.id}-p${place}.${language}.srt`,
+        text: srtOf(cuesOf(inLook(lines, this.#look(job)), sec)),
+        caption: M.srtCaption(job.id, language, media.length > 1 ? place : undefined),
+      });
+      store.markDelivered(job.id, job.round, key, messageId, clock.now());
+      store.linkMessage(job.chatId, messageId, job.id, "final", job.specRev);
+    }
+  }
+
   /** In a group, where anyone can approve: who approved what is being delivered. */
   #approver(job: JobRow): string | undefined {
     if (!isGroup(job.chatId)) return undefined;
@@ -4210,15 +4886,48 @@ export class JobEngine {
     return work;
   }
 
+  /**
+   * What a request's posts are written from, and the language they go out in where that is not
+   * the one they are written in. Those of a montage are written from what its video shows and
+   * says, and those of a clip nothing was written for from what is said in it.
+   */
+  #postsFrom(job: JobRow): { editorText: string; said?: string; from?: string; to?: string } {
+    if (job.kind === "montage") return { editorText: this.#montage.words(job) };
+    const draft = keptDraftSchema.safeParse(job.draft).data;
+    const clips = draft?.subtitles ?? [];
+    const heard = this.#translation.said(job.id).filter(({ id }) => clips.some((c) => c.mediaId === id));
+    const said = this.#translation.words(heard);
+    const own = job.wish?.material !== false || said === "";
+    const from = own
+      ? (languageOf(job.editorText) ?? draft?.translation?.from ?? draft?.language)
+      : clips[0]?.from;
+    const to = this.#target(job) ?? (own ? undefined : clips[0]?.language);
+    return {
+      editorText: own ? job.editorText : said,
+      ...(own && said !== "" ? { said } : {}),
+      ...(from === undefined || to === undefined || sameLanguage(from, to) ? {} : { from, to }),
+    };
+  }
+
   /** Asks Claude for the texts, and once more with what was wrong: a platform left out, a text over its limit. */
   async #composeTexts(job: JobRow): Promise<Texts> {
     const { claude, voice } = this.#deps;
     const { profile, networks, rules } = this.#identity(job);
-    // The posts of a montage are written from what its video shows and says.
-    const editorText = job.kind === "montage" ? this.#montage.words(job) : job.editorText;
+    const { editorText, said, from, to } = this.#postsFrom(job);
     // What the program adds to a post is taken off the room it is written in.
-    const platforms = networks.map((network) => ({ ...network, maxChars: roomFor(profile, network) }));
-    const input: TextsInput = { editorText, voice, platforms, ...rules("posts") };
+    const rooms = networks.map((network) => ({ ...network, maxChars: roomFor(profile, network) }));
+    const platforms =
+      to === undefined
+        ? rooms
+        : rooms.map((room) => ({ ...room, maxChars: Math.floor(room.maxChars * BEFORE_TRANSLATION) }));
+    const input: TextsInput = {
+      editorText,
+      voice,
+      platforms,
+      ...(said === undefined ? {} : { said }),
+      ...(to === undefined ? {} : { translatedTo: to }),
+      ...rules("posts", job.kind !== "montage"),
+    };
     let byPlatform = new Map<string, string>();
     let problems: string[] = [];
     const banned = new Set<string>();
@@ -4233,6 +4942,16 @@ export class JobEngine {
         const text = entries.find((entry) => entry.platform === platform.id)?.text.trim() ?? "";
         if (text === "") {
           problems.push(`there is no text for "${platform.id}"`);
+          continue;
+        }
+        if (to !== undefined) {
+          byPlatform.set(platform.id, text);
+          const count = platform.count(text);
+          if (count > platform.maxChars) {
+            problems.push(
+              `the text for "${platform.id}" counts ${count} characters there; ${platform.maxChars} at most leave room for its translation`,
+            );
+          }
           continue;
         }
         const whole = withEnd(profile, text, networks.find(({ id }) => id === platform.id) ?? platform);
@@ -4257,11 +4976,70 @@ export class JobEngine {
       }
       if (problems.length === 0) break;
     }
+    if (from !== undefined && to !== undefined) return this.#translatedTexts(job, byPlatform, from, to);
     return {
       byPlatform,
       complete: networks.every((network) => byPlatform.has(network.id)),
       banned: [...banned],
     };
+  }
+
+  /** The posts in the language they go out in, each with what ends its page's posts. */
+  async #translatedTexts(
+    job: JobRow,
+    written: Map<string, string>,
+    from: string,
+    to: string,
+  ): Promise<Texts> {
+    const { profile, networks } = this.#identity(job);
+    const posts = networks.flatMap((network) => {
+      const text = written.get(network.id);
+      if (text === undefined) return [];
+      const room = roomFor(profile, network);
+      // One message of Telegram carries it, with what the program adds.
+      const maxChars = Math.min(room, MESSAGE_LIMIT - (network.maxChars - room));
+      return [{ id: network.id, name: network.name, text, maxChars }];
+    });
+    const made =
+      posts.length === 0
+        ? { texts: new Map<string, string>(), doubts: [] }
+        : await this.#translation.posts(job, posts, { from, to, about: this.#about(job, "posts") });
+    const byPlatform = new Map<string, string>();
+    const banned = new Set<string>();
+    for (const network of networks) {
+      const text = made.texts.get(network.id)?.trim() ?? "";
+      const whole = withEnd(profile, text, network);
+      if (text === "" || whole.length > MESSAGE_LIMIT) continue;
+      byPlatform.set(network.id, whole);
+      for (const word of textProblems(profile, text).banned) banned.add(word);
+    }
+    return {
+      byPlatform,
+      complete: networks.every((network) => byPlatform.has(network.id)),
+      banned: [...banned],
+      written: { language: from, byPlatform: written, doubts: made.doubts },
+    };
+  }
+
+  /** What the posts that were sent say, for whoever publishes them and does not read their language. */
+  async #deliverReading(job: JobRow, { written }: Texts): Promise<void> {
+    if (written === undefined) return;
+    const { store, clock } = this.#deps;
+    const { networks } = this.#identity(job);
+    const sent = new Set(store.deliveredKeys(job.id, job.round));
+    const unread = networks.filter(
+      ({ id }) => sent.has(`text:${id}`) && !sent.has(`reading:${id}`) && written.byPlatform.has(id),
+    );
+    if (unread.length === 0) return;
+    const parts = unread.map(({ id, name }) => `${name}:\n${written.byPlatform.get(id)}`);
+    const texts = M.postsRead(written.language, parts, written.doubts);
+    let last = 0;
+    for (const text of texts) {
+      const message = await this.#tell(job, text);
+      store.linkMessage(job.chatId, message.message_id, job.id, "final", job.specRev);
+      last = message.message_id;
+    }
+    for (const { id } of unread) store.markDelivered(job.id, job.round, `reading:${id}`, last, clock.now());
   }
 
   /**
@@ -4275,7 +5053,8 @@ export class JobEngine {
     const sent = new Set(store.deliveredKeys(job.id, job.round));
     const missing = networks.filter((platform) => !sent.has(`text:${platform.id}`));
     // Nothing is asked of Claude when every text has arrived.
-    const texts = missing.length === 0 ? undefined : await (this.#texts.get(job.id) ?? this.#writeTexts(job));
+    const begun = this.#texts.get(job.id);
+    const texts = missing.length === 0 ? await begun : await (begun ?? this.#writeTexts(job));
     for (const platform of missing) {
       const key = `text:${platform.id}`;
       const text = texts?.byPlatform.get(platform.id);
@@ -4285,6 +5064,7 @@ export class JobEngine {
       store.linkMessage(job.chatId, messageId, job.id, "final", job.specRev);
       sent.add(key);
     }
+    if (texts !== undefined) await this.#deliverReading(job, texts);
     if (texts !== undefined && texts.banned.length > 0 && !sent.has(BANNED_NOTE)) {
       const note = await this.#tell(job, M.postsBanned(job.id, texts.banned));
       store.markDelivered(job.id, job.round, BANNED_NOTE, note.message_id, clock.now());
@@ -4348,9 +5128,24 @@ export class JobEngine {
     const items = store
       .listMedia(job.id)
       .map((row): MediaItem => ({ id: row.mediaId, kind: row.kind, file: row.file ?? "" }));
-    const { sizes, profile } = this.#identity(job);
-    const built = buildJobSpec(draft, items, catalog, { sizes, language: profile.language });
+    const built = buildJobSpec(draft, items, catalog, this.#building(job));
     return built.ok && manifest !== undefined ? { draft, spec: built.spec, manifest } : undefined;
+  }
+
+  /** What a draft of the job is drawn by, beside itself. */
+  #building(job: JobRow): Parameters<typeof buildJobSpec>[3] {
+    const { sizes, profile } = this.#identity(job);
+    return {
+      sizes,
+      // The stories of a montage are written in the page's language at once.
+      ...(job.kind === "montage" ? { language: profile.language } : {}),
+      ...(subtitled(job) ? { look: this.#look(job) } : {}),
+    };
+  }
+
+  /** What the lines of a draft are drawn in. Undefined where there are none. */
+  #lookShown(job: JobRow, draft: Draft | undefined): SubtitleLook | undefined {
+    return subtitled(job) && (draft?.subtitles?.length ?? 0) > 0 ? this.#look(job) : undefined;
   }
 
   #designCard(job: JobRow, as: "proposal" | "summary"): Card | undefined {
@@ -4358,7 +5153,8 @@ export class JobEngine {
     if (design === undefined) return undefined;
     const { draft, spec, manifest } = design;
     if (as === "proposal") return this.#proposalCard(job, design);
-    const about = { outlet: this.#identity(job).shownName };
+    const look = this.#lookShown(job, draft);
+    const about = { outlet: this.#identity(job).shownName, ...(look === undefined ? {} : { look }) };
     return draft.cut === undefined
       ? summaryCard(job.id, draft, spec, manifest, about)
       : cutSummaryCard(job.id, draft, spec, manifest, this.#montage.scenes(job.id, draft), about);
@@ -4366,7 +5162,12 @@ export class JobEngine {
 
   #proposalCard(job: JobRow, { draft, spec, manifest }: Designed): Card {
     const { shownName, several } = this.#identity(job);
-    return proposalCard(job.id, draft, spec, manifest, { outlet: shownName, several });
+    const look = this.#lookShown(job, draft);
+    return proposalCard(job.id, draft, spec, manifest, {
+      outlet: shownName,
+      several,
+      ...(look === undefined ? {} : { look }),
+    });
   }
 
   #whichCard(job: JobRow): Card {
@@ -4382,10 +5183,11 @@ export class JobEngine {
       : storiesCard(offer, canBeApart(this.#deps.store, job), this.#identity(job).several);
   }
 
-  /** Says that the job is being worked on. Only the reading of a montage is long enough to be given up by a button. */
+  /** Says that the job is being worked on. What is listened to takes long enough to be given up by a button. */
   #workingCard(job: JobRow, lead = ""): Card {
     const text = `${lead}${M.receiptWorking(job.id, this.#identity(job).shownName)}`;
-    return job.kind === "montage" ? readingCard(job.id, text, canBeApart(this.#deps.store, job)) : { text };
+    if (job.kind !== "montage" && !subtitled(job)) return { text };
+    return readingCard(job.id, text, job.kind === "montage" && canBeApart(this.#deps.store, job));
   }
 
   /** A fresh message that says the job is being worked on. It becomes the job's card. */

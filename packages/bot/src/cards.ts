@@ -1,14 +1,17 @@
-import { cutSec, type JobSpec, sceneStarts, type TemplateManifest } from "@relspot/core";
+import { cutSec, type JobSpec, type SubtitleLook, sceneStarts, type TemplateManifest } from "@relspot/core";
 import { InlineKeyboard } from "grammy";
 import type { Draft } from "./claude/schemas.ts";
 import { shownFields } from "./draft.ts";
 import { B, type Design, type Gathered, M, type StoriesShown } from "./messages.ts";
 import type { OutletRow } from "./store/store.ts";
+import { numberedLines } from "./translation/lines.ts";
 
 /** What a message of the bot shows: its text, and the buttons under it when it has any. */
 export interface Card {
   text: string;
   buttons?: InlineKeyboard;
+  /** Lines of the subtitles it has no room for. */
+  left?: number;
 }
 
 /** What stands in a piece as a clip: the clips, and the videos cut from several files. */
@@ -23,7 +26,12 @@ interface About {
   outlet?: string | undefined;
   /** There are several, so it can be taken to another. */
   several?: boolean;
+  /** The look its subtitles are drawn in. */
+  look?: SubtitleLook;
 }
+
+/** The look there is beside this one. */
+const otherLook = (look: SubtitleLook): SubtitleLook => (look === "line" ? "headline" : "line");
 
 const design = (
   jobId: number,
@@ -35,6 +43,11 @@ const design = (
   const clips = clipIds(spec);
   const isClip = (piece: JobSpec["pieces"][number]): boolean =>
     Object.values(piece.media).some((placed) => placed.some((p) => clips.has(p.mediaId)));
+  const { translation, subtitles = [] } = draft;
+  const doubts = [...(translation?.doubts ?? []), ...subtitles.flatMap((clip) => clip.doubts)];
+  const unreviewed = translation?.reviewed === false || subtitles.some(({ reviewed }) => !reviewed);
+  const [first] = subtitles;
+  const { look = "line" } = about;
   return {
     jobId,
     ...(about.outlet === undefined ? {} : { outlet: about.outlet }),
@@ -43,8 +56,43 @@ const design = (
     slides: spec.pieces.length,
     clips: spec.pieces.filter(isClip).length,
     fields: shownFields(draft, manifest),
+    ...(translation === undefined ? {} : { translated: translation.to }),
+    ...(first === undefined
+      ? {}
+      : {
+          subtitles: {
+            language: first.language,
+            look,
+            lines: numberedLines(subtitles, look).map(({ clip, ...line }) =>
+              subtitles.length > 1 ? { ...line, clip } : line,
+            ),
+            more: 0,
+          },
+        }),
+    ...(doubts.length === 0 ? {} : { doubts: [...new Set(doubts)] }),
+    ...(unreviewed ? { unreviewed } : {}),
   };
 };
+
+/** A design in words, with as many of its lines as one message has room for. */
+function told(of: Design, inWords: (design: Design) => string): Pick<Card, "text" | "left"> {
+  const all = inWords(of);
+  const { subtitles } = of;
+  if (subtitles === undefined || all.length <= MESSAGE_LIMIT) return { text: all };
+  const { lines } = subtitles;
+  const withLines = (shown: number): string =>
+    inWords({
+      ...of,
+      subtitles: { ...subtitles, lines: lines.slice(0, shown), more: lines.length - shown },
+    });
+  let [fits, over] = [0, lines.length];
+  while (over - fits > 1) {
+    const middle = Math.floor((fits + over) / 2);
+    if (withLines(middle).length <= MESSAGE_LIMIT) fits = middle;
+    else over = middle;
+  }
+  return { text: fitted(withLines(fits)), left: lines.length - fits };
+}
 
 /**
  * What a montage has gathered, with the button that begins it once there is something to show.
@@ -61,7 +109,7 @@ export function gatheringCard(g: Gathered, opts: { apart?: boolean; notes?: stri
 }
 
 /** A montage that waits no more, with the button that begins it with what it has. */
-export const gatheringOverCard = (g: Gathered): Required<Card> => ({
+export const gatheringOverCard = (g: Gathered): Required<Pick<Card, "text" | "buttons">> => ({
   text: M.gatheringOver(g),
   buttons: new InlineKeyboard().text(B.beginMontage, `j:${g.jobId}:begin`),
 });
@@ -77,14 +125,18 @@ export function proposalCard(
   const buttons = new InlineKeyboard()
     .text(B.go, `j:${jobId}:go`)
     .text(B.otherTemplate, `j:${jobId}:tpl`)
-    .row()
-    .text(B.newStyle, `j:${jobId}:style`);
+    .row();
+  if (about.look !== undefined) lookButton(buttons, jobId, about.look).row();
+  buttons.text(B.newStyle, `j:${jobId}:style`);
   if (about.several === true) buttons.text(B.outlet, `j:${jobId}:outlets`).row();
   return {
-    text: M.proposal(design(jobId, draft, spec, manifest, about)),
+    ...told(design(jobId, draft, spec, manifest, about), M.proposal),
     buttons: buttons.text(B.cancel, `j:${jobId}:cancel`),
   };
 }
+
+const lookButton = (buttons: InlineKeyboard, jobId: number, look: SubtitleLook): InlineKeyboard =>
+  buttons.text(B.look(otherLook(look)), `j:${jobId}:look:${otherLook(look)}`);
 
 /** What a preview shows, in words. It has no buttons: the preview carries them. */
 export function summaryCard(
@@ -94,7 +146,7 @@ export function summaryCard(
   manifest: TemplateManifest,
   about: About = {},
 ): Card {
-  return { text: M.summary(design(jobId, draft, spec, manifest, about)) };
+  return told(design(jobId, draft, spec, manifest, about), M.summary);
 }
 
 /** A message of Telegram carries this much. */
@@ -234,17 +286,21 @@ export function styleQuestion(jobId: number): Card {
   return { text: M.typeStyle(jobId), buttons: new InlineKeyboard().text(B.unask, `j:${jobId}:unask`) };
 }
 
-/** The buttons under a preview. [اعتماد] names the revision it approves. `stories`: it has others to offer. */
+/**
+ * The buttons under a preview. [اعتماد] names the revision it approves. `stories`: it has others
+ * to offer. `look`: what its subtitles are drawn in now.
+ */
 export function previewButtons(
   jobId: number,
   rev: number,
-  opts: { stories?: boolean; several?: boolean } = {},
+  opts: { stories?: boolean; several?: boolean; look?: SubtitleLook | undefined } = {},
 ): InlineKeyboard {
   const buttons = new InlineKeyboard()
     .text(B.approve, `j:${jobId}:ok:${rev}`)
     .text(B.edit, `j:${jobId}:edit`)
     .row();
   if (opts.stories === true) buttons.text(B.otherStory, `j:${jobId}:stories`).row();
+  if (opts.look !== undefined) lookButton(buttons, jobId, opts.look).row();
   buttons.text(B.otherTemplate, `j:${jobId}:tpl`).text(B.newStyle, `j:${jobId}:style`);
   return opts.several === true ? buttons.row().text(B.outlet, `j:${jobId}:outlets`) : buttons;
 }

@@ -110,6 +110,20 @@ const SCRIPTS: Record<string, RegExp> = {
   Grek: /\p{Script=Greek}+/u,
 };
 const scriptOf = (language: string): string | undefined => new Intl.Locale(language).maximize().script;
+const LETTERS: Record<string, RegExp> = {
+  Arab: /^\p{Script=Arabic}$/u,
+  Latn: /^\p{Script=Latin}$/u,
+  Cyrl: /^\p{Script=Cyrillic}$/u,
+  Hebr: /^\p{Script=Hebrew}$/u,
+  Grek: /^\p{Script=Greek}$/u,
+};
+
+/** Whether every letter of a text is one this language writes with. Undefined: its letters are not known here. */
+export function writtenIn(text: string, language: string): boolean | undefined {
+  const own = LETTERS[scriptOf(language) ?? ""];
+  if (own === undefined) return undefined;
+  return (text.match(/\p{L}/gu) ?? []).every((letter) => own.test(letter) || letter === "ـ");
+}
 
 function leftIn(text: string, from: string, to: string): string | undefined {
   const script = scriptOf(from);

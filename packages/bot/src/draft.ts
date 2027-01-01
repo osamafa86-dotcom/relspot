@@ -10,12 +10,14 @@ import {
   type PieceIssue,
   parseJobSpec,
   type SizeId,
+  type SubtitleLook,
   splitPhrase,
   type TemplateManifest,
   takes,
   validatePiece,
 } from "@relspot/core";
 import type { Draft, FieldEntry } from "./claude/schemas.ts";
+import { cuesOf, inLook } from "./translation/cues.ts";
 
 /** A draft that passed every check, as a job the renderer takes; or what is wrong with it. */
 export type Built = { ok: true; spec: JobSpec } | { ok: false; problems: string[] };
@@ -154,8 +156,11 @@ export function buildJobSpec(
   draft: Draft,
   media: MediaItem[],
   catalog: Map<string, TemplateManifest>,
-  /** `language`: what the text is written in, where that is not the language of the editor's. */
-  defaults: { sizes: SizeId[]; language?: string | null },
+  /**
+   * `language`: what the text is written in, where that is not what the draft says. `look`: how
+   * the lines under its clips are drawn; without it they are not.
+   */
+  defaults: { sizes: SizeId[]; language?: string | null; look?: SubtitleLook },
 ): Built {
   if (draft.outcome !== "proposal") {
     return {
@@ -245,7 +250,17 @@ export function buildJobSpec(
     const entries = index === 0 ? draft.fields : item ? slides.get(item.id) : undefined;
     const fields = entries ? toFields(entries, manifest, where, problems) : {};
     const bare = index > 0 && Object.keys(fields).length === 0;
-    pieces.push({ id, ...common, ...(bare ? { identityOnly: true } : {}), fields, media: placed });
+    const { look } = defaults;
+    const clip = draft.subtitles?.find(({ mediaId }) => mediaId === item?.id);
+    const cues = clip === undefined || look === undefined ? [] : cuesOf(inLook(clip.lines, look), clip.sec);
+    pieces.push({
+      id,
+      ...common,
+      ...(bare ? { identityOnly: true } : {}),
+      fields,
+      media: placed,
+      ...(look === undefined || cues.length === 0 ? {} : { subtitles: { look, cues } }),
+    });
   };
   if (shown.length === 0) add(undefined, 0);
   else shown.forEach(add);
@@ -281,9 +296,12 @@ export function buildJobSpec(
 /**
  * The draft's text as the editor is shown it: the template's main text first (its first
  * required text field) and what continues it, then the other filled fields in the
- * template's order.
+ * template's order. A translated text comes with what it was translated from.
  */
-export function shownFields(draft: Draft, manifest: TemplateManifest): { label: string; value: string }[] {
+export function shownFields(
+  draft: Draft,
+  manifest: TemplateManifest,
+): { label: string; value: string; source?: string }[] {
   const values = new Map(draft.fields.map((entry) => [entry.key, entry.value.trim()]));
   const filled = manifest.fields.filter((def) => (values.get(def.key) ?? "") !== "");
   const main = filled.find((def) => def.type === "text" && def.required);
@@ -291,5 +309,13 @@ export function shownFields(draft: Draft, manifest: TemplateManifest): { label: 
   const ordered = main
     ? [main, ...filled.filter(goesOn), ...filled.filter((def) => def !== main && !goesOn(def))]
     : filled;
-  return ordered.map((def) => ({ label: def.label, value: values.get(def.key) ?? "" }));
+  return ordered.map((def) => {
+    const value = values.get(def.key) ?? "";
+    const source = draft.translation?.source[`field:${def.key}`]?.trim();
+    return {
+      label: def.label,
+      value,
+      ...(source === undefined || source === value ? {} : { source }),
+    };
+  });
 }

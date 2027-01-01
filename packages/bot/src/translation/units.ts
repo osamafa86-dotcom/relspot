@@ -63,6 +63,17 @@ export function unitsOf(draft: Draft, manifest: TemplateManifest): Unit[] {
   ];
 }
 
+/**
+ * A translated draft in the words it was translated from, and any other as it is: what an
+ * editor can read, and what another translation is made of. The lines under its clips are left out.
+ */
+export function asWritten(draft: Draft): Draft {
+  const { translation, subtitles: _, ...own } = draft;
+  return translation === undefined
+    ? own
+    : { ...withUnits(own, new Map(Object.entries(translation.source))), language: translation.from };
+}
+
 /** The draft with these texts in the places of those they stand for. */
 export function withUnits(draft: Draft, texts: ReadonlyMap<string, string>): Draft {
   const put = (fields: FieldEntry[], id: (key: string) => string): FieldEntry[] =>

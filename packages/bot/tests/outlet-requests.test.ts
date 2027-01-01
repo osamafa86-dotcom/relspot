@@ -188,12 +188,16 @@ describe("what an outlet holds to", () => {
         }),
     });
     const design = understood(t)[0]?.outlet ?? "";
-    for (const part of ["الشمال بوست", "(tr)", "45", "انتحاري", "لا صور لأطفال", "جمل قصيرة بلا مبالغة"]) {
+    for (const part of ["الشمال بوست", "45", "انتحاري", "لا صور لأطفال", "جمل قصيرة بلا مبالغة"]) {
       expect(design, part).toContain(part);
     }
     expect(design).toMatch(/source/i);
+    // Both write in the editor's words: the translator puts them in the language of the page.
+    expect(design).not.toContain("(tr)");
+    expect(understood(t)[0]?.translatedTo).toBe("tr");
+    expect(t.claude.inputs("texts")[0]?.translatedTo).toBe("tr");
     const written = t.claude.inputs("texts")[0]?.outlet ?? "";
-    for (const part of ["(tr)", "انتحاري", "جمل قصيرة بلا مبالغة", "معكم"]) {
+    for (const part of ["انتحاري", "جمل قصيرة بلا مبالغة", "معكم"]) {
       expect(written, part).toContain(part);
     }
     expect(written).not.toContain("45");
@@ -298,12 +302,13 @@ describe("what an outlet holds to", () => {
     expect(t.store.getJob(1)).toMatchObject({ draft: withHeadline("الخط يعمل") });
   });
 
-  it("writes in the outlet's language, and says that the text is a translation", async () => {
+  it("draws in the outlet's language, and says that the text is a translation", async () => {
     const t = await previewed({
       env: ONE_SIZE,
       setup: ({ store, claude }) => {
         onlyNorth(store, { language: "ar" });
-        claude.reply("understand", { ...usualDraft, language: "tr" });
+        const fields = [{ key: "headline", value: "Yeni hat bugün açıldı" }];
+        claude.reply("understand", { ...usualDraft, language: "tr", fields });
       },
     });
     expect(t.renderer.renders.at(-1)?.spec.pieces[0]?.lang).toBe("ar");

@@ -39,6 +39,8 @@ export interface Wish {
   look: SubtitleLook | null;
   /** The clip and its subtitles alone, with nothing of a template's. */
   bare: boolean;
+  /** Its words hold something to publish, beside what they ask of the work. */
+  material: boolean;
 }
 
 /** A word of the glossary: what stands for it in one language. */

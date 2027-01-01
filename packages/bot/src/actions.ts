@@ -143,6 +143,9 @@ export function registerJobActions(
         done = outcome === "done";
         break;
       }
+      case "look":
+        done = (arg === "line" || arg === "headline") && (await engine.setLook(jobId, arg, by)) === "done";
+        break;
       case "back":
         done = await engine.showProposal(jobId);
         break;
@@ -192,7 +195,7 @@ export function registerJobActions(
 /** The buttons that wait while their request is being designed. [إلغاء] and [إيقاف التصميم] do not. */
 const WAITS_FOR_DESIGN = new Set([
   ...["go", "edit", "ok", "tpl", "back", "set", "style", "story", "stories"],
-  ...["outlets", "for"],
+  ...["outlets", "for", "look"],
 ]);
 
 /** What a text is answered with when its job cannot take it now. */
