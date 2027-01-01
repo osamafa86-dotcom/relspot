@@ -8,6 +8,7 @@ import { B, M } from "../src/messages.ts";
 import { makeApp } from "./helpers/app.ts";
 import {
   after,
+  apart,
   datas,
   labels,
   last,
@@ -593,6 +594,7 @@ describe("a preview of a clip", () => {
     await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 5 });
     t.clock.advance(t.config.albumWaitMs);
     await t.app.settled();
+    await apart(t);
     const card = last(t);
     await t.tg.press(t.editor, card, B.go);
     await t.app.settled();

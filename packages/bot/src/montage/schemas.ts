@@ -80,7 +80,7 @@ export interface RawStory {
   music: { file: string; fromSec: number; level: number };
 }
 
-const storyShape: z.ZodType<RawStory> = z.strictObject({
+export const storyShape: z.ZodType<RawStory> = z.strictObject({
   title: z.string().describe("The story's angle in a few words, in the language of the team's material."),
   summary: z.string().describe("How it begins, goes on and ends, in one or two sentences, for the editor."),
   language: z.string().describe('BCP-47 tag of the language of the text on the screen, such as "ar".'),

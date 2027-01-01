@@ -62,6 +62,8 @@ export interface ScoutProgress {
 export interface ScoutOptions {
   onProgress?: (progress: ScoutProgress) => void;
   signal?: AbortSignal;
+  /** Seconds of clips that are read at most. A clip that goes beyond it is left out, and named. */
+  maxSec?: number;
 }
 
 /**
@@ -102,6 +104,8 @@ export interface RendererPort {
 
 /** This many files at least are scouted at the same time: reading one leaves cores idle. */
 const SCOUTS = 2;
+/** Reading how long a clip is takes a moment: so many are asked at once. */
+const PROBES = 4;
 
 /** A renderer, and what whoever starts it wants to know: what it could not load, and how many renders it runs at once. */
 export type RendererService = RendererPort & { problems: TemplateProblem[]; concurrency: number };
@@ -212,7 +216,26 @@ export async function createLocalRenderer(
           throw error;
         }
       }),
-    scout: async (jobDir, media, { onProgress, signal } = {}) => {
+    scout: async (jobDir, media, { onProgress, signal, maxSec } = {}) => {
+      const leftOut = new Set<string>();
+      if (maxSec !== undefined) {
+        const clips = media.filter((item) => item.kind === "video");
+        const lengths = await mapLimited(clips, PROBES, async (item) => {
+          if (signal?.aborted) throw new JobCancelledError();
+          // What cannot be read is told of when its turn to be scouted comes.
+          const video = await probeVideo(jobDir, item, {
+            maxPixels: config.video.maxPixels,
+            timeoutMs: config.mediaTimeoutMs,
+          }).catch(() => undefined);
+          return video?.durationSec ?? 0;
+        });
+        let room = maxSec;
+        for (const [index, item] of clips.entries()) {
+          const lasts = lengths[index] as number;
+          if (lasts > room) leftOut.add(item.id);
+          else room -= lasts;
+        }
+      }
       const parts = media.map(() => 0);
       let said = -1;
       const tell = (): void => {
@@ -229,13 +252,20 @@ export async function createLocalRenderer(
       };
       return mapLimited(media, Math.max(SCOUTS, config.concurrency), async (item, index) => {
         if (signal?.aborted) throw new JobCancelledError();
-        const found = await scoutFile(jobDir, item, scoutSettings(config), {
-          ...(signal ? { signal } : {}),
-          onProgress: (part) => {
-            parts[index] = Math.min(0.99, part);
-            tell();
-          },
-        });
+        const found: Scouting = leftOut.has(item.id)
+          ? {
+              id: item.id,
+              ok: false,
+              code: "left_out",
+              message: `"${item.file}" goes beyond the ${maxSec} seconds of footage that are read`,
+            }
+          : await scoutFile(jobDir, item, scoutSettings(config), {
+              ...(signal ? { signal } : {}),
+              onProgress: (part) => {
+                parts[index] = Math.min(0.99, part);
+                tell();
+              },
+            });
         parts[index] = 1;
         tell();
         return found;

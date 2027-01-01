@@ -8,7 +8,7 @@ export function jobDir(dataDir: string, jobId: number): string {
   return path.join(dataDir, "jobs", String(jobId));
 }
 
-/** The picture types the renderer reads, and the clip types it takes. */
+/** The picture types the renderer reads, and the clip and sound types it takes. */
 const EXTENSIONS = new Set([
   "mp4",
   "mov",
@@ -33,6 +33,17 @@ const EXTENSIONS = new Set([
   "avif",
   "heic",
   "heif",
+  "mp3",
+  "m4a",
+  "aac",
+  "wav",
+  "ogg",
+  "oga",
+  "opus",
+  "flac",
+  "aif",
+  "aiff",
+  "wma",
 ]);
 const BY_MIME: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -59,6 +70,22 @@ const BY_MIME: Record<string, string> = {
   "video/mp2t": "ts",
   "video/x-ms-wmv": "wmv",
   "video/x-flv": "flv",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/m4a": "m4a",
+  "audio/aac": "aac",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/ogg": "ogg",
+  "audio/opus": "opus",
+  "audio/flac": "flac",
+  "audio/x-flac": "flac",
+  "audio/aiff": "aiff",
+  "audio/x-aiff": "aiff",
+  "audio/x-ms-wma": "wma",
 };
 const MEDIA_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 

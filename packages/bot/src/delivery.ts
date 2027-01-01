@@ -56,6 +56,25 @@ export async function sendStills(
   return ids;
 }
 
+/** Sends the sheets of a montage's numbered shots as one album, with a caption under the first. */
+export async function sendSheets(api: Api, job: JobRow, files: string[], dir: string): Promise<number[]> {
+  const picture = (file: string): InputFile => new InputFile(path.join(dir, file));
+  const sheets = files.slice(0, ALBUM);
+  const [only] = sheets;
+  if (only === undefined) return [];
+  const caption = M.sheets(job.id);
+  if (sheets.length === 1) {
+    const sent = await api.sendPhoto(job.chatId, picture(only), { ...addressOf(job), caption });
+    return [sent.message_id];
+  }
+  const sent = await api.sendMediaGroup(
+    job.chatId,
+    sheets.map((file, index) => InputMediaBuilder.photo(picture(file), index === 0 ? { caption } : {})),
+    addressOf(job),
+  );
+  return sent.map((message) => message.message_id);
+}
+
 /**
  * Sends a job's preview pictures, in the order the renderer listed them (piece, then size).
  * One picture goes as a photo with the text and the buttons under it; several go as
@@ -69,14 +88,21 @@ export async function sendPreview(
   api: Api,
   job: JobRow,
   result: JobResult,
-  opts: { dir: string; note?: string; lowRes: "none" | "photo" | "file"; shown?: boolean },
+  opts: {
+    dir: string;
+    note?: string;
+    lowRes: "none" | "photo" | "file";
+    shown?: boolean;
+    /** The montage has other stories to choose from. */
+    stories?: boolean;
+  },
 ): Promise<number[]> {
   const notes = [
     ...(opts.note === undefined ? [] : [opts.note]),
     ...(opts.lowRes === "photo" ? [M.sendAsFile] : opts.lowRes === "file" ? [M.lowResFile] : []),
   ];
   const text = M.preview(job.id, notes);
-  const buttons = previewButtons(job.id, job.specRev);
+  const buttons = previewButtons(job.id, job.specRev, { stories: opts.stories === true });
   const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
 
   const pictures = result.outputs.filter((output) => output.kind !== "video");

@@ -8,6 +8,7 @@ import { jobDir } from "../src/job-files.ts";
 import { B, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { FakeUser, Sent } from "./helpers/fake-telegram.ts";
+import { apart } from "./helpers/flow.ts";
 import { clip, photo, tiny } from "./helpers/paths.ts";
 
 const draft: Draft = {
@@ -227,6 +228,7 @@ describe("a request with a clip", () => {
     await t.tg.video(t.editor, { file: clip, groupId: "g", messageId: 5 });
     t.clock.advance(t.config.albumWaitMs);
     await t.app.settled();
+    await apart(t);
     expect(last(t).text?.split("\n")[0]).toBe(
       "استلمت الطلب #1 · القالب المقترح: «خبر» · المقاسات: 9:16 و 1:1 · 3 شرائح، منها 2 فيديو",
     );

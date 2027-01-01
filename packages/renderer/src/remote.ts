@@ -168,8 +168,12 @@ export async function connectRenderer(opts: {
       });
       return inspections;
     },
-    scout: (jobDir, media, options = {}) =>
-      stream<Scouting[], ScoutProgress>("/v1/scout", { jobDir, media }, options),
+    scout: (jobDir, media, { maxSec, ...options } = {}) =>
+      stream<Scouting[], ScoutProgress>(
+        "/v1/scout",
+        { jobDir, media, ...(maxSec === undefined ? {} : { maxSec }) },
+        options,
+      ),
     sheets: async (jobDir, cells, name) =>
       (await call<{ sheets: Sheet[] }>("/v1/sheets", { jobDir, cells, name })).sheets,
     render: (jobDir, quality, { maxFileBytes, ...options } = {}) =>

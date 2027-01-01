@@ -87,7 +87,14 @@ export function registerJobActions(
         break;
       }
       case "apart":
-        done = await gathering.apart(jobId);
+        // While it gathers it is the intake's, and afterwards the engine's.
+        done = (await gathering.apart(jobId)) || (await engine.separate(jobId, by));
+        break;
+      case "story":
+        done = await engine.chooseStory(jobId, Number(arg), by);
+        break;
+      case "stories":
+        done = await engine.otherStory(jobId, by);
         break;
       case "style":
         done = await engine.askStyle(jobId, by);
@@ -170,7 +177,7 @@ export function registerJobActions(
 }
 
 /** The buttons that wait while their request is being designed. [إلغاء] and [إيقاف التصميم] do not. */
-const WAITS_FOR_DESIGN = new Set(["go", "edit", "ok", "tpl", "back", "set", "style"]);
+const WAITS_FOR_DESIGN = new Set(["go", "edit", "ok", "tpl", "back", "set", "style", "story", "stories"]);
 
 /** What a text is answered with when its job cannot take it now. */
 const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
@@ -179,6 +186,7 @@ const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {
   working: M.stillWorking,
   late: M.tooLate,
   finished: M.finished,
+  unchosen: M.chooseStoryFirst,
 };
 
 /** What this person is awaited for where they speak. In a group a wait ends after a while. */

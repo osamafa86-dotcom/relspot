@@ -1,6 +1,7 @@
 import { onTestFinished } from "vitest";
 import type { Archive } from "../../src/archive.ts";
 import type { Draft } from "../../src/claude/schemas.ts";
+import type { Drive } from "../../src/drive.ts";
 import { B } from "../../src/messages.ts";
 import { makeApp, type TestApp } from "./app.ts";
 import { FakeClaude } from "./fake-claude.ts";
@@ -57,6 +58,8 @@ export interface FlowOptions {
   archive?: Archive;
   /** The key of the speech-to-text service, for a bot that understands voice messages. */
   voiceKey?: string;
+  /** Google Drive, for a bot that has a key to it. */
+  drive?: Drive;
 }
 
 /** A request sent and worked on until the bot has nothing more to do: its card shows the proposal. */
@@ -81,7 +84,53 @@ export async function requested(opts: FlowOptions = {}): Promise<TestApp & { car
     t.clock.advance(t.config.albumWaitMs);
   }
   await t.app.settled();
+  if (opts.clip === true && pictures > 1) await apart(t);
   return { ...t, card: last(t) };
+}
+
+/** Several clips sent at once are taken for a montage: asks for a video of each instead. */
+export async function apart(t: TestApp): Promise<void> {
+  await t.tg.press(t.editor, last(t), B.apart);
+  await t.app.settled();
+}
+
+/** A montage of clips, begun by its button: what it still has in hand is not waited for. */
+export async function begunMontage(
+  opts: FlowOptions & { clips?: number; text?: string; renderer?: FakeRenderer } = {},
+): Promise<TestApp & { card: Sent }> {
+  const t = await makeApp({
+    ...(opts.env === undefined ? {} : { env: opts.env }),
+    ...(opts.voiceKey === undefined ? {} : { voiceKey: opts.voiceKey }),
+    ...(opts.drive === undefined ? {} : { drive: opts.drive }),
+    ...(opts.renderer === undefined ? {} : { renderer: opts.renderer }),
+  });
+  await t.tg.text(t.editor, "/montage");
+  for (let i = 0; i < (opts.clips ?? 2); i++) await t.tg.video(t.editor, { file: clip, seconds: 13 });
+  if (opts.text !== undefined) await t.tg.text(t.editor, opts.text);
+  t.clock.advance(t.config.albumWaitMs);
+  await t.app.settled();
+  opts.setup?.(t);
+  await t.tg.press(t.editor, last(t), B.beginMontage);
+  return { ...t, card: last(t) };
+}
+
+/** The same, worked on until its stories are offered: the card is the one they are chosen on. */
+export async function offeredStories(
+  opts: Parameters<typeof begunMontage>[0] = {},
+): Promise<TestApp & { card: Sent }> {
+  const t = await begunMontage(opts);
+  await t.app.settled();
+  return { ...t, card: last(t) };
+}
+
+/** A montage whose first story was chosen, worked on until the bot has nothing more to do. */
+export async function previewedMontage(
+  opts: Parameters<typeof begunMontage>[0] = {},
+): Promise<TestApp & { card: Sent; preview: Sent }> {
+  const t = await offeredStories(opts);
+  await t.tg.press(t.editor, t.card, B.story(1));
+  await t.app.settled();
+  return { ...t, preview: last(t) };
 }
 
 /** A request whose proposal was accepted, worked on until the bot has nothing more to do. */

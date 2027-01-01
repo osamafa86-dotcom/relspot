@@ -1,7 +1,7 @@
-import { type Cut, MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
+import { type Cut, cutSchema, MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
 import { z } from "zod";
 import type { DesignFile } from "../design-files.ts";
-import type { RawStory } from "../montage/schemas.ts";
+import { type RawStory, storyShape } from "../montage/schemas.ts";
 
 // These shapes are sent to the API as the form its answer must take. The API accepts no
 // number or length limits there and no objects with open-ended keys, so field values travel
@@ -90,6 +90,14 @@ const draftParts = {
 export const draftSchema: z.ZodType<Draft> = z.strictObject({
   outcome: z.enum(["proposal", "question"]),
   ...draftParts,
+});
+
+/** A draft as the bot keeps it: with the video and the story a montage adds to it. */
+export const keptDraftSchema: z.ZodType<Draft> = z.strictObject({
+  outcome: z.enum(["proposal", "question"]),
+  ...draftParts,
+  cut: cutSchema.optional(),
+  story: storyShape.optional(),
 });
 
 type RawEdit = Omit<Draft, "outcome"> & {

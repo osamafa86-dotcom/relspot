@@ -289,9 +289,13 @@ export class FakeRenderer implements RendererPort {
     this.#scouted.set(mediaId, found);
   }
 
+  /** The seconds of footage each scouting was held to. */
+  readonly scoutLimits: (number | undefined)[] = [];
+
   /** Like the real one: a clip in shots of about four seconds, each with a picture, and its speech as a file. */
   async scout(jobDir: string, media: MediaItem[], opts: ScoutOptions = {}): Promise<Scouting[]> {
     this.calls.push({ method: "scout", jobDir, media: media.map((m) => m.id) });
+    this.scoutLimits.push(opts.maxSec);
     if (this.#gate) await this.#waitAt(this.#gate, opts.signal);
     if (opts.signal?.aborted) throw new JobCancelledError();
     const folder = path.join(jobDir, "work", "scout");

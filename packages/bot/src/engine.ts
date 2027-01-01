@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  cutSec,
   type JobSpec,
   type MediaItem,
   OWN_TEMPLATE_ID,
@@ -24,12 +25,16 @@ import type { AppDeps } from "./app.ts";
 import { ArchiveError, archiveKeys } from "./archive.ts";
 import {
   type Card,
+  clipIds,
+  cutSummaryCard,
   deliveredCard,
   designingCard,
   failureCard,
   proposalCard,
   questionCard,
+  readingCard,
   renderingCard,
+  storiesCard,
   styleQuestion,
   summaryCard,
   templateMenu,
@@ -44,8 +49,16 @@ import type {
   TextsInput,
   UnderstandInput,
 } from "./claude/prompts.ts";
-import { type Draft, draftSchema } from "./claude/schemas.ts";
-import { finalFileName, StatusMessage, sendFinal, sendPost, sendPreview, sendStills } from "./delivery.ts";
+import { type Draft, keptDraftSchema } from "./claude/schemas.ts";
+import {
+  finalFileName,
+  StatusMessage,
+  sendFinal,
+  sendPost,
+  sendPreview,
+  sendSheets,
+  sendStills,
+} from "./delivery.ts";
 import {
   checkDesign,
   type DesignFile,
@@ -65,12 +78,17 @@ import {
   storedManifest,
 } from "./designing.ts";
 import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
+import { DriveError } from "./drive.ts";
 import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
-import { B, M } from "./messages.ts";
+import { B, M, type MontageStep } from "./messages.ts";
+import { canBeApart } from "./montage/gather.ts";
+import { MontageStage, storyChosen } from "./montage/stage.ts";
+import { CUT_ID } from "./montage/story.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
+import { Stop } from "./stop.ts";
 import type { JobFailure, JobMediaRow, JobRow, StepUsage } from "./store/store.ts";
 import {
   checkTemplateName,
@@ -141,6 +159,8 @@ interface Notes {
   design?: DesignAsk;
   /** What the designer said it made: it goes with the preview that shows it. */
   designNote?: string;
+  /** What else the next preview is sent with, as the editor reads it. */
+  remarks?: string[];
 }
 
 interface Designed {
@@ -156,15 +176,23 @@ interface Failed {
   retry: boolean;
 }
 
-/** How understanding a request ended. */
-type Outcome = ({ kind: "proposal" } & Designed) | { kind: "question"; question: string } | Failed;
+/** How understanding a request ended. A montage has stories in place of a proposal. */
+type Outcome =
+  | ({ kind: "proposal" } & Designed)
+  | { kind: "stories"; stories: Draft[] }
+  | { kind: "question"; question: string }
+  | Failed;
 
 /**
- * How an edit ended: with a new draft, with a change only the designer can make, or with
- * something to tell the editor and the draft as it was.
+ * How an edit ended: with a new draft, with the stories of a montage told anew, with a
+ * change only the designer can make, or with something to tell the editor and the draft as
+ * it was.
  */
 type Revision =
-  ({ kind: "draft" } & Designed) | { kind: "designer"; brief: string } | { kind: "note"; text: string };
+  | ({ kind: "draft"; remarks?: string[] } & Designed)
+  | { kind: "stories"; stories: Draft[] }
+  | { kind: "designer"; brief: string }
+  | { kind: "note"; text: string };
 
 /** A design that passed its check well enough to be previewed. */
 interface Attempt extends Designed {
@@ -195,6 +223,8 @@ export type Said =
   /** The finals are on their way. */
   | "late"
   | "finished"
+  /** A montage whose story is not chosen yet has no video that a look could be given to. */
+  | "unchosen"
   /** There is no such job. */
   | "none";
 
@@ -235,21 +265,6 @@ const LIMITED_NOTE = "note:limited";
 /** While a job is here, its design can still be changed in words. */
 const EDITABLE: JobState[] = ["proposed", "preview_queued", "previewing", "preview_ready"];
 
-/** A failure the work foresaw: it knows what to tell the editor and whether trying again can help. */
-class Stop extends Error {
-  code: string;
-  text: string;
-  retry: boolean;
-  stage: Stage | undefined;
-  constructor(code: string, detail: string, text: string, retry: boolean, stage?: Stage) {
-    super(detail);
-    this.code = code;
-    this.text = text;
-    this.retry = retry;
-    this.stage = stage;
-  }
-}
-
 /** What is remembered of a job that was left unfinished. */
 interface Left {
   /** How often it was found with nothing working on it. */
@@ -266,10 +281,16 @@ const REOPENABLE = FINISHED.filter((state) => MOVES[state].includes("preview_que
 /** Rests under a message of the bot's that has to be pressed or answered. */
 const WAITS_FOR_PEOPLE: readonly JobState[] = ["asking", "proposed", "preview_ready"];
 const CANCELLABLE = (Object.keys(MOVES) as JobState[]).filter((state) => MOVES[state].includes("cancelled"));
+/** Where a montage can still be made a request with a video for each clip. */
+const SEPARABLE: readonly JobState[] = ["understanding", "asking", "proposed"];
+/** The work on a montage was called off: whoever did so says what becomes of the job. */
+const DROPPED = Symbol("dropped");
 /** The stages `retry` starts a failed job again at. */
 const RETRIED: Stage[] = ["download", "understanding", "preview", "final", "delivery"];
 /** A job in one of these waits for a person, or is over: nothing of the bot's own is on its way. */
 const RESTING: JobState[] = ["collecting", "asking", "proposed", "preview_ready", ...FINISHED];
+/** Before the id of a scene, in the name the renderer gives to its text. */
+const SCENE_FIELD = "scene:";
 /** How much of a failure's own words a conversation is given. */
 const FAILURE_SHOWN = 300;
 /** The stages of the bot's own work: a job is in one only while something works on it. */
@@ -373,6 +394,9 @@ export class JobEngine {
   #archiving = new Map<number, Promise<boolean>>();
   /** The designs being made: each can be given up. */
   #designs = new Map<number, AbortController>();
+  /** The montages being read, told or changed: each can be given up. */
+  #readings = new Map<number, AbortController>();
+  #montage: MontageStage;
   /** The jobs whose design the editor stopped, until that design has ended. */
   #halted = new Set<number>();
   /** The open question for a new style, by job: its message, and the clock it waits by. */
@@ -383,6 +407,7 @@ export class JobEngine {
 
   constructor(deps: EngineDeps) {
     this.#deps = deps;
+    this.#montage = new MontageStage({ ...deps, ask: (jobId, request) => this.#ask(jobId, request) });
     this.#queue = new RenderQueue({
       slots: deps.config.queueSlots,
       store: deps.store,
@@ -530,9 +555,7 @@ export class JobEngine {
   view(job: JobRow): JobView {
     const design = this.#design(job);
     const { question } = notesOf(job);
-    const clips = new Set(
-      (design?.spec.media ?? []).filter((item) => item.kind === "video").map((item) => item.id),
-    );
+    const clips = design === undefined ? new Set<string>() : clipIds(design.spec);
     const pieces = design?.spec.pieces ?? [];
     return {
       ...(design === undefined ? {} : { template: { id: design.manifest.id, name: design.manifest.name } }),
@@ -683,13 +706,15 @@ export class JobEngine {
    * own below a preview.
    */
   async showTemplates(jobId: number): Promise<boolean> {
-    const state = this.#deps.store.getJob(jobId)?.state;
-    if (state !== "proposed" && state !== "preview_ready") return false;
+    const job = this.#deps.store.getJob(jobId);
+    if (job?.state !== "proposed" && job?.state !== "preview_ready") return false;
+    // The stories of a montage come before its template.
+    if (job.kind === "montage" && job.state === "proposed") return false;
     await this.#show(
       jobId,
       templateMenu(
         jobId,
-        this.#manifests().filter((manifest) => this.#suits(jobId, manifest)),
+        this.#manifests().filter((manifest) => this.#suits(job, manifest)),
       ),
     );
     return true;
@@ -714,17 +739,31 @@ export class JobEngine {
     return true;
   }
 
-  /** Whether the template can carry the request: what `misfit` finds nothing against. */
-  #suits(jobId: number, manifest: TemplateManifest): boolean {
-    const kinds = this.#deps.store.listMedia(jobId).map((item) => item.kind);
-    return misfit(manifest, kinds) === undefined;
+  /** What a template has to take to carry the request: its files, or the one video made of them. */
+  #kinds(job: Pick<JobRow, "id" | "kind">): MediaItem["kind"][] {
+    return job.kind === "montage" ? ["video"] : this.#deps.store.listMedia(job.id).map((item) => item.kind);
   }
 
-  /** The editor chose the template: Claude fills that one. */
+  /** Whether the template can carry the request: what `misfit` finds nothing against. */
+  #suits(job: Pick<JobRow, "id" | "kind">, manifest: TemplateManifest): boolean {
+    return misfit(manifest, this.#kinds(job)) === undefined;
+  }
+
+  /** The editor chose the template: Claude fills that one. The video of a montage is put into it as it is. */
   async chooseTemplate(jobId: number, templateId: string, by: number): Promise<boolean> {
     const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
     const chosen = this.#manifests().find((manifest) => manifest.id === templateId);
-    if (chosen === undefined || !this.#suits(jobId, chosen)) return false;
+    if (job === undefined || chosen === undefined || !this.#suits(job, chosen)) return false;
+    if (job.kind === "montage") {
+      if (job.state !== "preview_ready") return false;
+      const notes: Notes = {
+        instruction: `Put this same video into the template "${templateId}" (${chosen.name}): write that template's fields from the material, and change nothing else. Every scene, its length, the order and the sound stay as they are.`,
+        origin: "preview",
+        pinnedTemplateId: templateId,
+      };
+      return (await this.#change(job, notes, by)) === "started";
+    }
     const moved = store.moveJob(
       jobId,
       ["proposed", "preview_ready"],
@@ -742,9 +781,84 @@ export class JobEngine {
     return true;
   }
 
+  /** One of a montage's stories was chosen: the video is made from it and previewed. */
+  async chooseStory(jobId: number, no: number, by: number): Promise<boolean> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    const draft = job?.kind === "montage" ? this.#montage.stories(jobId)[no - 1] : undefined;
+    // A template the story was told in may have been deleted since.
+    if (job === undefined || draft === undefined || this.#design(job, draft) === undefined) return false;
+    const moved = store.moveJob(
+      jobId,
+      "proposed",
+      "preview_queued",
+      { actor: `user:${by}`, now: clock.now(), note: "story chosen", data: { story: no } },
+      { draft, specRev: job.specRev + 1, pending: null, designBefore: null },
+    );
+    if (!moved) return false;
+    this.#montage.chose(jobId, no);
+    await this.#movedOn(jobId);
+    await this.#enqueued(jobId, "preview");
+    return true;
+  }
+
+  /** [قصة أخرى]: a montage goes from its preview back to the stories it was offered. */
+  async otherStory(jobId: number, by: number): Promise<boolean> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job?.kind !== "montage" || this.#montage.stories(jobId).length < 2) return false;
+    const moved = store.moveJob(
+      jobId,
+      "preview_ready",
+      "proposed",
+      { actor: `user:${by}`, now: clock.now(), note: "back to the stories" },
+      { draft: null, pending: null },
+    );
+    if (!moved) return false;
+    this.#montage.setAside(job);
+    await this.#movedOn(jobId);
+    await this.#disarmPreviews(jobId);
+    const card = this.#proposal(job);
+    if (card !== undefined) await this.#show(jobId, card);
+    return true;
+  }
+
+  /**
+   * [كل مقطع وحده]: what was sent for a montage becomes a request with a video for each
+   * clip, and is understood as one. What was under way for the montage is given up.
+   */
+  async separate(jobId: number, by: number): Promise<boolean> {
+    const { store, clock, track } = this.#deps;
+    const job = store.getJob(jobId);
+    if (job === undefined || !SEPARABLE.includes(job.state) || !canBeApart(store, job)) return false;
+    this.#readings.get(jobId)?.abort();
+    track(
+      this.exclusive(jobId, async () => {
+        const now = store.getJob(jobId);
+        if (now?.kind !== "montage" || !SEPARABLE.includes(now.state)) return;
+        const pinned = this.#pinned(now);
+        const patch = {
+          kind: "post" as const,
+          draft: null,
+          pending: pinned === undefined ? null : { pinnedTemplateId: pinned },
+        };
+        const event = { actor: `user:${by}`, now: clock.now(), note: "a video for each clip" };
+        if (now.state === "understanding") store.patchJob(jobId, patch, clock.now());
+        else if (!store.moveJob(jobId, now.state, "understanding", event, patch)) return;
+        store.clearAwaiting(jobId);
+        await this.#show(jobId, { text: M.receiptWorking(jobId) }).catch((error: unknown) =>
+          this.#deps.log.warn("a card could not be updated", { jobId, error }),
+        );
+        await this.#understand(jobId);
+      }),
+    );
+    return true;
+  }
+
   /** [تنفيذ]: the proposal is accepted, and its preview takes a place in the queue. */
   async go(jobId: number, by: number): Promise<boolean> {
     const { store, clock } = this.#deps;
+    if (this.#unchosen(store.getJob(jobId))) return false;
     if (!store.moveJob(jobId, "proposed", "preview_queued", { actor: `user:${by}`, now: clock.now() })) {
       return false;
     }
@@ -821,7 +935,7 @@ export class JobEngine {
     if (job === undefined || !REOPENABLE.includes(job.state) || !this.#served(job)) return "not_finished";
     if (this.#design(job) === undefined) {
       // A design made in a template that was deleted since has nothing to be drawn with.
-      const templateId = draftSchema.safeParse(job.draft).data?.templateId;
+      const templateId = keptDraftSchema.safeParse(job.draft).data?.templateId;
       const known = this.#manifests(job).some((manifest) => manifest.id === templateId);
       return typeof templateId === "string" && !known ? "template_gone" : "not_finished";
     }
@@ -1065,7 +1179,7 @@ export class JobEngine {
   async askStyle(jobId: number, by?: number): Promise<boolean> {
     const { store, clock, config } = this.#deps;
     const job = store.getJob(jobId);
-    if (job === undefined || !EDITABLE.includes(job.state)) return false;
+    if (job === undefined || !EDITABLE.includes(job.state) || this.#unchosen(job)) return false;
     // Asked again: the earlier question goes, and the wait starts over.
     await this.#closeStyleAsk(jobId, "taken back");
     const asked = by ?? job.ownerId;
@@ -1152,7 +1266,7 @@ export class JobEngine {
    */
   #unsavedStyle(job: JobRow): StoredFile[] | undefined {
     const { store } = this.#deps;
-    if (draftSchema.safeParse(job.draft).data?.templateId !== OWN_TEMPLATE_ID) return undefined;
+    if (keptDraftSchema.safeParse(job.draft).data?.templateId !== OWN_TEMPLATE_ID) return undefined;
     const own = store.ownTemplate(job.id);
     if (own === undefined) return undefined;
     const files = JSON.stringify(own);
@@ -1245,14 +1359,25 @@ export class JobEngine {
 
   /** Applies a change the editor asked for in words, wherever the job can still take one. */
   async requestEdit(jobId: number, words: string, by: number): Promise<Said> {
-    const { store, clock } = this.#deps;
+    const { store } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined) return "none";
     const taking = this.#taking(job.state);
     if ("said" in taking) return taking.said;
-    const { origin } = taking;
-    const notes: Notes = { instruction: words.trim(), origin };
-    const event = { actor: `user:${by}`, now: clock.now(), note: "edit", data: { origin } };
+    const notes: Notes = { instruction: words.trim(), origin: taking.origin };
+    if (this.#unchosen(job)) {
+      // The stories are told anew in the style they were told in.
+      const { pinnedTemplateId } = notesOf(job);
+      if (pinnedTemplateId !== undefined) notes.pinnedTemplateId = pinnedTemplateId;
+    }
+    return this.#change(job, notes, by);
+  }
+
+  /** Begins a change of the job's design. */
+  async #change(job: JobRow, notes: Notes, by: number): Promise<"started" | "busy"> {
+    const { store, clock } = this.#deps;
+    const jobId = job.id;
+    const event = { actor: `user:${by}`, now: clock.now(), note: "edit", data: { origin: notes.origin } };
     // Someone else moved the job in this very moment: an edit, most likely.
     if (!store.moveJob(jobId, job.state, "editing", event, { pending: notes })) return "busy";
     // A preview of the draft as it was is of no use any more.
@@ -1265,6 +1390,11 @@ export class JobEngine {
       this.#deps.track(this.exclusive(jobId, () => this.#edit(jobId)));
     }
     return "started";
+  }
+
+  /** A montage that has no video yet: its stories wait for the choice. */
+  #unchosen(job: JobRow | undefined): boolean {
+    return job?.kind === "montage" && keptDraftSchema.safeParse(job.draft).data?.cut === undefined;
   }
 
   /** Where a change finds the job, or why the job cannot take one now. */
@@ -1304,6 +1434,7 @@ export class JobEngine {
     if (job === undefined) return "none";
     const taking = this.#taking(job.state);
     if ("said" in taking) return taking.said;
+    if (this.#unchosen(job)) return "unchosen";
     const { origin } = taking;
     const words = asked.words.trim();
     // Neither a word nor a picture: there is nothing to design from.
@@ -1349,6 +1480,7 @@ export class JobEngine {
     if (job === undefined) return "none";
     const taking = this.#taking(job.state);
     if ("said" in taking) return taking.said;
+    if (this.#unchosen(job)) return "unchosen";
     const input = path.join(jobDir(config.dataDir, jobId), "input");
     const name = inputName(REFERENCE_ID, sent.mime, sent.fileName);
     // Fetched beside the one in use: a picture that cannot be read replaces nothing.
@@ -1388,6 +1520,7 @@ export class JobEngine {
   #letGo(jobId: number): void {
     this.#queue.abort(jobId);
     this.#designs.get(jobId)?.abort();
+    this.#readings.get(jobId)?.abort();
     this.#saidToWait.delete(jobId);
     this.#texts.delete(jobId);
     this.#deps.store.clearAwaiting(jobId);
@@ -1466,7 +1599,7 @@ export class JobEngine {
       case "download":
       case "understanding":
         if (!store.moveJob(jobId, "failed", "understanding", event, { failure: null })) return false;
-        await this.#show(jobId, { text: `${lead}${M.receiptWorking(jobId)}` });
+        await this.#show(jobId, this.#workingCard(job, lead));
         this.#deps.track(this.begin(jobId));
         return true;
       case "preview":
@@ -1513,13 +1646,15 @@ export class JobEngine {
 
   /**
    * No render is started any more. What runs goes on to its end, except a design in the
-   * making; what was left unfinished waits for the next start.
+   * making and the reading of a montage; what was left unfinished waits for the next start.
    */
   stop(): void {
     this.#stopped = true;
     this.#queue.stop();
     // A design takes minutes: it is given up, and made again from its start by the next run.
     for (const design of this.#designs.values()) design.abort();
+    // So does the reading of a montage, and it goes on from what is kept of it.
+    for (const reading of this.#readings.values()) reading.abort();
     for (const entry of this.#left.values()) entry.cancel?.();
     this.#left.clear();
   }
@@ -1695,6 +1830,11 @@ export class JobEngine {
   async #understand(jobId: number): Promise<void> {
     const job = this.#deps.store.getJob(jobId);
     if (job?.state !== "understanding") return;
+    if (job.kind === "montage") {
+      const told = await this.#tellStories(job);
+      if (told !== DROPPED) await this.#conclude(jobId, told);
+      return;
+    }
     let stage: Stage = "download";
     let outcome: Outcome;
     try {
@@ -1707,6 +1847,84 @@ export class JobEngine {
       outcome = this.#failed(job, stage, error);
     }
     await this.#conclude(jobId, outcome);
+  }
+
+  /**
+   * Work on a montage that takes minutes and can be given up at any moment: by a
+   * cancellation, by a choice that makes it pointless, or by the bot's stop. DROPPED then:
+   * whoever gave it up says what becomes of the job.
+   */
+  async #reading<T>(jobId: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | typeof DROPPED> {
+    if (this.#stopped) return DROPPED;
+    const abort = new AbortController();
+    this.#readings.set(jobId, abort);
+    try {
+      const done = await work(abort.signal);
+      return abort.signal.aborted ? DROPPED : done;
+    } catch (error) {
+      if (abort.signal.aborted) return DROPPED;
+      throw error;
+    } finally {
+      if (this.#readings.get(jobId) === abort) this.#readings.delete(jobId);
+    }
+  }
+
+  /** Reads what came for a montage and has its stories told, and shows on its card how far that is. */
+  #tellStories(job: JobRow): Promise<Outcome | typeof DROPPED> {
+    const { store, clock, api, log } = this.#deps;
+    return this.#reading(job.id, async (signal) => {
+      const { buttons } = this.#workingCard(job);
+      const status = new StatusMessage(
+        api,
+        store,
+        clock,
+        { ...job, statusMessageId: store.getJob(job.id)?.receiptMessageId ?? null },
+        {
+          onlyEdit: true,
+          ...(buttons === undefined ? {} : { buttons }),
+          onError: (error) => log.warn("the status could not be updated", { jobId: job.id, error }),
+        },
+      );
+      // Whoever gives the work up writes on the card: nothing late may cover that.
+      signal.addEventListener("abort", () => void status.stop(), { once: true });
+      let stage: Stage = "download";
+      const onStep = (at: MontageStep): void => {
+        stage = at.step === "fetching" ? "download" : "understanding";
+        void status.set(M.montageStep(job.id, at));
+      };
+      try {
+        this.#pinGroupStyle(job);
+        const footage = await this.#montage.read(job, { signal, onStep });
+        onStep({ step: "telling" });
+        const pinned = this.#pinned(job);
+        const exchange = this.#exchange(job.id);
+        return await this.#montage.tell(job, footage, {
+          templates: this.#videoTemplates(),
+          ...(pinned === undefined ? {} : { pinnedTemplateId: pinned }),
+          ...(exchange === undefined ? {} : { exchange }),
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return this.#failed(job, stage, error);
+      } finally {
+        await status.stop();
+      }
+    });
+  }
+
+  /** The templates the video of a montage can be put into; with a job, its own too, when it has one. */
+  #videoTemplates(job?: JobRow): TemplateManifest[] {
+    return this.#manifests(job).filter((manifest) => misfit(manifest, ["video"]) === undefined);
+  }
+
+  /** The template a request has to be made in: the one that was chosen for it, or its group's. */
+  #pinned(job: JobRow): string | undefined {
+    const { pinnedTemplateId } = notesOf(job);
+    if (pinnedTemplateId !== undefined || !isGroup(job.chatId)) return pinnedTemplateId;
+    const style = this.#deps.store.groupOf(job)?.templateId;
+    const manifest = this.#manifests().find((candidate) => candidate.id === style);
+    return manifest !== undefined && this.#suits(job, manifest) ? manifest.id : undefined;
   }
 
   /**
@@ -1732,10 +1950,7 @@ export class JobEngine {
         "understanding",
       );
     }
-    const wrong = misfit(
-      style,
-      store.listMedia(job.id).map((item) => item.kind),
-    );
+    const wrong = misfit(style, this.#kinds(job));
     if (wrong !== undefined) {
       throw new Stop(
         "style_misfit",
@@ -1928,6 +2143,9 @@ export class JobEngine {
     if (error instanceof Stop) {
       ({ code, text, retry } = error);
       stage = error.stage ?? stage;
+    } else if (error instanceof DriveError) {
+      code = error.code;
+      text = M.failed.drive(job.id);
     } else if (error instanceof DownloadError) {
       code = error.code;
       if (error.code === "too_big") {
@@ -1937,7 +2155,8 @@ export class JobEngine {
     } else if (error instanceof ClaudeError) {
       code = error.code;
       if (error.code === "refused") {
-        text = M.claudeRefused(job.id, error.by ?? this.#deps.config.aiName);
+        const by = error.by ?? this.#deps.config.aiName;
+        text = (job.kind === "montage" ? M.montageRefused : M.claudeRefused)(job.id, by);
         retry = false;
       } else if (error.code !== "bad_output") {
         text = M.claudeUnavailable(job.id, error.by ?? this.#deps.config.aiName);
@@ -1984,6 +2203,10 @@ export class JobEngine {
         );
         break;
       }
+      case "stories":
+        await this.#measure(jobId);
+        moved = await this.#offer(job, outcome.stories);
+        break;
       case "question": {
         await this.#show(jobId, questionCard(jobId, outcome.question, isGroup(job.chatId)));
         moved = store.moveJob(
@@ -2002,6 +2225,74 @@ export class JobEngine {
     }
     // The job went elsewhere while its card was being drawn: the card must say where it is.
     if (!moved) await this.#redraw(jobId);
+  }
+
+  /**
+   * Puts a montage's stories before the chat to choose from, with its numbered shots above
+   * them; a story that is alone goes to its preview at once. False when the job went
+   * elsewhere meanwhile.
+   */
+  async #offer(job: JobRow, stories: Draft[]): Promise<boolean> {
+    const { store, clock } = this.#deps;
+    /** Nothing is awaited between this look at the job and its move. */
+    const here = (): boolean => store.getJob(job.id)?.state === job.state;
+    if (!here()) return false;
+    this.#montage.offer(job.id, stories);
+    const event = { actor: "bot", now: clock.now(), data: { stories: stories.length } };
+    const [only] = stories;
+    if (stories.length === 1 && only !== undefined) {
+      // No card of stories is shown: what it would say of the material goes with the preview.
+      const remarks = this.#montage.offerOf(job)?.remarks ?? [];
+      const moved = store.moveJob(job.id, job.state, "preview_queued", event, {
+        draft: only,
+        specRev: job.specRev + 1,
+        pending: remarks.length === 0 ? null : { remarks },
+        failure: null,
+      });
+      if (!moved) return false;
+      this.#montage.chose(job.id, 1);
+      await this.#enqueued(job.id, "preview");
+      return true;
+    }
+    await this.#showShots(job);
+    if (!here()) return false;
+    const card = this.#proposal(job);
+    if (card === undefined) throw new Error("the stories of a montage are gone");
+    await this.#show(job.id, card);
+    const pinned = this.#pinned(job);
+    return (
+      here() &&
+      store.moveJob(job.id, job.state, "proposed", event, {
+        draft: null,
+        pending: pinned === undefined ? null : { pinnedTemplateId: pinned },
+        failure: null,
+      })
+    );
+  }
+
+  /**
+   * Sends the pictures of a montage's numbered shots, once. The job's card then goes into a
+   * new message, below them. Without the pictures the stories are still worth choosing from.
+   */
+  async #showShots(job: JobRow): Promise<void> {
+    const { store, clock, api, config, log } = this.#deps;
+    try {
+      const files = await this.#montage.sheets(job);
+      if (files.length === 0) return;
+      const ids = await sendSheets(api, job, files, jobDir(config.dataDir, job.id));
+      const now = store.getJob(job.id);
+      if (now?.state !== job.state) {
+        await this.#retract(job, ids);
+        return;
+      }
+      this.#montage.sheetsShown(job.id);
+      for (const id of ids) store.linkMessage(job.chatId, id, job.id, "status", job.specRev);
+      if (now.receiptMessageId === null) return;
+      store.patchJob(job.id, { receiptMessageId: null }, clock.now());
+      await api.deleteMessage(job.chatId, now.receiptMessageId);
+    } catch (error) {
+      log.warn("the shots of a montage could not be shown", { jobId: job.id, error });
+    }
   }
 
   /** Tells the editor what went wrong, then records it on the job. */
@@ -2230,10 +2521,12 @@ export class JobEngine {
    */
   #tooLong(job: JobRow, failures: RenderFailure[]): Failed | undefined {
     const clips = new Set(
-      this.#deps.store
-        .listMedia(job.id)
-        .filter((media) => media.kind === "video")
-        .map((media) => media.mediaId),
+      job.kind === "montage"
+        ? [CUT_ID]
+        : this.#deps.store
+            .listMedia(job.id)
+            .filter((media) => media.kind === "video")
+            .map((media) => media.mediaId),
     );
     const refused = failures.filter((failure) => {
       const details = failure.details as { mediaId?: unknown; code?: unknown } | undefined;
@@ -2250,14 +2543,12 @@ export class JobEngine {
     const lengths = refused
       .map((failure) => (failure.details as { maxSec?: unknown }).maxSec)
       .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    const { limitMb } = this.#sendable();
+    const maxSec = lengths.length > 0 ? Math.min(...lengths) : undefined;
     return {
       kind: "failed",
       failure: { stage: "preview", code: "too_large", detail: found.message },
-      text: M.clipTooLong(
-        job.id,
-        this.#sendable().limitMb,
-        lengths.length > 0 ? Math.min(...lengths) : undefined,
-      ),
+      text: job.kind === "montage" ? M.cutTooLong(limitMb, maxSec) : M.clipTooLong(job.id, limitMb, maxSec),
       retry: false,
     };
   }
@@ -2281,15 +2572,17 @@ export class JobEngine {
       : store.listMedia(job.id).some((media) => !media.sentAsFile)
         ? "photo"
         : "file";
-    const { shortening, designNote } = notesOf(job);
+    const { shortening, designNote, remarks = [] } = notesOf(job);
     const said = [
       ...(designNote === undefined ? [] : [M.designNote(designNote)]),
+      ...remarks,
       ...(shortening === undefined ? [] : [M.shortened]),
     ];
     const ids = await sendPreview(api, job, result, {
       dir: jobDir(config.dataDir, job.id),
       lowRes,
       shown: stills.length > 0,
+      stories: job.kind === "montage" && this.#montage.stories(job.id).length > 1,
       ...(said.length === 0 ? {} : { note: said.join("\n") }),
     });
     // Nothing is awaited between this look at the job and its move: it cannot leave in between.
@@ -2331,14 +2624,24 @@ export class JobEngine {
   /** The render gave no preview: shorten the text, send the job back to its proposal, or fail it. */
   async #previewFailed(job: JobRow, failures: RenderFailure[]): Promise<void> {
     const { store, clock, config, log } = this.#deps;
-    const manifest = this.#design(job)?.manifest;
-    const label = (field: string | undefined): string =>
-      manifest?.fields.find((def) => def.key === field)?.label ?? "النص";
+    const { manifest, draft } = this.#design(job) ?? {};
+    /** The place of a scene among the others, counted from one, when the field is a scene's text. */
+    const sceneOf = (field: string | undefined): number =>
+      field?.startsWith(SCENE_FIELD) === true
+        ? (draft?.cut?.scenes ?? []).findIndex(({ id }) => id === field.slice(SCENE_FIELD.length)) + 1
+        : 0;
+    const label = (field: string | undefined): string => {
+      const scene = sceneOf(field);
+      if (scene > 0) return M.sceneText(scene);
+      return manifest?.fields.find((def) => def.key === field)?.label ?? "النص";
+    };
     log.warn("a preview could not be rendered", { jobId: job.id, failures });
 
     const tooLong = this.#tooLong(job, failures);
     if (tooLong !== undefined) {
-      await this.#fail(job.id, "previewing", tooLong);
+      // A shorter story can be asked for; a clip that was sent can only be sent again.
+      if (job.kind === "montage") await this.#backToProposal(job.id, "previewing", tooLong.text);
+      else await this.#fail(job.id, "previewing", tooLong);
       return;
     }
     const glyphs = failures.find((failure) => failure.code === "missing_glyphs");
@@ -2357,7 +2660,7 @@ export class JobEngine {
       });
       return;
     }
-    const { shortening: earlier, designNote } = notesOf(job);
+    const { shortening: earlier, designNote, remarks } = notesOf(job);
     if (glyphs !== undefined) {
       // No shorter text draws a character the fonts lack: the editor has to change the words.
       const [issue] = (Array.isArray(glyphs.details) ? glyphs.details : []) as {
@@ -2371,7 +2674,7 @@ export class JobEngine {
     if (worst === undefined || tight === undefined) return;
 
     const round = (earlier?.round ?? 0) + 1;
-    const original = earlier?.original ?? draftSchema.safeParse(job.draft).data;
+    const original = earlier?.original ?? keptDraftSchema.safeParse(job.draft).data;
     const tightest = { label: earlier?.label ?? label(worst.field), size: earlier?.size ?? worst.size ?? "" };
     if (round > config.fitAttempts || original === undefined) {
       await this.#backToProposal(
@@ -2384,8 +2687,9 @@ export class JobEngine {
     }
     const several = new Set(tight.map((box) => box.pieceId)).size > 1;
     const lines = tight.map((box) => {
+      const scene = sceneOf(box.field);
       const where = [
-        `field "${box.field}" (${label(box.field)})`,
+        scene > 0 ? `the text of scene ${scene}` : `field "${box.field}" (${label(box.field)})`,
         ...(several ? [`piece ${box.pieceId}`] : []),
         ...(box.size === undefined ? [] : [`size ${box.size}`]),
       ].join(", ");
@@ -2401,6 +2705,7 @@ export class JobEngine {
       origin: "shorten",
       shortening: { round, original, ...tightest },
       ...(designNote === undefined ? {} : { designNote }),
+      ...(remarks === undefined ? {} : { remarks }),
     };
     // The edit runs as work of its own: the render slot is free for others meanwhile.
     const moved = store.moveJob(
@@ -2437,7 +2742,9 @@ export class JobEngine {
       return;
     }
     if (changes) await writeJobSpec(jobDir(config.dataDir, jobId), design.spec);
-    await this.#show(jobId, withNote(note, proposalCard(jobId, design.draft, design.spec, design.manifest)));
+    const stories = job.kind === "montage" ? this.#proposal(job) : undefined;
+    const card = stories ?? proposalCard(jobId, design.draft, design.spec, design.manifest);
+    await this.#show(jobId, withNote(note, card));
     const moved = store.moveJob(
       jobId,
       from,
@@ -2492,7 +2799,11 @@ export class JobEngine {
     const notes = notesOf(job);
     let revision: Revision;
     try {
-      revision = await this.#revise(job, notes);
+      if (job.kind === "montage") {
+        const changed = await this.#reading(jobId, (signal) => this.#recut(job, notes, signal));
+        if (changed === DROPPED) return;
+        revision = changed;
+      } else revision = await this.#revise(job, notes);
     } catch (error) {
       // An edit that cannot be made leaves the design as it was: the job does not fail over it.
       const code = error instanceof ClaudeError ? error.code : "internal";
@@ -2512,7 +2823,7 @@ export class JobEngine {
   /** Asks Claude to apply the change, and once more with what was wrong when the templates refuse the result. */
   async #revise(job: JobRow, notes: Notes): Promise<Revision> {
     const { claude, config, log } = this.#deps;
-    const current = draftSchema.parse(job.draft);
+    const current = keptDraftSchema.parse(job.draft);
     const media = await this.#download(job);
     const briefs = await this.#inspect(job, media);
     // The job's own template is one of those its text can be put into.
@@ -2551,6 +2862,68 @@ export class JobEngine {
     }
     log.warn("an edited draft was refused twice", { jobId: job.id, problems });
     return { kind: "note", text: M.failed.edit(job.id) };
+  }
+
+  /**
+   * What words do to a montage: they change its video, choose one of its stories, or have
+   * the stories told anew while none is chosen.
+   */
+  async #recut(job: JobRow, notes: Notes, signal: AbortSignal): Promise<Revision> {
+    const { instruction = "", origin, pinnedTemplateId } = notes;
+    const pinned = pinnedTemplateId === undefined ? {} : { pinnedTemplateId };
+    const unchosen = this.#unchosen(job);
+    // The program asks for a shorter text, or for another template: then the words are its own.
+    const own = !unchosen && (origin === "shorten" || pinnedTemplateId !== undefined);
+    const stories = this.#montage.stories(job.id);
+    const no = own ? undefined : storyChosen(instruction, stories.length, !unchosen);
+    if (no !== undefined) {
+      if (origin === "preview") this.#montage.setAside(job);
+      const design = this.#design(job, this.#montage.stories(job.id)[no - 1]);
+      if (design !== undefined) {
+        this.#montage.chose(job.id, no);
+        return { kind: "draft", ...design };
+      }
+    }
+    if (unchosen) {
+      const footage = await this.#montage.read(job, { signal });
+      const told = await this.#montage.tell(job, footage, {
+        templates: this.#videoTemplates(),
+        ...pinned,
+        words: instruction,
+        signal,
+      });
+      return told.kind === "stories" ? told : { kind: "note", text: M.editQuestion(job.id, told.question) };
+    }
+    const changed = await this.#montage.recut(job, {
+      templates: this.#videoTemplates(job),
+      ...pinned,
+      instruction,
+      own,
+      // Only a preview the editor has seen says anything about what they mean.
+      previews: origin === "preview" ? await this.#previewPictures(job) : [],
+      signal,
+    });
+    const failed: Revision = { kind: "note", text: M.failed.edit(job.id) };
+    switch (changed.kind) {
+      case "unchanged":
+        return { kind: "note", text: M.editNoChange(job.id) };
+      case "question":
+        return own ? failed : { kind: "note", text: M.editQuestion(job.id, changed.question) };
+      case "designer":
+        return own ? failed : changed;
+      case "refused":
+        return failed;
+      case "draft": {
+        const design = this.#design(job, changed.draft);
+        if (design === undefined) return failed;
+        const note = changed.note.trim();
+        const remarks = [
+          ...(own || note === "" ? [] : [M.designNote(note)]),
+          ...(changed.partly ? [M.recutPartly] : []),
+        ];
+        return { kind: "draft", ...design, ...(remarks.length === 0 ? {} : { remarks }) };
+      }
+    }
   }
 
   /** The pictures of the preview the editor last saw, as Claude is shown them. */
@@ -2607,23 +2980,29 @@ export class JobEngine {
       return;
     }
 
+    if (revision.kind === "stories") {
+      if (!(await this.#offer(job, revision.stories))) await this.#redraw(jobId);
+      return;
+    }
+
     if (revision.kind === "draft") {
       const patch = { draft: revision.draft, specRev: job.specRev + 1 };
       await writeJobSpec(jobDir(config.dataDir, jobId), revision.spec);
-      if (origin === "proposal" && !isGroup(job.chatId)) {
+      // A montage is changed in the video itself, and that is what is shown.
+      if (origin === "proposal" && !isGroup(job.chatId) && job.kind !== "montage") {
         await this.#show(jobId, proposalCard(jobId, revision.draft, revision.spec, revision.manifest));
         const moved = store.moveJob(jobId, "editing", "proposed", event, { ...patch, pending: null });
         if (!moved) await this.#redraw(jobId);
         return;
       }
       // While text is being shortened, the next render says whether this round was enough.
-      const pending =
-        notes.shortening === undefined
-          ? null
-          : {
-              shortening: notes.shortening,
-              ...(notes.designNote === undefined ? {} : { designNote: notes.designNote }),
-            };
+      const remarks = [...(notes.remarks ?? []), ...(revision.remarks ?? [])];
+      const carried: Notes = {
+        ...(notes.shortening === undefined ? {} : { shortening: notes.shortening }),
+        ...(notes.designNote === undefined ? {} : { designNote: notes.designNote }),
+        ...(remarks.length === 0 ? {} : { remarks }),
+      };
+      const pending = Object.keys(carried).length === 0 ? null : carried;
       if (store.moveJob(jobId, "editing", "preview_queued", event, { ...patch, pending })) {
         await this.#enqueued(jobId, "preview");
       }
@@ -2717,14 +3096,17 @@ export class JobEngine {
     // What an attempt the last run was cut off in left in the job's folder goes first.
     await this.#restoreDesign(job);
     const ask = notes.design;
-    const current = draftSchema.safeParse(job.draft).data;
+    const current = keptDraftSchema.safeParse(job.draft).data;
     if (ask === undefined || current === undefined) {
       return { kind: "note", text: M.designFailed(job.id, ask?.kind ?? "change") };
     }
 
     const basics = await this.#designerBasics();
-    const media = await this.#download(job);
-    const briefs = await this.#inspect(job, media);
+    const media = current.cut === undefined ? await this.#download(job) : await this.#cutMedia(job);
+    const briefs =
+      current.cut === undefined
+        ? await this.#inspect(job, media)
+        : await this.#cutBrief(job, current.cut, media);
     const base = await this.#designBase(job, current, basics);
     const reference =
       ask.reference === undefined ? undefined : await this.#referencePicture(job, ask.reference);
@@ -2803,6 +3185,32 @@ export class JobEngine {
     return { kind: "design", ...kept };
   }
 
+  /** The files of a montage, each in its place in the job's folder. */
+  async #cutMedia(job: JobRow): Promise<{ rows: JobMediaRow[]; items: MediaItem[] }> {
+    const { items } = await this.#montage.fetch(job);
+    return { rows: this.#deps.store.listMedia(job.id), items };
+  }
+
+  /** The video of a montage as the designer is told of it: one clip, which looks like its first scene. */
+  async #cutBrief(
+    job: JobRow,
+    cut: NonNullable<Draft["cut"]>,
+    media: { rows: JobMediaRow[]; items: MediaItem[] },
+  ): Promise<MediaBrief[]> {
+    const first = cut.scenes[0]?.mediaId;
+    const briefs = await this.#inspect(job, {
+      rows: media.rows.filter((row) => row.mediaId === first),
+      items: media.items.filter((item) => item.id === first),
+    });
+    return briefs.map((brief) => ({
+      ...brief,
+      id: cut.id,
+      kind: "video",
+      durationSec: cutSec(cut),
+      hasAudio: true,
+    }));
+  }
+
   /**
    * Checks one design as the designer wrote it, and draws it in every size with the
    * request's text and pictures. Gives what the designer is told of it, the pictures that
@@ -2830,6 +3238,12 @@ export class JobEngine {
     if (lacking.length > 0) {
       problems.push(
         `template.json: "sizes" lacks ${lacking.join(", ")}. The request is made in ${about.sizes.join(", ")}, and the design must hold in each of them`,
+      );
+    }
+    const sceneTexts = about.current.cut?.scenes.filter((scene) => scene.text !== undefined).length ?? 0;
+    if (sceneTexts > 0 && manifest.sceneTexts === undefined) {
+      problems.push(
+        `template.json: "sceneTexts" is missing. ${sceneTexts} scenes of the video carry a text of their own, and the design has to draw them as the contract says`,
       );
     }
     // A way of fitting a picture that the design's slot does not offer is left to the design.
@@ -3051,7 +3465,7 @@ export class JobEngine {
   async #undoDesign(job: JobRow): Promise<boolean> {
     const { store, clock, log } = this.#deps;
     const before = store.designBefore(job.id);
-    const draft = before === undefined ? undefined : draftSchema.safeParse(before.draft).data;
+    const draft = before === undefined ? undefined : keptDraftSchema.safeParse(before.draft).data;
     if (before === undefined || draft === undefined) return false;
     log.warn("a design could not be previewed and was given up", { jobId: job.id });
     const text = M.designFailed(job.id, before.kind === "style" ? "style" : "change");
@@ -3131,6 +3545,11 @@ export class JobEngine {
       log.warn("the finals could not be rendered", { jobId: job.id, failures: result.failures });
       const tooLong = this.#tooLong(job, result.failures);
       if (tooLong !== undefined) {
+        if (job.kind === "montage") {
+          // Its posts are written anew when the next preview is approved.
+          await this.#backToProposal(job.id, "rendering_final", tooLong.text);
+          return;
+        }
         await this.#fail(job.id, "rendering_final", {
           ...tooLong,
           failure: { ...tooLong.failure, stage: "final" },
@@ -3247,7 +3666,9 @@ export class JobEngine {
   /** Asks Claude for the texts, and once more with what was wrong: a platform left out, a text over its limit. */
   async #composeTexts(job: JobRow): Promise<Texts> {
     const { claude, config, voice } = this.#deps;
-    const input: TextsInput = { editorText: job.editorText, voice, platforms: config.platforms };
+    // The posts of a montage are written from what its video shows and says.
+    const editorText = job.kind === "montage" ? this.#montage.words(job) : job.editorText;
+    const input: TextsInput = { editorText, voice, platforms: config.platforms };
     let byPlatform = new Map<string, string>();
     let problems: string[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -3353,7 +3774,7 @@ export class JobEngine {
   /** The stored draft (or this one) with the job it describes. Nothing when it no longer fits the templates. */
   #design(job: JobRow, other?: Draft): Designed | undefined {
     const { store, config } = this.#deps;
-    const draft = other ?? draftSchema.safeParse(job.draft).data;
+    const draft = other ?? keptDraftSchema.safeParse(job.draft).data;
     if (draft === undefined) return undefined;
     const catalog = new Map(this.#manifests(job).map((manifest) => [manifest.id, manifest]));
     const manifest = draft.templateId === null ? undefined : catalog.get(draft.templateId);
@@ -3367,17 +3788,24 @@ export class JobEngine {
   #designCard(job: JobRow, as: "proposal" | "summary"): Card | undefined {
     const design = this.#design(job);
     if (design === undefined) return undefined;
-    return (as === "proposal" ? proposalCard : summaryCard)(
-      job.id,
-      design.draft,
-      design.spec,
-      design.manifest,
-    );
+    const { draft, spec, manifest } = design;
+    if (as === "proposal") return proposalCard(job.id, draft, spec, manifest);
+    return draft.cut === undefined
+      ? summaryCard(job.id, draft, spec, manifest)
+      : cutSummaryCard(job.id, draft, spec, manifest, this.#montage.scenes(job.id, draft));
   }
 
-  /** The proposal as the stored draft gives it. */
+  /** The proposal as the stored draft gives it; of a montage, the stories it offers. */
   #proposal(job: JobRow): Card | undefined {
-    return this.#designCard(job, "proposal");
+    if (job.kind !== "montage") return this.#designCard(job, "proposal");
+    const offer = this.#montage.offerOf(job);
+    return offer === undefined ? undefined : storiesCard(offer, canBeApart(this.#deps.store, job));
+  }
+
+  /** Says that the job is being worked on. Only the reading of a montage is long enough to be given up by a button. */
+  #workingCard(job: JobRow, lead = ""): Card {
+    const text = `${lead}${M.receiptWorking(job.id)}`;
+    return job.kind === "montage" ? readingCard(job.id, text, canBeApart(this.#deps.store, job)) : { text };
   }
 
   /** A fresh message that says the job is being worked on. It becomes the job's card. */
@@ -3387,13 +3815,14 @@ export class JobEngine {
     if (job === undefined) return;
     if (job.receiptMessageId !== null) {
       // The card a montage was gathered under is its card from here on.
-      await this.#show(jobId, { text: M.receiptWorking(jobId) }).catch((error: unknown) =>
+      await this.#show(jobId, this.#workingCard(job)).catch((error: unknown) =>
         log.warn("a card could not be updated", { jobId, error }),
       );
       return;
     }
     try {
-      const sent = await this.#tell(job, M.receiptWorking(jobId));
+      const { text, buttons } = this.#workingCard(job);
+      const sent = await this.#tell(job, text, buttons === undefined ? {} : { reply_markup: buttons });
       store.patchJob(jobId, { receiptMessageId: sent.message_id }, clock.now());
       store.linkMessage(job.chatId, sent.message_id, jobId, "receipt", job.specRev);
     } catch (error) {

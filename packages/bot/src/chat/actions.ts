@@ -220,6 +220,8 @@ async function carryOut(
         return `Request #${job.id} is over. ${stands(job.id)}${
           engine.reopenable(now) ? " It can be opened again with `reopen`, and changed then." : ""
         }`;
+      case "unchosen":
+        return `Request #${job.id} is a montage, and none of its stories has been chosen yet: there is no video a look could be given to. ${stands(job.id)}`;
       default:
         return `Nothing was done for request #${job.id}. ${stands(job.id)}`;
     }

@@ -1,7 +1,7 @@
 import { OWN_TEMPLATE_ID } from "@relspot/core";
 import { type Api, type Bot, type Context, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
 import type { AppDeps } from "./app.ts";
-import { draftSchema } from "./claude/schemas.ts";
+import { keptDraftSchema } from "./claude/schemas.ts";
 import type { JobEngine } from "./engine.ts";
 import { memberName, placeName } from "./groups.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED } from "./job-states.ts";
@@ -189,7 +189,7 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
     }
     const names = new Map(renderer.templates().map((t) => [t.manifest.id, t.manifest.name]));
     const templateOf = (job: JobRow): string | undefined => {
-      const id = draftSchema.safeParse(job.draft).data?.templateId;
+      const id = keptDraftSchema.safeParse(job.draft).data?.templateId;
       if (id === null || id === undefined) return undefined;
       // A style of the request's own has no name of the team's; a template that is no longer there has none at all.
       return id === OWN_TEMPLATE_ID ? M.ownStyle : (names.get(id) ?? M.templateGone);

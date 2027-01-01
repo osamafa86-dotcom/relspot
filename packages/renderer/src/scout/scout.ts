@@ -72,7 +72,8 @@ export type Scouting =
       beats: number[];
       pulse: number;
     } & SoundFacts)
-  | { id: string; ok: false; code: MediaErrorCode; message: string };
+  /** "left_out": nothing is wrong with it, and it goes beyond what may be read. */
+  | { id: string; ok: false; code: MediaErrorCode | "left_out"; message: string };
 
 export interface ScoutSettings {
   maxPixels: number;

@@ -1,8 +1,8 @@
-import type { JobSpec, TemplateManifest } from "@relspot/core";
+import { cutSec, type JobSpec, sceneStarts, type TemplateManifest } from "@relspot/core";
 import { InlineKeyboard } from "grammy";
 import type { Draft } from "./claude/schemas.ts";
 import { shownFields } from "./draft.ts";
-import { B, type Design, type Gathered, M } from "./messages.ts";
+import { B, type Design, type Gathered, M, type StoriesShown } from "./messages.ts";
 
 /** What a message of the bot shows: its text, and the buttons under it when it has any. */
 export interface Card {
@@ -10,8 +10,15 @@ export interface Card {
   buttons?: InlineKeyboard;
 }
 
+/** What stands in a piece as a clip: the clips, and the videos cut from several files. */
+export const clipIds = (spec: Pick<JobSpec, "media" | "cuts">): Set<string> =>
+  new Set([
+    ...spec.media.filter((item) => item.kind === "video").map((item) => item.id),
+    ...(spec.cuts ?? []).map((cut) => cut.id),
+  ]);
+
 const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Design => {
-  const clips = new Set(spec.media.filter((item) => item.kind === "video").map((item) => item.id));
+  const clips = clipIds(spec);
   const isClip = (piece: JobSpec["pieces"][number]): boolean =>
     Object.values(piece.media).some((placed) => placed.some((p) => clips.has(p.mediaId)));
   return {
@@ -54,6 +61,58 @@ export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifes
 /** What a preview shows, in words. It has no buttons: the preview carries them. */
 export function summaryCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
   return { text: M.summary(design(jobId, draft, spec, manifest)) };
+}
+
+/** A message of Telegram carries this much. */
+const MESSAGE_LIMIT = 4096;
+const fitted = (text: string): string =>
+  text.length > MESSAGE_LIMIT ? `${text.slice(0, MESSAGE_LIMIT - 1)}…` : text;
+
+/**
+ * What the preview of a montage shows: its card, its story and every scene with its number,
+ * the shot it is from and when it begins. `scenes` are in the order of the cut.
+ */
+export function cutSummaryCard(
+  jobId: number,
+  draft: Draft,
+  spec: JobSpec,
+  manifest: TemplateManifest,
+  scenes: { shot: number; seen?: string }[],
+): Card {
+  const { cut, story } = draft;
+  const { text } = summaryCard(jobId, draft, spec, manifest);
+  if (cut === undefined) return { text };
+  const starts = sceneStarts(cut);
+  const lines = M.scenes(
+    story?.title ?? "",
+    cutSec(cut),
+    cut.scenes.map((scene, index) => ({
+      no: index + 1,
+      atSec: starts[index] ?? 0,
+      ...(scenes[index] ?? { shot: 0 }),
+      ...(scene.text === undefined ? {} : { text: scene.text.text }),
+    })),
+  );
+  return { text: fitted(`${text}\n\n${lines}`) };
+}
+
+/** The material of a montage is being read. `apart`: its clips could as well be a video each. */
+export function readingCard(jobId: number, text: string, apart: boolean): Card {
+  const buttons = new InlineKeyboard();
+  if (apart) buttons.text(B.apart, `j:${jobId}:apart`);
+  return { text, buttons: buttons.text(B.cancel, `j:${jobId}:cancel`) };
+}
+
+/** The stories of a montage to choose from: what stands in the place of a proposal. */
+export function storiesCard(shown: StoriesShown, apart: boolean): Card {
+  const { jobId } = shown;
+  const buttons = new InlineKeyboard();
+  shown.stories.forEach((_, index) => {
+    buttons.text(B.story(index + 1), `j:${jobId}:story:${index + 1}`);
+  });
+  buttons.row();
+  if (apart) buttons.text(B.apart, `j:${jobId}:apart`);
+  return { text: M.stories(shown), buttons: buttons.text(B.cancel, `j:${jobId}:cancel`) };
 }
 
 /** One button for each template, two to a row, and a way back. */
@@ -104,15 +163,18 @@ export function styleQuestion(jobId: number): Card {
   return { text: M.typeStyle(jobId), buttons: new InlineKeyboard().text(B.unask, `j:${jobId}:unask`) };
 }
 
-/** The buttons under a preview. [اعتماد] names the revision it approves. */
-export function previewButtons(jobId: number, rev: number): InlineKeyboard {
-  return new InlineKeyboard()
+/** The buttons under a preview. [اعتماد] names the revision it approves. `stories`: it has others to offer. */
+export function previewButtons(jobId: number, rev: number, opts: { stories?: boolean } = {}): InlineKeyboard {
+  const buttons = new InlineKeyboard()
     .text(B.approve, `j:${jobId}:ok:${rev}`)
     .text(B.edit, `j:${jobId}:edit`)
-    .row()
-    .text(B.otherTemplate, `j:${jobId}:tpl`)
-    .text(B.newStyle, `j:${jobId}:style`);
+    .row();
+  if (opts.stories === true) buttons.text(B.otherStory, `j:${jobId}:stories`).row();
+  return buttons.text(B.otherTemplate, `j:${jobId}:tpl`).text(B.newStyle, `j:${jobId}:style`);
 }
 
 /** The card with a line of news above it. */
-export const withNote = (note: string, card: Card): Card => ({ ...card, text: `${note}\n\n${card.text}` });
+export const withNote = (note: string, card: Card): Card => ({
+  ...card,
+  text: fitted(`${note}\n\n${card.text}`),
+});

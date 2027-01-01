@@ -34,12 +34,21 @@ export const MOVES: Record<JobState, readonly JobState[]> = {
   proposed: ["preview_queued", "understanding", "editing", "designing", "cancelled"],
   preview_queued: ["previewing", "editing", "designing", "cancelled"],
   previewing: ["preview_ready", "preview_queued", "proposed", "editing", "designing", "failed", "cancelled"],
-  preview_ready: ["final_queued", "preview_queued", "editing", "designing", "understanding", "cancelled"],
+  // A montage goes back to its stories from a preview, and from finals too large to be sent.
+  preview_ready: [
+    "final_queued",
+    "preview_queued",
+    "proposed",
+    "editing",
+    "designing",
+    "understanding",
+    "cancelled",
+  ],
   editing: ["proposed", "preview_queued", "preview_ready", "designing", "failed", "cancelled"],
   // A design that cannot be made leaves the job where it was: designing never fails a job.
   designing: ["preview_queued", "proposed", "preview_ready", "cancelled"],
   final_queued: ["rendering_final", "cancelled"],
-  rendering_final: ["delivering", "final_queued", "failed", "cancelled"],
+  rendering_final: ["delivering", "final_queued", "proposed", "failed", "cancelled"],
   delivering: ["delivered", "failed"],
   delivered: ["preview_queued"],
   failed: ["understanding", "proposed", "preview_queued", "final_queued", "delivering", "cancelled"],

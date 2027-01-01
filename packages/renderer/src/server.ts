@@ -155,8 +155,16 @@ export async function startRendererServer(opts: {
     const jobDir = await jobFolder(body.jobDir);
     if (!Array.isArray(body.media)) throw new BadRequest("media must be a list");
     const media = body.media as MediaItem[];
+    const { maxSec } = body;
+    if (maxSec !== undefined && !(typeof maxSec === "number" && maxSec > 0)) {
+      throw new BadRequest("maxSec must be a number of seconds");
+    }
     await lines(res, (signal, line) =>
-      service.scout(jobDir, media, { signal, onProgress: (progress) => line({ progress }) }),
+      service.scout(jobDir, media, {
+        signal,
+        onProgress: (progress) => line({ progress }),
+        ...(maxSec === undefined ? {} : { maxSec }),
+      }),
     );
   }
 

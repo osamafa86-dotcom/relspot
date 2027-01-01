@@ -322,6 +322,21 @@ describe("a renderer service", () => {
       ["m2", false],
     ]);
 
+    const limits: unknown[] = [];
+    const limited = await serve(
+      fakeService({
+        scout: async (_jobDir, _media, opts) => {
+          limits.push(opts?.maxSec);
+          return [];
+        },
+      }).service,
+      dataDir,
+    );
+    await (await connectRenderer({ url: limited.url, version: "1.0.0" })).scout(jobDir, media, {
+      maxSec: 90,
+    });
+    expect(limits).toEqual([90]);
+
     let reached: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       reached = resolve;

@@ -4,6 +4,7 @@ import type { MediaItem } from "@relspot/core";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { loadRendererConfig } from "../src/config.ts";
+import { createLocalRenderer } from "../src/port.ts";
 import { printDistance } from "../src/scout/picture.ts";
 import { type Scouting, scoutFile, scoutSettings } from "../src/scout/scout.ts";
 import { drawSheets, type SheetCell } from "../src/scout/sheets.ts";
@@ -154,6 +155,37 @@ describe("scouting a clip", () => {
     expect(sheet.found).toMatchObject({ ok: false, code: "unsupported" });
     const mute = await scouted((file) => makeClip(file, { audio: false, seconds: 1 }), "a.mp4", "audio");
     expect(mute.found).toMatchObject({ ok: false });
+  });
+});
+
+describe("scouting more than may be read", () => {
+  it("leaves out the clips that go beyond the limit, in the order sent, and reads the rest", async () => {
+    const dir = await tempDir("relspot-scout-");
+    await mkdir(path.join(dir, "input"));
+    for (const [name, seconds] of [
+      ["a.mp4", 2],
+      ["b.mp4", 3],
+      ["c.mp4", 1],
+    ] as const) {
+      await makeClip(path.join(dir, "input", name), { seconds });
+    }
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    try {
+      const media: MediaItem[] = ["a", "b", "c"].map((id) => ({ id, kind: "video", file: `${id}.mp4` }));
+      const seen: number[] = [];
+      const found = await renderer.scout(dir, media, {
+        maxSec: 4,
+        onProgress: ({ done, total }) => seen.push(done / total),
+      });
+      expect(found.map((one) => (one.ok ? one.id : [one.id, one.code]))).toEqual([
+        "a",
+        ["b", "left_out"],
+        "c",
+      ]);
+      expect(seen.at(-1)).toBe(1);
+    } finally {
+      await renderer.close();
+    }
   });
 });
 

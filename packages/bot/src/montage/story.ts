@@ -410,6 +410,13 @@ function storyOf(story: RawStory, cut: Cut, log: ShotLog, fields: RawStory["fiel
   };
 }
 
+/** The shot each scene of a cut is from, and what is seen in it. */
+export const scenesOf = (cut: Cut, log: ShotLog): { shot: number; seen?: string }[] =>
+  cut.scenes.map((scene) => {
+    const shot = shotAt(log, scene.mediaId, scene.inSec);
+    return { shot: shot?.no ?? 0, ...(shot?.seen === undefined ? {} : { seen: shot.seen }) };
+  });
+
 /** When each scene begins, and what it shows, by the numbers the editor knows them by. */
 export function describeCut(cut: Cut, log: ShotLog): string {
   let at = 0;

@@ -30,6 +30,10 @@ export const B = {
   beginMontage: "ابدأ المونتاج",
   /** Several clips of one request: each in a video of its own, and no montage of them. */
   apart: "كل مقطع وحده",
+  /** One of the stories a montage offers, counted from one. */
+  story: (no: number): string => `القصة ${no}`,
+  /** Under the preview of a montage that has other stories to offer. */
+  otherStory: "قصة أخرى",
   /** Links a group without a style of its own. */
   anyTemplate: "البوت يختار القالب",
   unlink: "إلغاء الربط",
@@ -108,6 +112,20 @@ const CLIPS = ["مقطع واحد", "مقطعان", "مقاطع", "مقطعاً"
 const PICTURES = ["صورة واحدة", "صورتان", "صور", "صورة"] as const;
 const SOUNDS = ["ملف صوتي", "ملفان صوتيان", "ملفات صوتية", "ملفاً صوتياً"] as const;
 const DOCUMENTS = ["مستند", "مستندان", "مستندات", "مستنداً"] as const;
+const SHOTS = ["لقطة واحدة", "لقطتان", "لقطات", "لقطة"] as const;
+const SCENES = ["مشهد واحد", "مشهدان", "مشاهد", "مشهداً"] as const;
+
+/** A moment of a video, or its length, as a player shows it: 1:04. */
+const playerTime = (seconds: number): string => {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+};
+/** The names of files in a line; of many, the first ones and how many more there are. */
+const nameList = (names: string[], most = 5): string =>
+  [
+    ...names.slice(0, most).map((name) => short(name, 48)),
+    ...(names.length > most ? [`و${names.length - most} غيرها`] : []),
+  ].join("، ");
 
 /** What has come for a montage so far. */
 export interface Gathered {
@@ -120,6 +138,29 @@ export interface Gathered {
   /** What begins it: the button alone, or the text as well. */
   waits: "button" | "text";
   inGroup?: boolean;
+}
+
+/** Where the reading of a montage's material stands. */
+export type MontageStep =
+  | { step: "fetching" | "hearing" | "looking"; done: number; total: number }
+  /** `part`: how much of all the footage is read, from 0 to 1. */
+  | { step: "scouting"; part: number }
+  | { step: "telling" };
+
+/** A montage's stories, with what they were told from. */
+export interface StoriesShown {
+  jobId: number;
+  clips: number;
+  pictures: number;
+  sounds: number;
+  /** How long the clips are together. */
+  footageSec: number;
+  shots: number;
+  /** Shots something speaks against, and how many of them are of each kind. */
+  weaker: { all: number; dark: number; blurred: number; shaky: number; repeated: number };
+  /** What the editor should know of the material: files left out, speech nobody wrote out. */
+  remarks: string[];
+  stories: { title: string; summary: string; seconds: number; scenes: number; shots: number[] }[];
 }
 
 const person = (p: Person): string =>
@@ -259,6 +300,97 @@ export const M = {
   driveLeft: (left: number): string =>
     `في الرابط أكثر مما يتسع له المونتاج الواحد، فأخذت الأول فالأول بترتيب الأسماء وتركت ${left === 1 ? "ملفاً واحداً" : left === 2 ? "ملفين" : left <= 10 ? `${left} ملفات` : `${left} ملفاً`}.`,
 
+  // ----- a montage: reading it, its stories, and its scenes
+  montageStep: (jobId: number, at: MontageStep): string => {
+    const far = (done: number, total: number): string => (total > 1 ? ` (${done} من ${total})` : "");
+    const now = ((): string => {
+      switch (at.step) {
+        case "fetching":
+          return `أجلب المواد${far(at.done, at.total)}`;
+        case "scouting":
+          return `أفرز اللقطات · ${Math.floor(Math.min(1, Math.max(0, at.part)) * 100)}٪`;
+        case "hearing":
+          return `أسمع ما يُقال${far(at.done, at.total)}`;
+        case "looking":
+          return `أشاهد اللقطات${far(at.done, at.total)}`;
+        case "telling":
+          return "أكتب القصص";
+      }
+    })();
+    return `مونتاج #${jobId} · ${now}…`;
+  },
+  /** In place of the name of a file that came without one, by its kind and its place among them. */
+  unnamedFile: (kind: "image" | "video" | "audio", place: number): string =>
+    `${{ image: "الصورة", video: "المقطع", audio: "الملف الصوتي" }[kind]} ${place}`,
+  /** Under the pictures of the shots. */
+  sheets: (jobId: number): string => `لقطات المونتاج #${jobId} بأرقامها`,
+  stories: (s: StoriesShown): string => {
+    const came = [
+      ...(s.clips > 0 ? [`${count(s.clips, CLIPS)} (${playerTime(s.footageSec)})`] : []),
+      ...(s.pictures > 0 ? [count(s.pictures, PICTURES)] : []),
+      ...(s.sounds > 0 ? [count(s.sounds, SOUNDS)] : []),
+    ];
+    const why = [
+      ...(s.weaker.dark > 0 ? [`${s.weaker.dark} معتمة`] : []),
+      ...(s.weaker.blurred > 0 ? [`${s.weaker.blurred} غير واضحة`] : []),
+      ...(s.weaker.shaky > 0 ? [`${s.weaker.shaky} مهتزة`] : []),
+      ...(s.weaker.repeated > 0 ? [`${s.weaker.repeated} مكررة`] : []),
+    ];
+    const shots = `${count(s.shots, SHOTS)}${s.weaker.all > 0 ? `، منها ${s.weaker.all} أضعف (${why.join("، ")})` : ""}`;
+    return [
+      [`مونتاج #${s.jobId}`, came.join("، "), shots].join(" · "),
+      ...s.remarks,
+      ...s.stories.map((story, index) =>
+        [
+          `${B.story(index + 1)}: ${short(story.title, 90)}`,
+          `${playerTime(story.seconds)} · ${count(story.scenes, SCENES)} · اللقطات ${story.shots.slice(0, 40).join("، ")}${story.shots.length > 40 ? "…" : ""}`,
+          ...(story.summary === "" ? [] : [short(story.summary, 300)]),
+        ].join("\n"),
+      ),
+      s.stories.length > 1
+        ? "اختر قصة، أو اكتب ما تريده ردًّا على هذه الرسالة: أقصر، أو تبدأ بلقطة معيّنة، أو بلا لقطة رقمها كذا."
+        : "اكتب ما تريد تغييره ردًّا على هذه الرسالة، أو اضغط الزر لتعود القصة كما كُتبت.",
+    ].join("\n\n");
+  },
+  /** What a montage's preview shows, scene by scene, by the numbers a change can name them by. */
+  scenes: (
+    title: string,
+    seconds: number,
+    scenes: { no: number; atSec: number; shot: number; seen?: string; text?: string }[],
+  ): string =>
+    [
+      `القصة: ${short(title, 90)} · ${playerTime(seconds)}`,
+      ...scenes.map((scene) =>
+        [
+          scene.no,
+          playerTime(scene.atSec),
+          `لقطة ${scene.shot}`,
+          ...(scene.seen === undefined ? [] : [short(scene.seen, 70)]),
+          ...(scene.text === undefined ? [] : [`«${short(scene.text, 60)}»`]),
+        ].join(" · "),
+      ),
+    ].join("\n"),
+  /** The text of one scene, where a field of the template would be named. */
+  sceneText: (no: number): string => `نص المشهد ${no}`,
+  nothingToShow: (jobId: number): string =>
+    `المونتاج #${jobId}: لم أستطع قراءة أي مقطع أو صورة مما أرسلت. تأكد أن الملفات تعمل عندك وأرسلها من جديد.`,
+  unreadFiles: (names: string[]): string => `لم أستطع قراءة: ${nameList(names)}. القصص من الباقي.`,
+  leftUnread: (minutes: number, names: string[]): string =>
+    `أقرأ حتى ${count(minutes, ["دقيقة واحدة", "دقيقتين", "دقائق", "دقيقة"])} من المقاطع في المونتاج الواحد، فتركت: ${nameList(names)}.`,
+  unheard: (names: string[]): string => `لم يُكتب ما يُقال في: ${nameList(names)}. القصص لا تعتمد على كلامها.`,
+  documentsCut: (names: string[]): string => `قرأت أول النص فقط من: ${nameList(names)}.`,
+  /** To a look asked for while there is no video to give it to. */
+  chooseStoryFirst: (jobId: number): string => `اختر قصة للمونتاج #${jobId} أولاً، ثم نغيّر شكلها.`,
+  /** Above a preview: part of a change had no ground in the material, or no room. */
+  recutPartly: "تركت جزءاً من المطلوب: نص لا يسنده شيء في المادة، أو لا يتسع له وقت المشهد.",
+  /** The video a montage makes does not fit in one file. */
+  cutTooLong: (limitMb: number, maxSec?: number): string =>
+    `الفيديو أطول من أن يتسع في ملف تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام. ${
+      maxSec !== undefined && maxSec >= 1
+        ? `اطلب قصة لا تزيد على ${span(maxSec)} ردًّا على هذه الرسالة.`
+        : "اطلب قصة أقصر ردًّا على هذه الرسالة."
+    }`,
+
   // ----- understanding and the proposal
   receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
   /** What is proposed, before anything is rendered. */
@@ -288,6 +420,8 @@ export const M = {
   // `ai` is the name of the provider in use: "Claude" unless the settings name another.
   claudeRefused: (jobId: number, ai = "Claude"): string =>
     `الطلب #${jobId}: اعتذر ${ai} عن معالجة هذا النص. عدّل صياغته وأرسله مع الصورة من جديد.`,
+  montageRefused: (jobId: number, ai = "Claude"): string =>
+    `المونتاج #${jobId}: اعتذر ${ai} عن العمل على هذه المادة. غيّر النص أو المقاطع وأرسلها من جديد.`,
   claudeUnavailable: (jobId: number, ai = "Claude"): string =>
     `الطلب #${jobId}: تعذّر الوصول إلى ${ai} الآن. حاول بعد قليل.`,
   /**
@@ -386,6 +520,7 @@ export const M = {
     `الطلب #${jobId}: أحد الملفات أكبر مما يتيحه تيليجرام للتنزيل. أرسل نسخة أصغر مع النص.`,
   failed: {
     download: (jobId: number): string => `الطلب #${jobId}: تعذّر تنزيل الملفات من تيليجرام.`,
+    drive: (jobId: number): string => `المونتاج #${jobId}: تعذّر جلب الملفات من Google Drive الآن.`,
     understanding: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز الاقتراح.`,
     preview: (jobId: number): string => `الطلب #${jobId}: تعذّر تجهيز المعاينة.`,
     edit: (jobId: number): string =>
