@@ -42,7 +42,7 @@ describe("an edit by replying to the preview", () => {
         instruction: "اختصر العنوان",
         current: usualDraft,
         media: t.claude.inputs("understand")[0]?.media,
-        templates: t.renderer.templates().map((info) => info.manifest),
+        templates: t.claude.inputs("understand")[0]?.templates,
         previews: [picture],
       },
     ]);

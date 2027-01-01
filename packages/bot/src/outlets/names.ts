@@ -22,7 +22,7 @@ export function oneSpelling(text: string): string {
 }
 
 /** What an Arabic word may be once the little words written onto its front are taken off. */
-function bare(word: string): string[] {
+export function bare(word: string): string[] {
   const forms = [word];
   for (const form of /^[وف]./u.test(word) ? [word, word.slice(1)] : [word]) {
     forms.push(form);

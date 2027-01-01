@@ -21,6 +21,22 @@ import { footageRequest, listenRequest, recutRequest, storyRequest } from "../mo
 import { footageSchema, heardSchema, recutSchema, storySchema, toRecutOutcome } from "../montage/schemas.ts";
 import { outletsRequest, profileRequest } from "../outlets/prompts.ts";
 import { outletAnswerSchema, outletsMeantSchema } from "../outlets/schemas.ts";
+import {
+  learnRequest,
+  linesRequest,
+  reviewRequest,
+  speechRequest,
+  translateRequest,
+  wishRequest,
+} from "../translation/prompts.ts";
+import {
+  learnedSchema,
+  linesSchema,
+  reviewSchema,
+  speechSchema,
+  translationSchema,
+  wishSchema,
+} from "../translation/schemas.ts";
 import type { AiStep } from "./steps.ts";
 
 export interface AskOptions {
@@ -73,5 +89,11 @@ export function portOf(ask: Ask): ClaudePort {
       const { output, usage } = await ask("recut", recutRequest(input), recutSchema, until(signal));
       return { output: toRecutOutcome(output), usage };
     },
+    wish: (input) => ask("understand", wishRequest(input), wishSchema),
+    translate: (input, signal) => ask("translate", translateRequest(input), translationSchema, until(signal)),
+    translateSpeech: (input, signal) => ask("translate", speechRequest(input), speechSchema, until(signal)),
+    review: (input, signal) => ask("review", reviewRequest(input), reviewSchema, until(signal)),
+    lines: (input, signal) => ask("translate", linesRequest(input), linesSchema, until(signal)),
+    learn: (input) => ask("review", learnRequest(input), learnedSchema),
   };
 }

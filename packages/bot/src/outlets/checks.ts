@@ -15,7 +15,7 @@ export type OutletNotice =
 const ARABIC = /^[\u0600-\u06ff]/;
 
 /** The banned words a text has, as whole words: however they are spelled, and with what Arabic writes onto them. */
-function bannedIn(text: string, banned: readonly string[]): string[] {
+export function bannedIn(text: string, banned: readonly string[]): string[] {
   const found = outletsNamedIn(
     text,
     banned.map((name, id) => ({

@@ -14,6 +14,7 @@ import { designsANewStyle } from "./helpers/live-designer.ts";
 import { tellsAtLength } from "./helpers/live-length.ts";
 import { cutsAMontage } from "./helpers/live-montage.ts";
 import { addsAPage, knowsWhichPage, speaksOfPages } from "./helpers/live-outlets.ts";
+import { knowsWhatIsAsked, translatesAPost } from "./helpers/live-translation.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
 // Talks to the real API. Runs only where a key is set: on pushes in CI, never for a
@@ -109,6 +110,20 @@ describe.skipIf(!live)("Claude, for real", () => {
   }, async () => {
     if (!claude) throw new Error("no client");
     console.info(await speaksOfPages(claude));
+  });
+
+  it("tells a request for another language from news that speaks of a people", {
+    timeout: 300_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await knowsWhatIsAsked(claude));
+  });
+
+  it("translates a post into Turkish and English, and has it read against the original", {
+    timeout: 600_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await translatesAPost(claude));
   });
 
   // What was understood of a page, and the samples drawn of it, are kept to be looked at.

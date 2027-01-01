@@ -279,6 +279,8 @@ function perStep<T>(read: (suffix: string, step: ClaudeStep) => T): Record<Claud
     footage: read("FOOTAGE", "footage"),
     story: read("STORY", "story"),
     recut: read("RECUT", "recut"),
+    translate: read("TRANSLATE", "translate"),
+    review: read("REVIEW", "review"),
   };
 }
 

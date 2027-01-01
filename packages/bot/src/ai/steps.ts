@@ -8,6 +8,8 @@ export const CLAUDE_STEPS = [
   "footage",
   "story",
   "recut",
+  "translate",
+  "review",
 ] as const;
 export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
 
@@ -15,7 +17,14 @@ export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
 export const AI_STEPS = [...CLAUDE_STEPS, "listen"] as const;
 export type AiStep = (typeof AI_STEPS)[number];
 
-/** The time a request about footage, a story or a cut may take when nothing else is set. */
+/**
+ * The steps that read or write long: minutes of footage or of speech. They have the time of a
+ * montage's requests, and Claude streams their answers.
+ */
+const LONG_STEPS: readonly AiStep[] = ["footage", "story", "recut", "listen", "translate", "review"];
+export const isLong = (step: AiStep): boolean => LONG_STEPS.includes(step);
+
+/** The time a long step may take when nothing else is set. */
 export const MONTAGE_MS = 600_000;
 
 /**

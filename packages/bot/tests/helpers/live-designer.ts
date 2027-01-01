@@ -75,6 +75,12 @@ export async function designsANewStyle(opts: {
     outletProfile: (input) => stand.outletProfile(input),
     story: (input) => stand.story(input),
     recut: (input) => stand.recut(input),
+    wish: (input) => stand.wish(input),
+    translate: (input) => stand.translate(input),
+    translateSpeech: (input) => stand.translateSpeech(input),
+    review: (input) => stand.review(input),
+    lines: (input) => stand.lines(input),
+    learn: (input) => stand.learn(input),
     async design(input, signal) {
       const started = performance.now();
       const seconds = (): number => (performance.now() - started) / 1000;

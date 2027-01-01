@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type Ask, portOf } from "../ai/port.ts";
-import { MONTAGE_MS } from "../ai/steps.ts";
+import { isLong, MONTAGE_MS } from "../ai/steps.ts";
 import { type AiCheck, ClaudeError, type ClaudePort } from "../claude/client.ts";
 import type { StepRequest } from "../claude/prompts.ts";
 import type { AiStep, BotConfig } from "../config.ts";
@@ -156,7 +156,7 @@ export function askGemini(opts: {
       ? opts.design.timeoutMs
       : step === "chat"
         ? opts.chat.timeoutMs
-        : step === "footage" || step === "story" || step === "recut" || step === "listen"
+        : isLong(step)
           ? (opts.montage?.aiTimeoutMs ?? MONTAGE_MS)
           : settings.timeoutMs;
 

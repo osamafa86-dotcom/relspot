@@ -44,7 +44,8 @@ export interface Sent {
 
 export type ClaudeStep =
   | ("understand" | "edit" | "texts" | "design" | "chat" | "footage" | "story" | "recut")
-  | ("outlets" | "outlet");
+  | ("outlets" | "outlet")
+  | ("wish" | "translate" | "speech" | "review" | "lines" | "learn");
 
 /** One request to the Messages API: the step it is, and how many of that step came before it. */
 export interface ClaudeRequest {
@@ -470,6 +471,15 @@ export async function standins(opts: { token: string; host?: string; port?: numb
     const format = (body.output_config as { format?: { schema?: { properties?: object } } } | undefined)
       ?.format;
     const properties = Object.keys(format?.schema?.properties ?? {});
+    // Another language: what a request asks, its texts, what is said in a clip, and who reads
+    // it after the translator, whose texts come with the key of a line.
+    if (properties.includes("languages")) return "wish";
+    if (properties.includes("cues")) return "speech";
+    if (properties.includes("rest")) return "lines";
+    if (properties.includes("terms")) return "learn";
+    if (properties.includes("doubts")) {
+      return JSON.stringify(format?.schema?.properties).includes('"key":') ? "review" : "translate";
+    }
     if (properties.includes("texts")) return "texts";
     // Only the designer writes files, and only a conversation answers with actions.
     if (properties.includes("files")) return "design";

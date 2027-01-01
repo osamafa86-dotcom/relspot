@@ -634,6 +634,8 @@ export const M = {
       footage: "وصف اللقطات",
       story: "كتابة القصص",
       recut: "تعديل المونتاج",
+      translate: "الترجمة",
+      review: "مراجعة الترجمة",
     })[step],
   aiPreset: (preset: AiPreset | undefined, chosen: boolean): string => {
     const name =

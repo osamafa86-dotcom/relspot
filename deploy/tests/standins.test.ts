@@ -3,8 +3,17 @@ import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { Api, InputFile } from "grammy";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 import { createClaude } from "../../packages/bot/src/claude/client.ts";
 import { loadBotConfig } from "../../packages/bot/src/config.ts";
+import {
+  learnedSchema,
+  linesSchema,
+  reviewSchema,
+  speechSchema,
+  translationSchema,
+  wishSchema,
+} from "../../packages/bot/src/translation/schemas.ts";
 import { type Person, standins } from "../smoke/standins.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -256,7 +265,20 @@ describe("the stand-in for Claude", () => {
     s.answer("outlet", { name: "صفحة" });
     expect(said(await ask({ outlets: {} }))).toEqual({ outlets: [2] });
     expect(said(await ask({ name: {}, headingFont: {} }))).toEqual({ name: "صفحة" });
-    expect(s.asked.map((request) => [request.step, request.nth])).toEqual([
+    // Another language: the same shapes as the bot asks for.
+    for (const [step, shape] of [
+      ["wish", wishSchema],
+      ["translate", translationSchema],
+      ["speech", speechSchema],
+      ["review", reviewSchema],
+      ["lines", linesSchema],
+      ["learn", learnedSchema],
+    ] as const) {
+      s.answer(step, { step });
+      const { properties } = z.toJSONSchema(shape) as { properties: object };
+      expect(said(await ask(properties))).toEqual({ step });
+    }
+    expect(s.asked.slice(0, 10).map((request) => [request.step, request.nth])).toEqual([
       ["understand", 0],
       ["understand", 1],
       ["edit", 0],

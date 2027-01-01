@@ -524,7 +524,11 @@ describe("a designed request", () => {
     const input = t.claude.inputs("edit").at(-1);
     expect(input?.current).toEqual(custom);
     expect(input?.templates.map((manifest) => manifest.id)).toEqual([
-      ...t.renderer.templates().map((info) => info.manifest.id),
+      // Those for clips with subtitles are offered to requests for subtitles alone.
+      ...t.renderer
+        .templates()
+        .filter(({ manifest }) => manifest.subtitles?.only !== true)
+        .map(({ manifest }) => manifest.id),
       "custom",
     ]);
     expect(t.renderer.renders.at(-1)?.spec.pieces[0]).toMatchObject({

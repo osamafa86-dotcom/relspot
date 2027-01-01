@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type Ask, portOf } from "../ai/port.ts";
-import { type AiStep, MONTAGE_MS } from "../ai/steps.ts";
+import { type AiStep, isLong, MONTAGE_MS } from "../ai/steps.ts";
 import { type AiCheck, ClaudeError, type ClaudePort } from "../claude/client.ts";
 import type { StepRequest } from "../claude/prompts.ts";
 import type { BotConfig } from "../config.ts";
@@ -85,7 +85,7 @@ export function askOpenAi(opts: {
       ? opts.design.timeoutMs
       : step === "chat"
         ? opts.chat.timeoutMs
-        : step === "footage" || step === "story" || step === "recut" || step === "listen"
+        : isLong(step)
           ? (opts.montage?.aiTimeoutMs ?? MONTAGE_MS)
           : settings.timeoutMs;
 

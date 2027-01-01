@@ -1,13 +1,29 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { type Ask, portOf } from "../ai/port.ts";
-import { MONTAGE_MS } from "../ai/steps.ts";
+import { isLong, MONTAGE_MS } from "../ai/steps.ts";
 import { type AiStep, type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../montage/prompts.ts";
 import type { RawHeard, RawLook, RecutOutcome, StoryOutcome } from "../montage/schemas.ts";
 import type { OutletProfileInput, OutletsInput } from "../outlets/prompts.ts";
 import type { OutletAnswer, OutletsMeant } from "../outlets/schemas.ts";
 import type { StepUsage } from "../store/store.ts";
+import type {
+  LearnInput,
+  LinesInput,
+  ReviewInput,
+  SpeechInput,
+  TranslateInput,
+  WishInput,
+} from "../translation/prompts.ts";
+import type {
+  RawLearned,
+  RawLines,
+  RawReview,
+  RawSpeech,
+  RawTranslation,
+  RawWish,
+} from "../translation/schemas.ts";
 import type {
   ChatInput,
   DesignInput,
@@ -70,6 +86,18 @@ export interface ClaudePort {
   story(input: StoryInput, signal?: AbortSignal): Promise<StepResult<StoryOutcome>>;
   /** Changes a montage's video as the editor asked. */
   recut(input: RecutInput, signal?: AbortSignal): Promise<StepResult<RecutOutcome>>;
+  /** What a text asks of language and subtitles. Asked as a part of understanding. */
+  wish(input: WishInput): Promise<StepResult<RawWish>>;
+  /** The texts of a post in another language. */
+  translate(input: TranslateInput, signal?: AbortSignal): Promise<StepResult<RawTranslation>>;
+  /** What people say in a clip, as lines of subtitles. Asked as a part of translating. */
+  translateSpeech(input: SpeechInput, signal?: AbortSignal): Promise<StepResult<RawSpeech>>;
+  /** A translation read against its original by someone who did not make it. */
+  review(input: ReviewInput, signal?: AbortSignal): Promise<StepResult<RawReview>>;
+  /** Changes lines of subtitles as the editor asked. Asked as a part of translating. */
+  lines(input: LinesInput, signal?: AbortSignal): Promise<StepResult<RawLines>>;
+  /** What the team's corrections settle for its glossary. Asked as a part of reviewing. */
+  learn(input: LearnInput): Promise<StepResult<RawLearned>>;
 }
 
 /** What asking a provider about its key and its models found. */
@@ -186,7 +214,7 @@ export function askClaude(opts: {
   const longOf = (step: ClaudeStep): { timeoutMs: number; maxTokens: number } | undefined =>
     step === "design"
       ? opts.design
-      : step === "footage" || step === "story" || step === "recut"
+      : isLong(step)
         ? { timeoutMs: opts.montage?.aiTimeoutMs ?? MONTAGE_MS, maxTokens: LONG_TOKENS }
         : undefined;
 

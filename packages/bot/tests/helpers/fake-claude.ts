@@ -1,3 +1,4 @@
+import type { AiStep } from "../../src/ai/steps.ts";
 import {
   ClaudeError,
   type ClaudeErrorCode,
@@ -25,6 +26,23 @@ import { outletsNamedIn } from "../../src/outlets/names.ts";
 import type { OutletProfileInput, OutletsInput } from "../../src/outlets/prompts.ts";
 import type { OutletAnswer, OutletsMeant } from "../../src/outlets/schemas.ts";
 import type { StepUsage } from "../../src/store/store.ts";
+import type {
+  LearnInput,
+  LinesInput,
+  ReviewInput,
+  SpeechInput,
+  TranslateInput,
+  WishInput,
+} from "../../src/translation/prompts.ts";
+import type {
+  RawLearned,
+  RawLines,
+  RawReview,
+  RawSpeech,
+  RawTranslation,
+  RawWish,
+} from "../../src/translation/schemas.ts";
+import { termsIn } from "../../src/translation/terms.ts";
 import { identityAnswer } from "./outlets.ts";
 
 type Texts = { platform: string; text: string }[];
@@ -40,6 +58,12 @@ interface Steps {
   footage: { input: FootageInput; output: RawLook[] };
   story: { input: StoryInput; output: StoryOutcome };
   recut: { input: RecutInput; output: RecutOutcome };
+  wish: { input: WishInput; output: RawWish };
+  translate: { input: TranslateInput; output: RawTranslation };
+  speech: { input: SpeechInput; output: RawSpeech };
+  review: { input: ReviewInput; output: RawReview };
+  lines: { input: LinesInput; output: RawLines };
+  learn: { input: LearnInput; output: RawLearned };
 }
 /** The steps it answers. */
 type FakeStep = keyof Steps;
@@ -83,9 +107,38 @@ export const plainScene = (shot: number, fromSec: number, toSec: number): RawSce
   text: { kind: "none", text: "", detail: "" },
 });
 
+/** What is asked as a part of another step. */
+const PART_OF: Record<Exclude<FakeStep, AiStep>, AiStep> = {
+  outlets: "understand",
+  outlet: "design",
+  wish: "understand",
+  speech: "translate",
+  lines: "translate",
+  learn: "review",
+};
+
+/**
+ * A text in another language, as far as the program can tell: in Latin letters, with the
+ * figures of the original and the words of the glossary that it has.
+ */
+export function inOtherWords(text: string, to: string, terms: TranslateInput["terms"] = []): string {
+  const kept = [
+    ...termsIn(
+      text,
+      terms.map((term, id) => ({ id, ...term })),
+    ).map(({ target }) => target),
+    ...(text.match(/\d+(?:[.,]\d+)*/g) ?? []),
+  ];
+  const letters = [...text].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 26 ** 4, 7);
+  // A word of its own for every text, without a figure that the original has not.
+  const word = [0, 1, 2, 3]
+    .map((i) => String.fromCharCode(97 + (Math.floor(letters / 26 ** i) % 26)))
+    .join("");
+  return [to.toUpperCase(), word, ...kept].join(" ");
+}
+
 export const usageEntry = (step: FakeStep): StepUsage => ({
-  // Whom a request is for is asked as a part of understanding it, and a page's identity of the designer.
-  step: step === "outlets" ? "understand" : step === "outlet" ? "design" : step,
+  step: step in PART_OF ? PART_OF[step as keyof typeof PART_OF] : (step as AiStep),
   model: "claude-opus-5-6",
   servedModel: "claude-opus-5-6",
   inputTokens: 100,
@@ -106,6 +159,8 @@ export class FakeClaude implements ClaudePort {
   readonly calls: ClaudeCall[] = [];
   /** The signal each designer request came with, call by call. */
   readonly designSignals: (AbortSignal | undefined)[] = [];
+  /** The same for the requests of a translation: translating, the lines of a clip, the second reader. */
+  readonly translateSignals: (AbortSignal | undefined)[] = [];
   #script: { [S in FakeStep]: Answer<S>[] } = {
     outlets: [],
     outlet: [],
@@ -118,6 +173,12 @@ export class FakeClaude implements ClaudePort {
     footage: [],
     story: [],
     recut: [],
+    wish: [],
+    translate: [],
+    speech: [],
+    review: [],
+    lines: [],
+    learn: [],
   };
   #gates = new Map<FakeStep, Promise<void>>();
   #waiting = new Map<FakeStep, number>();
@@ -297,6 +358,60 @@ export class FakeClaude implements ClaudePort {
   /** The video as it is. */
   recut(input: RecutInput): Promise<StepResult<RecutOutcome>> {
     return this.#answer("recut", input, () => ({ outcome: "story", story: input.current, note: "" }));
+  }
+
+  /** Nothing is asked of language or subtitles, unless a test says so. */
+  wish(input: WishInput): Promise<StepResult<RawWish>> {
+    return this.#answer("wish", input, () => ({
+      languages: [],
+      subtitles: false,
+      look: "",
+      bare: false,
+      material: true,
+    }));
+  }
+
+  translate(input: TranslateInput, signal?: AbortSignal): Promise<StepResult<RawTranslation>> {
+    this.translateSignals.push(signal);
+    return this.#answer("translate", input, () => ({
+      texts: input.units.map(({ id, text }) => ({ id, text: inOtherWords(text, input.to, input.terms) })),
+      doubts: [],
+    }));
+  }
+
+  /** A line for each sentence; the words themselves where no other language is asked for. */
+  translateSpeech(input: SpeechInput, signal?: AbortSignal): Promise<StepResult<RawSpeech>> {
+    this.translateSignals.push(signal);
+    return this.#answer("speech", input, () => ({
+      cues: input.spoken.map(({ words }) => {
+        const said = words.map(({ text }) => text).join(" ");
+        const text = input.from === input.to ? said : inOtherWords(said, input.to, input.terms);
+        return {
+          from: words[0]?.no ?? 0,
+          to: words.at(-1)?.no ?? 0,
+          text,
+          key: input.look === "headline" ? (text.split(" ").at(-1) ?? "") : "",
+        };
+      }),
+      speakers: [],
+      names: [],
+      doubts: [],
+    }));
+  }
+
+  /** Nothing to correct. */
+  review(input: ReviewInput, signal?: AbortSignal): Promise<StepResult<RawReview>> {
+    this.translateSignals.push(signal);
+    return this.#answer("review", input, () => ({ texts: [], doubts: [] }));
+  }
+
+  /** Nothing of the lines is meant. */
+  lines(input: LinesInput): Promise<StepResult<RawLines>> {
+    return this.#answer("lines", input, () => ({ lines: [], rest: input.instruction, question: "" }));
+  }
+
+  learn(input: LearnInput): Promise<StepResult<RawLearned>> {
+    return this.#answer("learn", input, () => ({ terms: [] }));
   }
 
   async #answer<S extends FakeStep>(

@@ -40,7 +40,7 @@ export function outletsRequest({ text, outlets, asked }: OutletsInput): StepRequ
 export type OutletTask = "design" | "posts";
 
 const quoted = (words: readonly string[]): string => words.map((word) => `"${word}"`).join(", ");
-const languageName = (tag: string): string =>
+export const languageName = (tag: string): string =>
   new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag;
 
 /**
