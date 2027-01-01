@@ -2,6 +2,16 @@
 
 Decisions taken while a plan was carried out, where the plan and the design left something open or a review finding was left as it is. Each says what was decided, why, and what it costs if it is wrong. They are kept here word for word as they were recorded, newest phase first.
 
+## A preview in a fraction of the time
+
+- Ruling: the encoder's preset goes from `slow` to `veryfast` at the same constant quality (16) — on the owner's kind of footage the picture is as close to the source within 0.001 SSIM for a third of the encoder's work; `superfast` and `ultrafast` were measured too and write files half again to three times as large — cost if wrong: one setting, `RELSPOT_VIDEO_PRESET`.
+- Ruling: the preview is encoded exactly as the final, sound included, and an approved preview is the final of its size — the second encoding of the same pictures bought nothing — cost if wrong: a preview takes as long as a final of its size; any of its four settings set apart brings the lighter preview back.
+- Ruling: which previews may serve as finals is remembered in the renderer's memory only, by everything the clip was made from — a file on the disk whose origin is not certain must never be delivered — cost if wrong: after a restart that size is rendered once more.
+- Ruling: the stills are sent as soon as they are drawn and can be answered with a change, but not approved: approving waits for the clip — what is published is the clip, and nobody has seen it yet — cost if wrong: an editor who trusts the still waits for the clip.
+- Ruling: at least two requests are in work at once, also where one is drawn at a time — the clips still take turns in the renderer, so a second request costs the first only its stills — cost if wrong: `RELSPOT_QUEUE_SLOTS=1`.
+- Ruling: three quarters of the cores draw the design's pictures, not half — measured on 4 cores: 3 pages 21.2 s, 2 or 4 pages about 22.4 s — cost if wrong: one setting, `RELSPOT_CAPTURE_WORKERS`.
+- Ruling: `RELSPOT_RENDERER_CPUS=0` on a shared machine means no ceiling at the usual weight, and no new setting for a lower weight was added — the kernel shares a wanted core fairly between containers — cost if wrong: other services answer more slowly while a clip is made; the ceiling is one setting away.
+
 ## Telegram groups
 
 - Ruling: what a conversation is handed carries both the group it is in and whether the bot was called, not one flag — the model is told of the place, the program decides about silence — costs nothing if wrong.
