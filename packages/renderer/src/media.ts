@@ -39,6 +39,14 @@ export interface PreparedVideo {
 
 export type PreparedMedia = PreparedImage | PreparedVideo;
 
+/** A file that is only heard. It is used from where it lies. */
+export interface PreparedSound {
+  id: string;
+  kind: "audio";
+  file: string;
+  durationSec: number;
+}
+
 /** How large an input may be and how long reading it may take. All three are settings. */
 export interface MediaLimits {
   /** The prepared copy's longer edge is at most this many pixels. */

@@ -25,7 +25,7 @@ export interface EncodeSettings {
 /** The last stretch of the sound over which it fades out, when the design ends after the footage. */
 const FADE_SEC = 0.35;
 /** The blurred copy behind footage that is shown whole: `.rs-blur` of the templates' base.css. */
-const BACKDROP = { blur: 40, grow: 1.15, brightness: 0.75 };
+export const BACKDROP = { blur: 40, grow: 1.15, brightness: 0.75 };
 /** Sound is never made louder than this many dB: silence with a hum stays quiet. */
 const MOST_GAIN_DB = 20;
 /** Under this many bits a second no picture is worth sending, however small. */
@@ -80,12 +80,14 @@ export function h264Level(
   )?.[0];
 }
 
-const SCALER = "lanczos+accurate_rnd+full_chroma_int";
+export const SCALER = "lanczos+accurate_rnd+full_chroma_int";
 const rate = (fps: { num: number; den: number }): string => `${fps.num}/${fps.den}`;
-const even = (value: number): number => value - (value % 2);
+export const even = (value: number): number => value - (value % 2);
+
+type Sized = { width: number; height: number };
 
 /** The size at which footage covers a slot. */
-function coverSize(video: PreparedVideo, slot: VideoSlot, grow = 1): { width: number; height: number } {
+export function coverSize(video: Sized, slot: Sized, grow = 1): { width: number; height: number } {
   const by = Math.max(slot.width / video.width, slot.height / video.height) * grow;
   return {
     width: Math.max(slot.width, Math.ceil(video.width * by - 1e-6)),
@@ -94,7 +96,7 @@ function coverSize(video: PreparedVideo, slot: VideoSlot, grow = 1): { width: nu
 }
 
 /** The size at which footage is whole inside a slot. */
-function containSize(video: PreparedVideo, slot: VideoSlot): { width: number; height: number } {
+export function containSize(video: Sized, slot: Sized): { width: number; height: number } {
   const by = Math.min(slot.width / video.width, slot.height / video.height);
   return {
     width: Math.max(1, Math.min(slot.width, Math.round(video.width * by))),
@@ -103,7 +105,7 @@ function containSize(video: PreparedVideo, slot: VideoSlot): { width: number; he
 }
 
 /** A Gaussian blur of `sigma` pixels. A strong one is worked on a smaller copy: nothing fine is left to lose. */
-function soften(sigma: number, width: number, height: number): string {
+export function soften(sigma: number, width: number, height: number): string {
   const shrink = sigma >= 16 ? 4 : sigma >= 8 ? 2 : 1;
   const blur = `gblur=sigma=${(sigma / shrink).toFixed(3)}`;
   if (shrink === 1) return blur;
@@ -115,7 +117,8 @@ function soften(sigma: number, width: number, height: number): string {
 }
 
 /** A file's path as a filter's option in a graph takes it. */
-const quoted = (file: string): string => `'${file.replace(/[\\':]/g, "\\$&").replaceAll("'", "'\\''")}'`;
+export const quoted = (file: string): string =>
+  `'${file.replace(/[\\':]/g, "\\$&").replaceAll("'", "'\\''")}'`;
 
 /**
  * The filter graph: the footage into its slot, the blur the page asks of it, the page and the

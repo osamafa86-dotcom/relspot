@@ -38,6 +38,8 @@ export interface Scene {
   speed?: number | undefined;
   /** What the crop keeps in view. None: the centre. */
   focus?: Focus[] | undefined;
+  /** Shown whole on a blurred copy of itself, for what a crop would spoil: a document, a screen. */
+  whole?: boolean | undefined;
   /** How it begins: on a cut, or dissolving out of the scene before it. */
   join?: "cut" | "dissolve" | undefined;
   sound?: "full" | "low" | "off" | undefined;
@@ -55,13 +57,30 @@ export interface Cut {
   id: string;
   fps: { num: number; den: number };
   scenes: Scene[];
-  /** Music under all of it. `level` is 0..1 of its usual place under speech and footage. */
-  music?: { mediaId: string; inSec?: number | undefined; level?: number | undefined } | undefined;
+  /**
+   * Music under all of it. `gainDb` brings the file to its usual place under speech and
+   * footage, and `level`, 0..1, is how much of that is wanted.
+   */
+  music?:
+    | {
+        mediaId: string;
+        inSec?: number | undefined;
+        gainDb?: number | undefined;
+        level?: number | undefined;
+      }
+    | undefined;
 }
+
+/**
+ * How long a scene dissolves out of the one before it. What is seen of that one meanwhile is
+ * what its file holds after its end, so that much is left free there.
+ */
+export const DISSOLVE_SEC = 0.5;
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "must be a short lowercase id like s1 or cut-2");
 const unit = z.number().min(0).max(1);
 const second = z.number().min(0).max(36_000);
+const gain = z.number().min(-40).max(40);
 const correction = z.number().min(0.5).max(2);
 
 export const sceneTextSchema = z.strictObject({
@@ -79,9 +98,10 @@ const sceneSchema = z.strictObject({
     .array(z.strictObject({ at: second, x: unit, y: unit }))
     .max(8)
     .optional(),
+  whole: z.boolean().optional(),
   join: z.enum(["cut", "dissolve"]).optional(),
   sound: z.enum(["full", "low", "off"]).optional(),
-  gainDb: z.number().min(-30).max(30).optional(),
+  gainDb: gain.optional(),
   voice: z.strictObject({ mediaId: z.string().min(1), inSec: second }).optional(),
   tone: z
     .strictObject({ gamma: correction, red: correction, blue: correction, saturation: correction })
@@ -94,7 +114,12 @@ export const cutSchema = z.strictObject({
   fps: z.strictObject({ num: z.number().int().positive(), den: z.number().int().positive() }),
   scenes: z.array(sceneSchema).max(200),
   music: z
-    .strictObject({ mediaId: z.string().min(1), inSec: second.optional(), level: unit.optional() })
+    .strictObject({
+      mediaId: z.string().min(1),
+      inSec: second.optional(),
+      gainDb: gain.optional(),
+      level: unit.optional(),
+    })
     .optional(),
 });
 

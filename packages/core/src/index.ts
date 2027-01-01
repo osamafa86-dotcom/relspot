@@ -5,6 +5,7 @@ export {
   cutMedia,
   cutSchema,
   cutSec,
+  DISSOLVE_SEC,
   type Focus,
   readingSec,
   SCENE_TEXT_KINDS,

@@ -10,6 +10,7 @@ import {
   type RenderProgress,
   renderJob,
 } from "./job-runner.ts";
+import { mapLimited } from "./limited.ts";
 import { inspectImage, MediaError, type MediaErrorCode } from "./media.ts";
 import { writePreview } from "./previews.ts";
 import { type Scouting, scoutFile, scoutSettings } from "./scout/scout.ts";
@@ -104,19 +105,6 @@ const SCOUTS = 2;
 
 /** A renderer, and what whoever starts it wants to know: what it could not load, and how many renders it runs at once. */
 export type RendererService = RendererPort & { problems: TemplateProblem[]; concurrency: number };
-
-async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await fn(items[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
-  return results;
-}
 
 /**
  * The renderer inside this process. `snapshotEdge` is the longer edge of the copies made for
@@ -239,23 +227,19 @@ export async function createLocalRenderer(
           // A listener's own failure is not the scouting's.
         }
       };
-      return mapLimited(
-        media.map((item, index) => ({ item, index })),
-        Math.max(SCOUTS, config.concurrency),
-        async ({ item, index }) => {
-          if (signal?.aborted) throw new JobCancelledError();
-          const found = await scoutFile(jobDir, item, scoutSettings(config), {
-            ...(signal ? { signal } : {}),
-            onProgress: (part) => {
-              parts[index] = Math.min(0.99, part);
-              tell();
-            },
-          });
-          parts[index] = 1;
-          tell();
-          return found;
-        },
-      );
+      return mapLimited(media, Math.max(SCOUTS, config.concurrency), async (item, index) => {
+        if (signal?.aborted) throw new JobCancelledError();
+        const found = await scoutFile(jobDir, item, scoutSettings(config), {
+          ...(signal ? { signal } : {}),
+          onProgress: (part) => {
+            parts[index] = Math.min(0.99, part);
+            tell();
+          },
+        });
+        parts[index] = 1;
+        tell();
+        return found;
+      });
     },
     sheets: (jobDir, cells, name) => drawSheets(deps, jobDir, cells, name),
     render: (jobDir, quality, options = {}) => renderJob(deps, jobDir, { quality, ...options }),
