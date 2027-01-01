@@ -144,7 +144,8 @@ export function buildJobSpec(
   draft: Draft,
   media: MediaItem[],
   catalog: Map<string, TemplateManifest>,
-  defaults: { sizes: SizeId[] },
+  /** `language`: what the text is written in, where that is not the language of the editor's. */
+  defaults: { sizes: SizeId[]; language?: string | null },
 ): Built {
   if (draft.outcome !== "proposal") {
     return {
@@ -201,7 +202,8 @@ export function buildJobSpec(
   }
 
   const album = shown.length > 1;
-  const common = { templateId: manifest.id, ...(language ? { lang: language } : {}), sizes };
+  const lang = defaults.language ?? language;
+  const common = { templateId: manifest.id, ...(lang ? { lang } : {}), sizes };
   const pieces: Piece[] = [];
   const labels = new Map<string, string>();
   /** Pieces whose file found no place in the template: that is already said, once. */

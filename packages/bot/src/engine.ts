@@ -71,6 +71,7 @@ import {
   written,
 } from "./design-files.ts";
 import {
+  brandOfJob,
   checkProblems,
   type DesignerBasics,
   designFields,
@@ -88,6 +89,9 @@ import { B, M, type MontageStep } from "./messages.ts";
 import { canBeApart } from "./montage/gather.ts";
 import { MontageStage, storyChosen } from "./montage/stage.ts";
 import { CUT_ID } from "./montage/story.ts";
+import { draftProblems, type OutletNotice, roomFor, textProblems, withEnd } from "./outlets/checks.ts";
+import { type Identity, identityOf } from "./outlets/identity.ts";
+import { layOutBrand } from "./outlets/kit.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
 import { Stop } from "./stop.ts";
@@ -267,8 +271,10 @@ export interface MontageView {
 /** The texts that go with a delivery: one for each platform that got one. */
 interface Texts {
   byPlatform: Map<string, string>;
-  /** Every platform of the setting has its text. */
+  /** Every network of its outlet has its text. */
   complete: boolean;
+  /** Words the outlet never uses that the texts still have. */
+  banned: string[];
 }
 
 /** One Telegram message carries this many UTF-16 units. */
@@ -280,6 +286,8 @@ const MB = 1024 * 1024;
 const TELL_AGAIN_MS = 6 * 3_600_000;
 /** The key under which a round records that it said a clip was held under Telegram's limit. */
 const LIMITED_NOTE = "note:limited";
+/** And of the word that its posts have words the outlet never uses. */
+const BANNED_NOTE = "note:banned";
 /** While a job is here, its design can still be changed in words. */
 const EDITABLE: JobState[] = ["proposed", "preview_queued", "previewing", "preview_ready"];
 
@@ -1172,11 +1180,11 @@ export class JobEngine {
    * `noticeId` is the message that said they failed. False when there is nothing to do.
    */
   async retryTexts(jobId: number, noticeId?: number): Promise<boolean> {
-    const { store, api, config, log, track } = this.#deps;
+    const { store, api, log, track } = this.#deps;
     const job = store.getJob(jobId);
     if (job?.state !== "delivered" || this.#rewriting.has(jobId)) return false;
     const sent = new Set(store.deliveredKeys(jobId, job.round));
-    if (config.platforms.every((platform) => sent.has(`text:${platform.id}`))) return false;
+    if (this.#identity(job).networks.every((platform) => sent.has(`text:${platform.id}`))) return false;
     this.#rewriting.add(jobId);
     if (noticeId !== undefined) {
       await api
@@ -1880,7 +1888,7 @@ export class JobEngine {
   // ----- understanding
 
   async #understand(jobId: number): Promise<void> {
-    const job = this.#deps.store.getJob(jobId);
+    let job = this.#deps.store.getJob(jobId);
     if (job?.state !== "understanding") return;
     if (job.kind === "montage") {
       const told = await this.#tellStories(job);
@@ -1890,6 +1898,7 @@ export class JobEngine {
     let stage: Stage = "download";
     let outcome: Outcome;
     try {
+      job = this.#pinOutlet(job);
       this.#pinGroupStyle(job);
       const media = await this.#download(job);
       const briefs = await this.#inspect(job, media);
@@ -1945,13 +1954,14 @@ export class JobEngine {
         void status.set(M.montageStep(job.id, at));
       };
       try {
+        job = this.#pinOutlet(job);
         this.#pinGroupStyle(job);
         const footage = await this.#montage.read(job, { signal, onStep });
         onStep({ step: "telling" });
         const pinned = this.#pinned(job);
         const exchange = this.#exchange(job.id);
         return await this.#montage.tell(job, footage, {
-          templates: this.#videoTemplates(),
+          templates: this.#offered(job, this.#videoTemplates(), ["video"], pinned),
           ...(pinned === undefined ? {} : { pinnedTemplateId: pinned }),
           ...(exchange === undefined ? {} : { exchange }),
           signal,
@@ -1963,6 +1973,31 @@ export class JobEngine {
         await status.stop();
       }
     });
+  }
+
+  /** What the job is made by: its outlet, in the version it has, over the settings. */
+  #identity(job: Pick<JobRow, "outletId" | "outletVersion">): Identity {
+    return identityOf(job, this.#deps);
+  }
+
+  /** A request that is for no outlet yet is for the only one, where there is only one. */
+  #pinOutlet(job: JobRow): JobRow {
+    const { store, clock } = this.#deps;
+    const [only, ...others] = store.outlets();
+    if (job.outletId !== null || only === undefined || others.length > 0) return job;
+    const outlet = { outletId: only.id, outletVersion: only.version };
+    store.patchJob(job.id, outlet, clock.now());
+    return { ...job, ...outlet };
+  }
+
+  /** The templates a request is first put into: those of its outlet. One that was chosen for it goes before them. */
+  #offered(
+    job: JobRow,
+    all: TemplateManifest[],
+    kinds: MediaItem["kind"][],
+    pinned: string | undefined,
+  ): TemplateManifest[] {
+    return pinned === undefined ? this.#identity(job).templates(all, kinds) : all;
   }
 
   /** The templates the video of a montage can be put into; with a job, its own too, when it has one. */
@@ -2075,30 +2110,40 @@ export class JobEngine {
     return briefs;
   }
 
-  /** Asks Claude for a draft, and once more with what was wrong when the templates refuse it. */
+  /**
+   * Asks Claude for a draft, and once more with what was wrong when the templates refuse it or
+   * when it does not keep to the rules of its outlet. What a second draft still has against
+   * these is said above the preview: a rule of style stops nobody.
+   */
   async #draft(job: JobRow, items: MediaItem[], briefs: MediaBrief[]): Promise<Outcome> {
-    const { claude, config } = this.#deps;
-    const templates = this.#manifests();
-    const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
+    const { claude } = this.#deps;
     const { pinnedTemplateId } = notesOf(job);
+    const { profile, sizes, rules } = this.#identity(job);
+    const kinds = items.map((item) => item.kind);
+    const templates = this.#offered(job, this.#manifests(), kinds, pinnedTemplateId);
+    const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
     const exchange = this.#exchange(job.id);
     const input: UnderstandInput = {
       editorText: job.editorText,
       media: briefs,
       templates,
-      defaultSizes: config.defaultSizes,
+      defaultSizes: sizes,
+      ...rules("design"),
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       ...(exchange === undefined ? {} : { exchange }),
     };
 
     let problems: string[] | undefined;
     let asksAgain = false;
+    /** A draft that can be made, though not by every rule of its outlet. */
+    let usable: Outcome | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const answer = await this.#ask(job.id, () =>
         claude.understand(problems === undefined ? input : { ...input, problems }),
       );
       const manifest = answer.templateId === null ? undefined : catalog.get(answer.templateId);
       const draft = manifest === undefined ? answer : completeDraft(answer, manifest);
+      if (usable !== undefined && draft.outcome === "question") return usable;
       asksAgain = draft.outcome === "question";
       // One question is allowed. A second one is refused like any other bad draft.
       if (draft.outcome === "question" && draft.question !== null && exchange === undefined) {
@@ -2111,10 +2156,18 @@ export class JobEngine {
         ];
         continue;
       }
-      const built = buildJobSpec(draft, items, catalog, { sizes: config.defaultSizes });
-      if (built.ok && manifest !== undefined) return { kind: "proposal", draft, spec: built.spec, manifest };
+      const built = buildJobSpec(draft, items, catalog, { sizes, language: profile.language });
+      if (built.ok && manifest !== undefined) {
+        const proposal: Outcome = { kind: "proposal", draft, spec: built.spec, manifest };
+        const { correct } = draftProblems(profile, draft, manifest);
+        if (correct.length === 0 || usable !== undefined) return proposal;
+        usable = proposal;
+        problems = correct;
+        continue;
+      }
       problems = built.ok ? [`there is no template "${draft.templateId}"`] : built.problems;
     }
+    if (usable !== undefined) return usable;
     throw new Stop(
       asksAgain ? "second_question" : "bad_draft",
       (problems ?? []).join("; "),
@@ -2245,7 +2298,7 @@ export class JobEngine {
           if (moved) await this.#enqueued(jobId, "preview");
           break;
         }
-        await this.#show(jobId, proposalCard(jobId, outcome.draft, outcome.spec, outcome.manifest), specRev);
+        await this.#show(jobId, this.#proposalCard(job, outcome), specRev);
         moved = store.moveJob(
           jobId,
           "understanding",
@@ -2629,9 +2682,11 @@ export class JobEngine {
       ...(designNote === undefined ? [] : [M.designNote(designNote)]),
       ...remarks,
       ...(shortening === undefined ? [] : [M.shortened]),
+      ...this.#outletNotices(job, result).map(M.outletNotice),
     ];
     const ids = await sendPreview(api, job, result, {
       dir: jobDir(config.dataDir, job.id),
+      outlet: this.#identity(job).shownName,
       lowRes,
       shown: stills.length > 0,
       stories: job.kind === "montage" && this.#montage.stories(job.id).length > 1,
@@ -2671,6 +2726,19 @@ export class JobEngine {
       }
       store.patchJob(job.id, { receiptMessageId: null }, clock.now());
     }
+  }
+
+  /** What a preview has against what its outlet holds to, for whoever judges it. */
+  #outletNotices(job: JobRow, result: JobResult): OutletNotice[] {
+    const { profile } = this.#identity(job);
+    const design = this.#design(job);
+    const sec = Math.max(0, ...result.outputs.map((output) => output.durationSec ?? 0));
+    const { maxVideoSec: max } = profile;
+    return [
+      ...(design === undefined ? [] : draftProblems(profile, design.draft, design.manifest).notices),
+      // A second is shown as a whole one: a video is not called longer for a part of it.
+      ...(max !== null && sec >= max + 1 ? [{ code: "length" as const, sec, max }] : []),
+    ];
   }
 
   /** The render gave no preview: shorten the text, send the job back to its proposal, or fail it. */
@@ -2795,7 +2863,7 @@ export class JobEngine {
     }
     if (changes) await writeJobSpec(jobDir(config.dataDir, jobId), design.spec);
     const stories = job.kind === "montage" ? this.#proposal(job) : undefined;
-    const card = stories ?? proposalCard(jobId, design.draft, design.spec, design.manifest);
+    const card = stories ?? this.#proposalCard(job, design);
     await this.#show(jobId, withNote(note, card));
     const moved = store.moveJob(
       jobId,
@@ -2874,7 +2942,8 @@ export class JobEngine {
 
   /** Asks Claude to apply the change, and once more with what was wrong when the templates refuse the result. */
   async #revise(job: JobRow, notes: Notes): Promise<Revision> {
-    const { claude, config, log } = this.#deps;
+    const { claude, log } = this.#deps;
+    const { profile, sizes, rules } = this.#identity(job);
     const current = keptDraftSchema.parse(job.draft);
     const media = await this.#download(job);
     const briefs = await this.#inspect(job, media);
@@ -2887,15 +2956,25 @@ export class JobEngine {
       current,
       media: briefs,
       templates,
+      ...rules("design"),
       // Only a preview the editor has seen says anything about what they mean.
       previews: notes.origin === "preview" ? await this.#previewPictures(job) : [],
     };
+    /** What a draft has against the rules of its outlet that it can be written anew without. */
+    const lacks = (draft: Draft): string[] => {
+      const manifest = catalog.get(draft.templateId ?? "");
+      return manifest === undefined ? [] : draftProblems(profile, draft, manifest).correct;
+    };
+    // What the design had against them before the change is not asked of the change.
+    const before = new Set(lacks(current));
 
     let problems: string[] | undefined;
+    let usable: Revision | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const outcome = await this.#ask(job.id, () =>
         claude.edit(problems === undefined ? input : { ...input, problems }),
       );
+      if (usable !== undefined && outcome.outcome !== "proposal") return usable;
       if (outcome.outcome === "needs_designer") {
         // Text that does not fit is made shorter, never designed around.
         if (notes.origin === "shorten") return { kind: "note", text: M.failed.edit(job.id) };
@@ -2904,14 +2983,20 @@ export class JobEngine {
       if (outcome.outcome === "question" && outcome.question !== null) {
         return { kind: "note", text: M.editQuestion(job.id, outcome.question) };
       }
-      const built = buildJobSpec(outcome, media.items, catalog, { sizes: config.defaultSizes });
+      const built = buildJobSpec(outcome, media.items, catalog, { sizes, language: profile.language });
       const manifest = outcome.templateId === null ? undefined : catalog.get(outcome.templateId);
       if (built.ok && manifest !== undefined) {
         if (isDeepStrictEqual(outcome, current)) return { kind: "note", text: M.editNoChange(job.id) };
-        return { kind: "draft", draft: outcome, spec: built.spec, manifest };
+        const revision: Revision = { kind: "draft", draft: outcome, spec: built.spec, manifest };
+        const brought = lacks(outcome).filter((problem) => !before.has(problem));
+        if (brought.length === 0 || usable !== undefined) return revision;
+        usable = revision;
+        problems = brought;
+        continue;
       }
       problems = built.ok ? [`there is no template "${outcome.templateId}"`] : built.problems;
     }
+    if (usable !== undefined) return usable;
     log.warn("an edited draft was refused twice", { jobId: job.id, problems });
     return { kind: "note", text: M.failed.edit(job.id) };
   }
@@ -2939,7 +3024,7 @@ export class JobEngine {
     if (unchosen) {
       const footage = await this.#montage.read(job, { signal });
       const told = await this.#montage.tell(job, footage, {
-        templates: this.#videoTemplates(),
+        templates: this.#offered(job, this.#videoTemplates(), ["video"], pinnedTemplateId),
         ...pinned,
         words: instruction,
         signal,
@@ -2970,7 +3055,7 @@ export class JobEngine {
           text: M.recutRefused(job.id, {
             why: changed.why,
             shots: changed.shots,
-            maxSec: this.#deps.config.montage.maxSec ?? 0,
+            maxSec: this.#identity(job).maxSec ?? 0,
           }),
         };
       case "draft": {
@@ -3053,7 +3138,7 @@ export class JobEngine {
       await writeJobSpec(jobDir(config.dataDir, jobId), revision.spec);
       // A montage is changed in the video itself, and that is what is shown.
       if (origin === "proposal" && !isGroup(job.chatId) && job.kind !== "montage") {
-        await this.#show(jobId, proposalCard(jobId, revision.draft, revision.spec, revision.manifest));
+        await this.#show(jobId, this.#proposalCard(job, revision));
         const moved = store.moveJob(jobId, "editing", "proposed", event, { ...patch, pending: null });
         if (!moved) await this.#redraw(jobId);
         return;
@@ -3157,7 +3242,7 @@ export class JobEngine {
   async #designRounds(job: JobRow, notes: Notes, signal: AbortSignal): Promise<DesignEnding> {
     const { store, claude, config, log } = this.#deps;
     // What an attempt the last run was cut off in left in the job's folder goes first.
-    await this.#restoreDesign(job);
+    await this.#ready(job);
     const ask = notes.design;
     const current = keptDraftSchema.safeParse(job.draft).data;
     if (ask === undefined || current === undefined) {
@@ -3177,7 +3262,8 @@ export class JobEngine {
     if (ask.reference !== undefined && reference === undefined && ask.brief === STYLE_OF_REFERENCE) {
       return { kind: "note", text: M.designFailed(job.id, ask.kind) };
     }
-    const asked = current.sizes.length > 0 ? current.sizes : config.defaultSizes;
+    const identity = this.#identity(job);
+    const asked = current.sizes.length > 0 ? current.sizes : identity.sizes;
     // The sizes the request is made in now are those the design has to hold in.
     const sizes = this.#design(job)?.spec.pieces[0]?.sizes ?? asked;
     const input: DesignInput = {
@@ -3189,7 +3275,8 @@ export class JobEngine {
       sizes,
       contract: basics.contract,
       baseCss: basics.baseCss,
-      brand: basics.brand,
+      brand: await brandOfJob(jobDir(config.dataDir, job.id), basics),
+      ...identity.rules("design"),
       // A template shown in place of an unreadable one is not the design the editor has seen.
       base: { role: ask.kind === "change" && base.present ? "current" : "example", files: base.files },
     };
@@ -3347,7 +3434,8 @@ export class JobEngine {
     };
     const catalog = new Map(this.#manifests().map((entry) => [entry.id, entry]));
     catalog.set(OWN_TEMPLATE_ID, manifest);
-    const built = buildJobSpec(draft, about.items, catalog, { sizes: config.defaultSizes });
+    const { sizes, profile } = this.#identity(job);
+    const built = buildJobSpec(draft, about.items, catalog, { sizes, language: profile.language });
     if (!built.ok) {
       problems.push(...built.problems.map((problem) => `the request does not fit the design: ${problem}`));
     }
@@ -3536,6 +3624,11 @@ export class JobEngine {
    * nor its description; a template the database does not know is not drawn.
    */
   async #ready(job: JobRow): Promise<void> {
+    const { store, config } = this.#deps;
+    // Its outlet's look as well, as it was when the request began.
+    await layOutBrand(jobDir(config.dataDir, job.id), this.#identity(job).outlet, (sha) =>
+      store.outletFile(sha),
+    );
     await this.#restoreDesign(job);
   }
 
@@ -3667,6 +3760,7 @@ export class JobEngine {
     const job = store.getJob(jobId);
     if (job?.state !== "delivering") return;
     const dir = jobDir(config.dataDir, jobId);
+    const outlet = this.#identity(job).shownName;
     let files = 0;
     try {
       const listed = await readFile(path.join(dir, "output", "final", "result.json"), "utf8");
@@ -3680,6 +3774,7 @@ export class JobEngine {
         const slide = pieces.length > 1 ? pieces.indexOf(output.pieceId) + 1 : undefined;
         const messageId = await sendFinal(api, job, output, {
           dir,
+          outlet,
           ...(slide === undefined ? {} : { slide }),
         });
         store.markDelivered(jobId, job.round, key, messageId, clock.now());
@@ -3708,7 +3803,10 @@ export class JobEngine {
     await removeJobMedia(dir, "work");
     const bytes = await folderBytes(dir);
     // A style of the request's own can be kept for the team from here.
-    const card = deliveredCard(jobId, files, this.#unsavedStyle(job) !== undefined, this.#approver(job));
+    const card = deliveredCard(jobId, files, this.#unsavedStyle(job) !== undefined, {
+      approvedBy: this.#approver(job),
+      outlet,
+    });
     await this.#show(jobId, card).catch((error: unknown) =>
       log.warn("the status could not be updated", { jobId, error }),
     );
@@ -3740,7 +3838,7 @@ export class JobEngine {
   #writeTexts(job: JobRow): Promise<Texts> {
     const work = this.#composeTexts(job).catch((error: unknown): Texts => {
       this.#deps.log.error("the platform texts could not be written", { jobId: job.id, error });
-      return { byPlatform: new Map(), complete: false };
+      return { byPlatform: new Map(), complete: false, banned: [] };
     });
     this.#texts.set(job.id, work);
     this.#deps.track(work);
@@ -3749,32 +3847,42 @@ export class JobEngine {
 
   /** Asks Claude for the texts, and once more with what was wrong: a platform left out, a text over its limit. */
   async #composeTexts(job: JobRow): Promise<Texts> {
-    const { claude, config, voice } = this.#deps;
+    const { claude, voice } = this.#deps;
+    const { profile, networks, rules } = this.#identity(job);
     // The posts of a montage are written from what its video shows and says.
     const editorText = job.kind === "montage" ? this.#montage.words(job) : job.editorText;
-    const input: TextsInput = { editorText, voice, platforms: config.platforms };
+    // What the program adds to a post is taken off the room it is written in.
+    const platforms = networks.map((network) => ({ ...network, maxChars: roomFor(profile, network) }));
+    const input: TextsInput = { editorText, voice, platforms, ...rules("posts") };
     let byPlatform = new Map<string, string>();
     let problems: string[] = [];
+    const banned = new Set<string>();
     for (let attempt = 0; attempt < 2; attempt++) {
       const entries = await this.#ask(job.id, () =>
         claude.platformTexts(problems.length === 0 ? input : { ...input, problems }),
       );
       byPlatform = new Map();
       problems = [];
-      for (const platform of config.platforms) {
+      banned.clear();
+      for (const platform of platforms) {
         const text = entries.find((entry) => entry.platform === platform.id)?.text.trim() ?? "";
         if (text === "") {
           problems.push(`there is no text for "${platform.id}"`);
           continue;
         }
-        if (text.length > MESSAGE_LIMIT) {
+        const whole = withEnd(profile, text, networks.find(({ id }) => id === platform.id) ?? platform);
+        if (whole.length > MESSAGE_LIMIT) {
+          const room = MESSAGE_LIMIT - (whole.length - text.length);
           problems.push(
-            `the text for "${platform.id}" is ${text.length} characters long; at most ${MESSAGE_LIMIT} can be delivered`,
+            `the text for "${platform.id}" is ${text.length} characters long; at most ${room} can be delivered`,
           );
           continue;
         }
         // A text over its platform's limit is still delivered, marked as such, if a second try does not mend it.
-        byPlatform.set(platform.id, text);
+        byPlatform.set(platform.id, whole);
+        const found = textProblems(profile, text);
+        for (const word of found.banned) banned.add(word);
+        problems.push(...found.correct.map((problem) => `the text for "${platform.id}": ${problem}`));
         const count = platform.count(text);
         if (count > platform.maxChars) {
           problems.push(
@@ -3784,7 +3892,11 @@ export class JobEngine {
       }
       if (problems.length === 0) break;
     }
-    return { byPlatform, complete: config.platforms.every((platform) => byPlatform.has(platform.id)) };
+    return {
+      byPlatform,
+      complete: networks.every((network) => byPlatform.has(network.id)),
+      banned: [...banned],
+    };
   }
 
   /**
@@ -3793,21 +3905,27 @@ export class JobEngine {
    * notice when this is such a second try.
    */
   async #deliverTexts(job: JobRow, noticeId?: number): Promise<void> {
-    const { store, clock, api, config, log } = this.#deps;
+    const { store, clock, api, log } = this.#deps;
+    const { networks, shownName } = this.#identity(job);
     const sent = new Set(store.deliveredKeys(job.id, job.round));
-    const missing = config.platforms.filter((platform) => !sent.has(`text:${platform.id}`));
+    const missing = networks.filter((platform) => !sent.has(`text:${platform.id}`));
     // Nothing is asked of Claude when every text has arrived.
     const texts = missing.length === 0 ? undefined : await (this.#texts.get(job.id) ?? this.#writeTexts(job));
     for (const platform of missing) {
       const key = `text:${platform.id}`;
       const text = texts?.byPlatform.get(platform.id);
       if (text === undefined) continue;
-      const messageId = await sendPost(api, job, platform, text);
+      const messageId = await sendPost(api, job, platform, text, shownName);
       store.markDelivered(job.id, job.round, key, messageId, clock.now());
       store.linkMessage(job.chatId, messageId, job.id, "final", job.specRev);
       sent.add(key);
     }
-    if (!config.platforms.every((platform) => sent.has(`text:${platform.id}`))) {
+    if (texts !== undefined && texts.banned.length > 0 && !sent.has(BANNED_NOTE)) {
+      const note = await this.#tell(job, M.postsBanned(job.id, texts.banned));
+      store.markDelivered(job.id, job.round, BANNED_NOTE, note.message_id, clock.now());
+      store.linkMessage(job.chatId, note.message_id, job.id, "final", job.specRev);
+    }
+    if (!networks.every((network) => sent.has(`text:${network.id}`))) {
       await this.#textsNotice(job, noticeId);
     } else if (noticeId !== undefined) {
       await api
@@ -3857,7 +3975,7 @@ export class JobEngine {
 
   /** The stored draft (or this one) with the job it describes. Nothing when it no longer fits the templates. */
   #design(job: JobRow, other?: Draft): Designed | undefined {
-    const { store, config } = this.#deps;
+    const { store } = this.#deps;
     const draft = other ?? keptDraftSchema.safeParse(job.draft).data;
     if (draft === undefined) return undefined;
     const catalog = new Map(this.#manifests(job).map((manifest) => [manifest.id, manifest]));
@@ -3865,7 +3983,8 @@ export class JobEngine {
     const items = store
       .listMedia(job.id)
       .map((row): MediaItem => ({ id: row.mediaId, kind: row.kind, file: row.file ?? "" }));
-    const built = buildJobSpec(draft, items, catalog, { sizes: config.defaultSizes });
+    const { sizes, profile } = this.#identity(job);
+    const built = buildJobSpec(draft, items, catalog, { sizes, language: profile.language });
     return built.ok && manifest !== undefined ? { draft, spec: built.spec, manifest } : undefined;
   }
 
@@ -3873,10 +3992,15 @@ export class JobEngine {
     const design = this.#design(job);
     if (design === undefined) return undefined;
     const { draft, spec, manifest } = design;
-    if (as === "proposal") return proposalCard(job.id, draft, spec, manifest);
+    if (as === "proposal") return this.#proposalCard(job, design);
+    const about = { outlet: this.#identity(job).shownName };
     return draft.cut === undefined
-      ? summaryCard(job.id, draft, spec, manifest)
-      : cutSummaryCard(job.id, draft, spec, manifest, this.#montage.scenes(job.id, draft));
+      ? summaryCard(job.id, draft, spec, manifest, about)
+      : cutSummaryCard(job.id, draft, spec, manifest, this.#montage.scenes(job.id, draft), about);
+  }
+
+  #proposalCard(job: JobRow, { draft, spec, manifest }: Designed): Card {
+    return proposalCard(job.id, draft, spec, manifest, { outlet: this.#identity(job).shownName });
   }
 
   /** The proposal as the stored draft gives it; of a montage, the stories it offers. */

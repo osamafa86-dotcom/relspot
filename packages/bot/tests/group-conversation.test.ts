@@ -254,7 +254,7 @@ describe("what a member can have done by words", () => {
     const words = await t.tg.text(huda, "اعتمد", { chat: t.group, replyTo: t.preview.id });
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("delivered");
-    expect(said(t, t.group)).toContain(M.delivered(1, 1, "هدى"));
+    expect(said(t, t.group)).toContain(M.delivered(1, 1, { approvedBy: "هدى" }));
     expect(inGroup(t, t.group).find((message) => message.text === "تم الاعتماد")?.replyTo).toBe(words);
     // What is said of the request still answers the request.
     expect(inGroup(t, t.group).find((message) => message.method === "sendDocument")?.replyTo).toBe(t.asked);

@@ -17,12 +17,24 @@ export const clipIds = (spec: Pick<JobSpec, "media" | "cuts">): Set<string> =>
     ...(spec.cuts ?? []).map((cut) => cut.id),
   ]);
 
-const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Design => {
+/** `outlet`: the page it is for, where there are several. */
+interface About {
+  outlet?: string | undefined;
+}
+
+const design = (
+  jobId: number,
+  draft: Draft,
+  spec: JobSpec,
+  manifest: TemplateManifest,
+  about: About,
+): Design => {
   const clips = clipIds(spec);
   const isClip = (piece: JobSpec["pieces"][number]): boolean =>
     Object.values(piece.media).some((placed) => placed.some((p) => clips.has(p.mediaId)));
   return {
     jobId,
+    ...(about.outlet === undefined ? {} : { outlet: about.outlet }),
     template: manifest.name,
     sizes: spec.pieces[0]?.sizes ?? [],
     slides: spec.pieces.length,
@@ -52,9 +64,15 @@ export const gatheringOverCard = (g: Gathered): Required<Card> => ({
 });
 
 /** The proposal: what the design will say and look like, before anything is rendered. */
-export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
+export function proposalCard(
+  jobId: number,
+  draft: Draft,
+  spec: JobSpec,
+  manifest: TemplateManifest,
+  about: About = {},
+): Card {
   return {
-    text: M.proposal(design(jobId, draft, spec, manifest)),
+    text: M.proposal(design(jobId, draft, spec, manifest, about)),
     buttons: new InlineKeyboard()
       .text(B.go, `j:${jobId}:go`)
       .text(B.otherTemplate, `j:${jobId}:tpl`)
@@ -65,8 +83,14 @@ export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifes
 }
 
 /** What a preview shows, in words. It has no buttons: the preview carries them. */
-export function summaryCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
-  return { text: M.summary(design(jobId, draft, spec, manifest)) };
+export function summaryCard(
+  jobId: number,
+  draft: Draft,
+  spec: JobSpec,
+  manifest: TemplateManifest,
+  about: About = {},
+): Card {
+  return { text: M.summary(design(jobId, draft, spec, manifest, about)) };
 }
 
 /** A message of Telegram carries this much. */
@@ -88,9 +112,10 @@ export function cutSummaryCard(
   spec: JobSpec,
   manifest: TemplateManifest,
   scenes: { shot: number; seen?: string }[],
+  about: About = {},
 ): Card {
   const { cut, story } = draft;
-  const { text } = summaryCard(jobId, draft, spec, manifest);
+  const { text } = summaryCard(jobId, draft, spec, manifest, about);
   if (cut === undefined) return { text };
   const starts = sceneStarts(cut);
   const listed = cut.scenes.map((scene, index) => ({
@@ -152,8 +177,13 @@ export function failureCard(jobId: number, text: string, retry: boolean): Card {
  * The request was delivered. A style of its own that the team has not saved can be saved from
  * here. `approvedBy` is said in a group, where anyone can approve.
  */
-export function deliveredCard(jobId: number, files: number, saveStyle: boolean, approvedBy?: string): Card {
-  const text = M.delivered(jobId, files, approvedBy);
+export function deliveredCard(
+  jobId: number,
+  files: number,
+  saveStyle: boolean,
+  about: About & { approvedBy?: string | undefined } = {},
+): Card {
+  const text = M.delivered(jobId, files, about);
   return saveStyle ? { text, buttons: new InlineKeyboard().text(B.saveStyle, `j:${jobId}:save`) } : { text };
 }
 

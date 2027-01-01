@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { type FieldValue, parseManifest, type TemplateManifest } from "@relspot/core";
@@ -6,25 +7,28 @@ import {
   brandCss,
   type FontFamily,
   loadBrand,
+  loadJobBrand,
   type JobFailure as RenderFailure,
 } from "@relspot/renderer";
 import type { FieldEntry } from "./claude/schemas.ts";
 import { type DesignFile, readTemplateFolder, type StoredFile, textFiles } from "./design-files.ts";
 import type { RendererPort } from "./renderer-port.ts";
 
-/** What every designer request carries, whatever the job: read once. */
 /** What the designer is asked for when the editor sent a picture and no words. */
 export const STYLE_OF_REFERENCE = "Follow the style of the reference picture.";
 /** The name of the reference picture among a job's inputs. It is no medium of the job. */
 export const REFERENCE_ID = "reference";
 
+/** What every designer request carries, whatever the job: read once. */
 export interface DesignerBasics {
   /** The team's guide to writing a template. */
   contract: string;
   /** The stylesheet every template starts from. */
   baseCss: string;
-  /** The brand's colours and typefaces, by the names the stylesheets use. */
+  /** The built-in brand's colours and typefaces, by the names the stylesheets use. */
   brand: string;
+  /** The same as it was read: what an outlet's own brand is laid over. */
+  builtin: Brand;
   /** A built-in template, for a request whose own template cannot be read. */
   example: DesignFile[];
 }
@@ -49,7 +53,13 @@ export async function loadDesignerBasics(
     loadBrand(renderer.brandDir),
     readTemplateFolder(example.dir),
   ]);
-  return { contract, baseCss, brand: brandInWords(brand), example: textFiles(files) };
+  return { contract, baseCss, brand: brandInWords(brand), builtin: brand, example: textFiles(files) };
+}
+
+/** The brand one request is designed in, in words: that of its own folder where it holds one. */
+export async function brandOfJob(jobFolder: string, basics: DesignerBasics): Promise<string> {
+  const dir = path.join(jobFolder, "brand");
+  return existsSync(dir) ? brandInWords(await loadJobBrand(dir, basics.builtin)) : basics.brand;
 }
 
 const weightsOf = (family: FontFamily): string =>
@@ -59,11 +69,16 @@ const weightsOf = (family: FontFamily): string =>
 function brandInWords(brand: Brand): string {
   const variables = /:root \{[^}]*\}/.exec(brandCss(brand))?.[0] ?? "";
   const { heading, body } = brand.fonts;
+  const lacking = heading.before ?? body.before;
   return [
     `The brand is "${brand.name}". It publishes in the language "${brand.language}".`,
     "The variables /brand/brand.css defines:",
     variables,
-    `The heading typeface is "${heading.family}" (weights it has: ${weightsOf(heading)}); the body typeface is "${body.family}" (weights it has: ${weightsOf(body)}). No other typeface can be loaded.`,
+    `The heading typeface is "${heading.family}" (weights it has: ${weightsOf(heading)}); the body typeface is "${body.family}" (weights it has: ${weightsOf(body)}). No other typeface can be loaded.${
+      lacking === undefined
+        ? ""
+        : ` Characters they lack are drawn in "${lacking.family}" by themselves: always name a typeface by its variable, which holds both.`
+    }`,
     "The logo is drawn by the runtime into the element that carries `data-logo`, as the contract describes.",
   ].join("\n");
 }

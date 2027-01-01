@@ -178,8 +178,8 @@ describe("whoever is in the group", () => {
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("delivered");
     expect(documents(t, t.group as never)).toHaveLength(1);
-    expect(said(t, t.group)).toContain(M.delivered(1, 1, "هدى"));
-    expect(M.delivered(1, 1, "هدى")).toContain("اعتمده: هدى");
+    expect(said(t, t.group)).toContain(M.delivered(1, 1, { approvedBy: "هدى" }));
+    expect(M.delivered(1, 1, { approvedBy: "هدى" })).toContain("اعتمده: هدى");
   });
 
   it("can ask for a change: it is that person who is waited for, by name", async () => {

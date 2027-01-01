@@ -95,13 +95,15 @@ export async function sendPreview(
     shown?: boolean;
     /** The montage has other stories to choose from. */
     stories?: boolean;
+    /** The page it is for, where there are several. */
+    outlet?: string | undefined;
   },
 ): Promise<number[]> {
   const notes = [
     ...(opts.note === undefined ? [] : [opts.note]),
     ...(opts.lowRes === "photo" ? [M.sendAsFile] : opts.lowRes === "file" ? [M.lowResFile] : []),
   ];
-  const text = M.preview(job.id, notes);
+  const text = M.preview(job.id, notes, opts.outlet);
   const buttons = previewButtons(job.id, job.specRev, { stories: opts.stories === true });
   const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
 
@@ -149,13 +151,13 @@ export async function sendFinal(
   api: Api,
   job: JobRow,
   output: JobOutput,
-  opts: { dir: string; slide?: number },
+  opts: { dir: string; slide?: number; outlet?: string | undefined },
 ): Promise<number> {
   const ext = path.extname(output.file).slice(1) || "jpg";
   const name = finalFileName(job.id, output.pieceId, output.size, ext);
   const sent = await api.sendDocument(job.chatId, new InputFile(path.join(opts.dir, output.file), name), {
     ...addressOf(job),
-    caption: M.fileCaption(job.id, output.size, opts.slide),
+    caption: M.fileCaption(job.id, output.size, opts),
     // Telegram must not look into the file and decide that it is a picture or a video to compress.
     disable_content_type_detection: true,
   });
@@ -166,8 +168,14 @@ export async function sendFinal(
  * Sends one platform's text: the message is the post and nothing else, ready to copy. The
  * one button under it does nothing; it says where the text goes and how long it is there.
  */
-export async function sendPost(api: Api, job: JobRow, platform: Platform, text: string): Promise<number> {
-  const label = M.platformButton(platform.name, platform.count(text), platform.maxChars);
+export async function sendPost(
+  api: Api,
+  job: JobRow,
+  platform: Platform,
+  text: string,
+  outlet?: string,
+): Promise<number> {
+  const label = M.platformButton(platform.name, platform.count(text), platform.maxChars, outlet);
   const sent = await api.sendMessage(job.chatId, text, {
     ...addressOf(job),
     reply_markup: new InlineKeyboard().text(label, "n"),

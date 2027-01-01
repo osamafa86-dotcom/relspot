@@ -2,6 +2,7 @@ import type { AiPreset } from "./ai/routes.ts";
 import type { AiStep } from "./ai/steps.ts";
 import type { JobState } from "./job-states.ts";
 import type { CutFault } from "./montage/story.ts";
+import type { OutletNotice } from "./outlets/checks.ts";
 
 /**
  * Everything an editor or an admin reads, in one place. The button labels are fixed by the
@@ -61,6 +62,8 @@ const short = (name: string, max = 32): string => {
 /** A design in words. The first field is the template's main text: the words the design will carry. */
 export interface Design {
   jobId: number;
+  /** The page it is for, where there are several. */
+  outlet?: string;
   template: string;
   sizes: string[];
   slides: number;
@@ -80,6 +83,13 @@ const described = (head: string[], design: Design): string => {
   );
   return [first.join(" · "), ...lines].join("\n");
 };
+
+const guillemets = (words: string[]): string => words.map((word) => `«${word}»`).join("، ");
+/** The page something is for, after what names it. Nothing while there is one page only. */
+const forOutlet = (name: string | undefined): string => (name === undefined ? "" : ` · ${short(name, 40)}`);
+/** A language as an Arabic reader calls it. */
+const languageName = (tag: string): string =>
+  new Intl.DisplayNames(["ar"], { type: "language" }).of(tag) ?? tag;
 
 const ORDINALS = [
   "الأول",
@@ -114,6 +124,7 @@ const PICTURES = ["صورة واحدة", "صورتان", "صور", "صورة"] a
 const SOUNDS = ["ملف صوتي", "ملفان صوتيان", "ملفات صوتية", "ملفاً صوتياً"] as const;
 const DOCUMENTS = ["مستند", "مستندان", "مستندات", "مستنداً"] as const;
 const SHOTS = ["لقطة واحدة", "لقطتان", "لقطات", "لقطة"] as const;
+const LETTERS = ["حرف واحد", "حرفان", "أحرف", "حرفاً"] as const;
 const SCENES = ["مشهد واحد", "مشهدان", "مشاهد", "مشهداً"] as const;
 
 /** A moment of a video, or its length, as a player shows it: 1:04. */
@@ -170,6 +181,8 @@ export interface StoriesShown {
   weaker: { all: number; dark: number; blurred: number; shaky: number; repeated: number };
   /** What the editor should know of the material: files left out, speech nobody wrote out. */
   remarks: string[];
+  /** The page it is for, where there are several. */
+  outlet?: string;
   stories: { title: string; summary: string; seconds: number; scenes: number; shots: number[] }[];
 }
 
@@ -345,7 +358,7 @@ export const M = {
     ];
     const shots = `${count(s.shots, SHOTS)}${s.weaker.all > 0 ? `، منها ${s.weaker.all} أضعف (${why.join("، ")})` : ""}`;
     return [
-      [`مونتاج #${s.jobId}`, came.join("، "), shots].join(" · "),
+      [`مونتاج #${s.jobId}${forOutlet(s.outlet)}`, came.join("، "), shots].join(" · "),
       ...s.remarks,
       ...s.stories.map((story, index) =>
         [
@@ -423,10 +436,13 @@ export const M = {
   receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
   /** What is proposed, before anything is rendered. */
   proposal: (design: Design): string =>
-    described([`استلمت الطلب #${design.jobId}`, `القالب المقترح: «${design.template}»`], design),
+    described(
+      [`استلمت الطلب #${design.jobId}${forOutlet(design.outlet)}`, `القالب المقترح: «${design.template}»`],
+      design,
+    ),
   /** The same, as a record of what a preview shows. */
   summary: (design: Design): string =>
-    described([`الطلب #${design.jobId}`, `القالب: «${design.template}»`], design),
+    described([`الطلب #${design.jobId}${forOutlet(design.outlet)}`, `القالب: «${design.template}»`], design),
   question: (jobId: number, question: string, inGroup = false): string =>
     `الطلب #${jobId} · سؤال قبل أن أبدأ:\n${short(question, 1000)}\n\n${
       inGroup ? "أجيبوا بالرد على هذه الرسالة." : "أرسل الجواب في رسالة."
@@ -478,7 +494,7 @@ export const M = {
     ({
       understand: "فهم الطلب",
       edit: "التعديل بالكلام",
-      texts: "نصوص المنصات",
+      texts: "نصوص الشبكات",
       design: "التصميم الجديد",
       chat: "المحادثة",
       listen: "سماع الكلام",
@@ -724,20 +740,30 @@ export const M = {
         : "أرسل مقطعاً أقصر مع النص."
     }`,
   delivering: (jobId: number): string => `الطلب #${jobId} · أرسل الملفات…`,
-  delivered: (jobId: number, files: number, approvedBy?: string): string =>
+  delivered: (
+    jobId: number,
+    files: number,
+    { approvedBy, outlet }: { approvedBy?: string | undefined; outlet?: string | undefined } = {},
+  ): string =>
     [
-      `✅ الطلب #${jobId}`,
+      `✅ الطلب #${jobId}${forOutlet(outlet)}`,
       `سُلّم: ${fileCount(files)}`,
       ...(approvedBy === undefined ? [] : [`اعتمده: ${short(approvedBy, 64)}`]),
     ].join(" · "),
   /** Under one delivered file. `slide` counts from one, and is given for albums only. */
-  fileCaption: (jobId: number, size: string, slide?: number): string =>
-    slide === undefined ? `#${jobId} · ${size}` : `#${jobId} · ${size} · شريحة ${slide}`,
+  fileCaption: (
+    jobId: number,
+    size: string,
+    { slide, outlet }: { slide?: number; outlet?: string | undefined } = {},
+  ): string => `#${jobId} · ${size}${slide === undefined ? "" : ` · شريحة ${slide}`}${forOutlet(outlet)}`,
   /** The button under a platform's text: where it goes and how long it is there. */
-  platformButton: (name: string, count: number, max: number): string =>
-    `${name} · ${count > max ? "⚠️ " : ""}${count}/${max}`,
-  textsWorking: (jobId: number): string => `الطلب #${jobId} · أكتب نصوص المنصات…`,
-  textsFailed: (jobId: number): string => `الطلب #${jobId}: الملفات وصلت، لكن تعذّرت كتابة نصوص المنصات كلها.`,
+  platformButton: (name: string, count: number, max: number, outlet?: string): string =>
+    `${name} · ${count > max ? "⚠️ " : ""}${count}/${max}${forOutlet(outlet)}`,
+  textsWorking: (jobId: number): string => `الطلب #${jobId} · أكتب نصوص الشبكات…`,
+  textsFailed: (jobId: number): string => `الطلب #${jobId}: الملفات وصلت، لكن تعذّرت كتابة نصوص الشبكات كلها.`,
+  /** Below the posts: words the page never uses stayed in them after a second writing. */
+  postsBanned: (jobId: number, words: string[]): string =>
+    `⚠️ الطلب #${jobId}: في نصوص الشبكات كلمات لا تستعملها هذه المنصة: ${guillemets(words)}. عدّلها قبل النشر.`,
 
   // ----- the preview and edits
   previewWorking: (jobId: number): string => `الطلب #${jobId} · أجهّز المعاينة…`,
@@ -764,8 +790,23 @@ export const M = {
     ahead > 0
       ? `الطلب #${jobId} في قائمة الانتظار · قبله ${ahead}`
       : `الطلب #${jobId} في قائمة الانتظار · دوره التالي`,
-  preview: (jobId: number, notes: string[]): string =>
-    [`معاينة سريعة · الطلب #${jobId}`, ...notes].join("\n"),
+  preview: (jobId: number, notes: string[], outlet?: string): string =>
+    [`معاينة سريعة · الطلب #${jobId}${forOutlet(outlet)}`, ...notes].join("\n"),
+  /** Above a preview: what the design has against what its page holds to. */
+  outletNotice: (notice: OutletNotice): string => {
+    switch (notice.code) {
+      case "banned":
+        return `⚠️ كلمات لا تستعملها هذه المنصة ما زالت في النص: ${guillemets(notice.words)}.`;
+      case "long":
+        return `⚠️ العنوان ${count(notice.chars, LETTERS)}، وحدّ هذه المنصة ${notice.max}.`;
+      case "source":
+        return "⚠️ لا مصدر على التصميم، وهذه المنصة تشترط ذكره. اكتب لي المصدر لأضيفه.";
+      case "length":
+        return `⚠️ مدة الفيديو ${playerTime(notice.sec)}، وحدّ هذه المنصة ${playerTime(notice.max)}.`;
+      case "translated":
+        return `النص مترجم إلى ${languageName(notice.language)} كما تكتب هذه المنصة. راجع الترجمة قبل الاعتماد.`;
+    }
+  },
   /** Under the moving preview of a clip. `slide` counts from one, and is given for albums only. */
   previewClip: (jobId: number, slide?: number): string =>
     [
@@ -830,7 +871,7 @@ export const M = {
   helpTalk:
     "اكتب لي كما تكتب لزميل وسأفهم وأنفّذ: «اعتمد»، «غيّر العنوان إلى…»، «اعمل من هذا النص اقتباساً ونفّذه»، أو اسألني عن طلباتك والقوالب.",
   help: [
-    "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",
+    "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل شبكة.",
     "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
     "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)",
   ].join("\n\n"),

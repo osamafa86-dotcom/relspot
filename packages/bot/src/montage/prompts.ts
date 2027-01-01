@@ -3,6 +3,7 @@ import {
   type AudioBlock,
   catalogue,
   image,
+  outletRules,
   type Picture,
   RULES,
   refused,
@@ -32,6 +33,8 @@ export interface StoryRules {
   defaultSizes: SizeId[];
   /** The editor chose the template, or the group works in it. */
   pinnedTemplateId?: string;
+  /** What the outlet the work is for holds to, in words. */
+  outlet?: string;
 }
 
 export interface StoryInput extends StoryRules {
@@ -215,6 +218,7 @@ export const storyRequest = (input: StoryInput): StepRequest => ({
       text: [
         shotLog(input.material),
         limits(input),
+        ...outletRules(input.outlet),
         ...(input.exchange
           ? [
               `You asked the editor: ${JSON.stringify(input.exchange.question)}\nThe editor answered:\n${sealed("editor_answer", input.exchange.answer)}\nNo further question may be asked: return stories.`,
@@ -239,6 +243,7 @@ export const recutRequest = (input: RecutInput): StepRequest => ({
         shotLog(input.material),
         `## The video as it is\n\n${JSON.stringify(input.current, null, 2)}\n\n${input.timeline}`,
         limits(input),
+        ...outletRules(input.outlet),
         ...refused(input.problems, "your previous answer"),
         ...material(input),
         `The editor's instruction:\n${sealed("editor_instruction", input.instruction)}`,

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { cutSec, type MediaItem, type TemplateManifest } from "@relspot/core";
+import { cutSec, type MediaItem, type SizeId, type TemplateManifest } from "@relspot/core";
 import type { SheetCell } from "@relspot/renderer";
 import { aiRoutes } from "../ai/routes.ts";
 import { presetOf } from "../ai/service.ts";
@@ -14,6 +14,9 @@ import { MOST_BYTES, textOfDocument } from "../documents.ts";
 import { DriveError, type DriveFile } from "../drive.ts";
 import { inputName, jobDir } from "../job-files.ts";
 import { M, type MontageStep, type StoriesShown } from "../messages.ts";
+import { draftProblems } from "../outlets/checks.ts";
+import { identityOf } from "../outlets/identity.ts";
+import type { OutletProfile } from "../outlets/profile.ts";
 import { Stop } from "../stop.ts";
 import { CUT_BYTES_PER_SECOND } from "../storage.ts";
 import type { DocumentRow, JobMediaRow, JobRow } from "../store/store.ts";
@@ -156,6 +159,16 @@ export function storyChosen(words: string, stories: number, named = false): numb
       : NUMBER_WORDS.find(([form]) => form.test(which))?.[1];
   return no !== undefined && no >= 1 && no <= stories ? no : undefined;
 }
+
+/** What a story has against the rules of its outlet that it can be told anew without. */
+const lacks = (
+  profile: OutletProfile,
+  draft: Draft,
+  catalog: ReadonlyMap<string, TemplateManifest>,
+): string[] => {
+  const manifest = catalog.get(draft.templateId ?? "");
+  return manifest === undefined ? [] : draftProblems(profile, draft, manifest).correct;
+};
 
 /** The stories that were offered, as the model is told what an answer answers. */
 const offered = (stories: readonly Draft[]): string =>
@@ -538,8 +551,9 @@ export class MontageStage {
       signal?: AbortSignal;
     },
   ): Promise<Told> {
-    const { claude, config, log, ask } = this.#deps;
+    const { claude, log, ask } = this.#deps;
     const { pinnedTemplateId, signal } = opts;
+    const { sizes, maxSec, profile, rules: rulesFor } = identityOf(job, this.#deps);
     const exchange =
       opts.words === undefined
         ? opts.exchange
@@ -547,16 +561,17 @@ export class MontageStage {
     const templates = opts.templates.filter(
       ({ id }) => pinnedTemplateId === undefined || id === pinnedTemplateId,
     );
-    const limit = this.#limit();
+    const limit = { defaultSizes: sizes, ...(maxSec === undefined ? {} : { maxSec }) };
+    const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
     const rules = {
-      catalog: new Map(templates.map((manifest) => [manifest.id, manifest])),
-      defaultSizes: config.defaultSizes,
+      catalog,
       ...limit,
+      language: profile.language,
       editorText: this.#written(job, kept, [exchange?.answer]),
     };
     const input = {
       ...limit,
-      defaultSizes: config.defaultSizes,
+      ...rulesFor("design"),
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       material: describeLog(kept.log),
       editorText: this.#written(job, kept),
@@ -587,7 +602,11 @@ export class MontageStage {
       problems =
         made.length === 0
           ? ["there is no story in the answer"]
-          : made.flatMap((one, index) => one.problems.map((problem) => `story ${index + 1}: ${problem}`));
+          : made.flatMap((one, index) =>
+              [...one.problems, ...(one.ok ? lacks(profile, one.draft, catalog) : [])].map(
+                (problem) => `story ${index + 1}: ${problem}`,
+              ),
+            );
       const whole = made.flatMap((one) => (one.ok ? [one.draft] : []));
       if (whole.length >= best.length) best = whole;
       if (problems.length === 0) break;
@@ -606,7 +625,7 @@ export class MontageStage {
     const offers: Draft[] = [];
     let room: Room = "ok";
     for (const draft of best) {
-      const verdict = await this.#room(draft);
+      const verdict = await this.#room(draft, sizes);
       if (verdict === "ok") offers.push(draft);
       else room = verdict;
     }
@@ -621,21 +640,15 @@ export class MontageStage {
     return { kind: "stories", stories: offers };
   }
 
-  /** The longest a video may be, where the settings limit it. */
-  #limit(): { maxSec?: number } {
-    const { maxSec } = this.#deps.config.montage;
-    return maxSec === undefined ? {} : { maxSec };
-  }
-
   /** How many seconds of scenes are made for a video: its own, in every size. */
-  #work(draft: Draft): number {
-    return lasts(draft) * (draft.sizes.length || this.#deps.config.defaultSizes.length);
+  #work(draft: Draft, sizes: readonly SizeId[]): number {
+    return lasts(draft) * (draft.sizes.length || sizes.length);
   }
 
   /** Whether the disk has room to put a video together in all its sizes, beside what it holds already. */
-  async #room(draft: Draft, held = 0): Promise<Room> {
+  async #room(draft: Draft, sizes: readonly SizeId[], held = 0): Promise<Room> {
     const { admit } = this.#deps;
-    const work = Math.max(0, this.#work(draft) - held);
+    const work = Math.max(0, this.#work(draft, sizes) - held);
     return (await admit?.(0, undefined, Math.ceil(work * CUT_BYTES_PER_SECOND))) ?? "ok";
   }
 
@@ -654,8 +667,9 @@ export class MontageStage {
       signal?: AbortSignal;
     },
   ): Promise<Recut> {
-    const { claude, config, log, ask } = this.#deps;
+    const { claude, log, ask } = this.#deps;
     const { instruction, previews, pinnedTemplateId, signal } = opts;
+    const { sizes, maxSec, profile, rules: rulesFor } = identityOf(job, this.#deps);
     const draft = keptDraftSchema.parse(job.draft);
     const { cut, story } = draft;
     if (cut === undefined || story === undefined) throw new Error("the job has no video to change");
@@ -670,15 +684,19 @@ export class MontageStage {
     const templates = opts.templates.filter(
       ({ id }) => pinnedTemplateId === undefined || id === pinnedTemplateId,
     );
+    const limit = { defaultSizes: sizes, ...(maxSec === undefined ? {} : { maxSec }) };
+    const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
+    // What the video had against its outlet's rules before the change is not asked of the change.
+    const before = new Set(lacks(profile, draft, catalog));
     const rules = {
-      catalog: new Map(templates.map((manifest) => [manifest.id, manifest])),
-      defaultSizes: config.defaultSizes,
-      ...this.#limit(),
+      catalog,
+      ...limit,
+      language: profile.language,
       editorText: this.#written(job, kept, opts.own ? [] : [instruction]),
     };
     const input = {
-      ...this.#limit(),
-      defaultSizes: config.defaultSizes,
+      ...limit,
+      ...rulesFor("design"),
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       material: describeLog(kept.log),
       editorText: this.#written(job, kept),
@@ -707,6 +725,9 @@ export class MontageStage {
       // A text may be left out of a scene, and the editor is told. A scene may not: without it
       // the video is not the one that was asked for.
       const complete = made.cut.scenes.length === answer.story.scenes.length;
+      if (attempt === 0) {
+        problems = [...problems, ...lacks(profile, made.draft, catalog).filter((one) => !before.has(one))];
+      }
       if (problems.length > 0 && (attempt === 0 || !complete)) continue;
       const changed = keptDraftSchema.parse(JSON.parse(JSON.stringify(made.draft)));
       const same = (["cut", "fields", "sizes", "templateId"] as const).every((part) =>
@@ -714,8 +735,8 @@ export class MontageStage {
       );
       if (same) return { kind: "unchanged" };
       // The scenes of the video as it is lie on the disk already.
-      const held = this.#work(draft);
-      if (this.#work(changed) > held && (await this.#room(changed, held)) !== "ok")
+      const there = this.#work(draft, sizes);
+      if (this.#work(changed, sizes) > there && (await this.#room(changed, sizes, there)) !== "ok")
         return { kind: "refused", problems: ["the disk has no room"], shots: 0, why: "no_room" };
       if (!opts.own) this.#keep(job.id, { ...kept, asked: [...kept.asked, instruction] });
       const { missed } = made;
@@ -771,11 +792,13 @@ export class MontageStage {
     const { files, shots, failed } = kept.log;
     const left = failed.filter(({ code }) => code === "left_out").map(({ id }) => id);
     const broken = failed.filter(({ code }) => code !== "left_out").map(({ id }) => id);
+    const { shownName } = identityOf(job, this.#deps);
     const unread = [...called(broken), ...kept.documents.unread];
     const flagged = (flag: LogShot["flags"][number]): number =>
       shots.filter((shot) => shot.flags.includes(flag)).length;
     return {
       jobId: job.id,
+      ...(shownName === undefined ? {} : { outlet: shownName }),
       clips: files.filter((file) => file.kind === "video").length,
       pictures: files.filter((file) => file.kind === "image").length,
       sounds: files.filter((file) => file.kind === "audio").length,

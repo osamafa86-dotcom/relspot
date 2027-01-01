@@ -16,8 +16,22 @@ export const northFiles = (): Record<string, Buffer> => ({
 });
 
 /** Adds the made-up outlet beside what the store has. */
-export const addNorth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>
-  store.addOutlet({ profile: northProfile(over), files: northFiles(), by: 1001 }, 1000);
+export const addNorth = (
+  store: Store,
+  over: Partial<OutletProfile> = {},
+  files: Record<string, Buffer> = northFiles(),
+): OutletRow => store.addOutlet({ profile: northProfile(over), files, by: 1001 }, 1000);
+
+/** The made-up outlet as the one page there is: every request is for it. */
+export function onlyNorth(
+  store: Store,
+  over: Partial<OutletProfile> = {},
+  files?: Record<string, Buffer>,
+): OutletRow {
+  const north = addNorth(store, over, files);
+  for (const { id } of store.outlets()) if (id !== north.id) store.deleteOutlet(id, 1000);
+  return north;
+}
 
 /** A second one, with nothing of the first's. */
 export const addSouth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>
