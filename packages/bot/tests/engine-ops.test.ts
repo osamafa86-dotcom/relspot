@@ -162,6 +162,9 @@ describe("what a conversation is told of a request", () => {
       retryable: false,
       reopenable: false,
       unsavedStyle: false,
+      outlets: t.store.outlets().map(({ profile }) => profile.name),
+      asksOutlet: false,
+      outletable: false,
     });
   });
 
@@ -178,6 +181,9 @@ describe("what a conversation is told of a request", () => {
       retryable: false,
       reopenable: false,
       unsavedStyle: false,
+      outlets: t.store.outlets().map(({ profile }) => profile.name),
+      asksOutlet: false,
+      outletable: false,
     });
   });
 
