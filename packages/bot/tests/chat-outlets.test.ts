@@ -188,6 +188,30 @@ describe("the page a request is made for, said in a conversation", () => {
     expect(outletsOf(t)).toEqual(["الجنوب"]);
   });
 
+  it("is taken again as it is now, when the page was changed since", async () => {
+    const t = await atPreview();
+    const north = t.store.outlet(t.store.getJob(1)?.outletId ?? 0);
+    if (north === undefined) throw new Error("no outlet");
+    t.store.changeOutlet(north.id, { profile: north.profile, files: north.files, by: t.admin.id }, 1);
+    const done = await run(t, { do: "outlet", jobId: 1, outlets: ["الشمال"] });
+    expect(done.done).toBe(true);
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ outletId: north.id, outletVersion: north.version + 1 });
+  });
+
+  it("is that of the request made just before it, when it names none", async () => {
+    const t = await makeApp({ env: CHAT });
+    northAndSouth(t.store);
+    t.claude.reply("understand", quote, quote);
+    t.claude.reply(
+      "chat",
+      say("للجنوب.", { do: "create", text: "نص الخبر" }, { do: "outlet", outlets: ["الجنوب"] }),
+    );
+    await t.tg.text(t.editor, "اعمله للجنوب: نص الخبر");
+    await t.app.settled();
+    expect(outletsOf(t)).toEqual(["الجنوب"]);
+  });
+
   it("makes a request beside one that is delivered", async () => {
     const t = await atPreview();
     await t.tg.press(t.editor, last(t, t.editor), B.approve);
@@ -281,6 +305,8 @@ describe("a page added in a conversation", () => {
     expect(seen.done).toBe(false);
     expect(t.store.outlets()).toHaveLength(1);
     const rev = t.store.outletSession(t.admin.id)?.rev ?? -1;
+    const older = await run(t, { do: "outlet_approve" }, { as: t.admin, sample: rev - 1 });
+    expect(older.result).toContain("after the person wrote");
     expect((await run(t, { do: "outlet_approve" }, { as: t.admin, sample: rev })).done).toBe(true);
     expect(t.store.outlets()).toHaveLength(2);
   });
@@ -299,6 +325,11 @@ describe("a page added in a conversation", () => {
     }
     expect(t.store.outletSession(t.editor.id)).toBeUndefined();
     expect(t.store.outletSession(t.admin.id)).toBeUndefined();
+    // And what an admin is at is not told where others read along.
+    linkedGroup(t);
+    await run(t, { do: "outlet_open" }, { as: t.admin });
+    expect(state(t, t.admin)).toHaveProperty("workshop");
+    expect(state(t, t.admin, GROUP_ID)).not.toHaveProperty("workshop");
   });
 
   it("leaves words that are for something else to the conversation", async () => {

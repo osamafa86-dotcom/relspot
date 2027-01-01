@@ -13,6 +13,7 @@ import { approvesByWord, knowsWhomAGroupSpeaksTo } from "./helpers/live-chat.ts"
 import { designsANewStyle } from "./helpers/live-designer.ts";
 import { tellsAtLength } from "./helpers/live-length.ts";
 import { cutsAMontage } from "./helpers/live-montage.ts";
+import { addsAPage, knowsWhichPage, speaksOfPages } from "./helpers/live-outlets.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
 // Talks to the real API. Runs only where a key is set: on pushes in CI, never for a
@@ -96,6 +97,31 @@ describe.skipIf(!live)("Claude, for real", () => {
   it("knows in a group what is said to it and what to a colleague", { timeout: 300_000 }, async () => {
     if (!claude) throw new Error("no client");
     console.info(await knowsWhomAGroupSpeaksTo(claude));
+  });
+
+  it("tells a request for a page from news that speaks of one", { timeout: 300_000 }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await knowsWhichPage(claude));
+  });
+
+  it("speaks of pages in a conversation: a post for one, and one that is added", {
+    timeout: 300_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await speaksOfPages(claude));
+  });
+
+  // What was understood of a page, and the samples drawn of it, are kept to be looked at.
+  it("writes a page's identity down from its logo, a post and a few words", {
+    timeout: 600_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    onTestFinished(() => renderer.close());
+    const keep = process.env.RELSPOT_LIVE_KEEP || undefined;
+    console.info(
+      await addsAPage({ provider: claude, renderer, model: config.claude.models.understand, keep }),
+    );
   });
 
   // The steps of a montage, each on the model the bot would ask: what was told is printed.
