@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { RawWish } from "../src/translation/schemas.ts";
+import type { SpeechInput } from "../src/translation/prompts.ts";
+import type { RawSpeech, RawWish } from "../src/translation/schemas.ts";
 import { FakeClaude } from "./helpers/fake-claude.ts";
-import { knowsWhatIsAsked, translatesAPost } from "./helpers/live-translation.ts";
+import { knowsWhatIsAsked, subtitlesAClip, translatesAPost } from "./helpers/live-translation.ts";
 
 const nothing: RawWish = { languages: [], subtitles: false, look: "", bare: false, material: true };
 const sorted = ({ text, media }: { text: string; media: string }): RawWish => {
@@ -44,5 +45,26 @@ describe("the live checks of the translation", () => {
     });
     careless.reply("translate", answer, answer, answer, answer);
     await expect(translatesAPost(careless)).rejects.toThrow(/figure/);
+  });
+
+  it("pass lines that name who speaks, and fail where nobody is named", async () => {
+    const provider = new FakeClaude();
+    const answer = ({ spoken, to, look }: SpeechInput): RawSpeech => ({
+      cues: spoken.map(({ words }) => {
+        const source = words.map(({ text }) => text).join(" ");
+        const council = source.includes("التل الأخضر")
+          ? [to === "tr" ? "Yeşiltepe Belediyesi" : "Green Hill Municipality"]
+          : [];
+        const text = ["Satır", ...council, ...(source.match(/\d+/g) ?? [])].join(" ");
+        const key = look === "headline" ? (text.split(" ").at(-1) ?? "") : "";
+        return { from: words[0]?.no ?? 0, to: words.at(-1)?.no ?? 0, text, key };
+      }),
+      speakers: [{ speaker: "speaker_0", name: "Kemal Haddad", role: "" }],
+      names: [],
+      doubts: [],
+    });
+    provider.reply("speech", answer, answer, answer);
+    expect(await subtitlesAClip(provider)).toContain("(Kemal Haddad)");
+    await expect(subtitlesAClip(new FakeClaude())).rejects.toThrow(/nobody is named/);
   });
 });

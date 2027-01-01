@@ -48,7 +48,7 @@ const queue = <I, O>(...answers: (O | Error)[]) =>
 const withAnswers = (translations: (RawTranslation | Error)[], reviews: (RawReview | Error)[]) => {
   const translate = queue<TranslateInput, RawTranslation>(...translations);
   const review = queue<ReviewInput, RawReview>(...reviews);
-  return { translate, review, translator: new Translator({ translate, review, log }) };
+  return { translate, review, translator: new Translator({ translate, review, log, speech: queue() }) };
 };
 
 describe("the texts of a post in another language", () => {

@@ -13,7 +13,7 @@ import { designsANewStyle } from "./helpers/live-designer.ts";
 import { tellsAtLength } from "./helpers/live-length.ts";
 import { cutsAMontage } from "./helpers/live-montage.ts";
 import { addsAPage, knowsWhichPage, speaksOfPages } from "./helpers/live-outlets.ts";
-import { knowsWhatIsAsked, translatesAPost } from "./helpers/live-translation.ts";
+import { knowsWhatIsAsked, subtitlesAClip, translatesAPost } from "./helpers/live-translation.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
 // Talks to the real API. Runs only where a key is set: on pushes in CI, never for a
@@ -124,6 +124,10 @@ describe.skipIf(!live)("Gemini, for real", () => {
     timeout: 600_000,
   }, async () => {
     console.info(await translatesAPost(gemini));
+  });
+
+  it("writes what people say in a clip as lines in another language", { timeout: 600_000 }, async () => {
+    console.info(await subtitlesAClip(gemini));
   });
 
   // What was understood of a page, and the samples drawn of it, are kept to be looked at.

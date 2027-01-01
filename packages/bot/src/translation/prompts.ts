@@ -203,6 +203,7 @@ ${
 
 ## The lines
 
+- The transcript was written by a machine: it has few commas, and cuts a long sentence into several. Where the same speaker goes on, read them as one.
 - Every word of the transcript has a number. Each line says by \`from\` and \`to\` which words it stands for. The first line begins with the first word and the last ends with the last one; each line begins with the word after the one before it ended. So no word is without a line.
 - ${same ? "" : "First understand the whole sentence, then write it in the target language, then divide that into lines; only then look for the words each line stands for. Languages order a sentence differently, so the words of a line need not match it one by one: what counts is that it stands while that part is being said. "}A sentence lies in as few lines as it needs, and no line holds the end of one sentence and the beginning of the next, unless both are very short.
 - A line has at most ${text} letters and spaces, and is a piece that can be read by itself: a clause, a phrase, never half of one. Divide where the speaker breathes, at a comma, before "and", "which", "because" or what stands for them.

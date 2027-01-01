@@ -60,5 +60,6 @@ export {
   type SubtitleRules,
   type Subtitles,
   srtOf,
+  subtitleIssues,
 } from "./subtitles.ts";
 export { buildVersion } from "./version.ts";

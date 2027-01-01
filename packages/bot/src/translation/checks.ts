@@ -1,5 +1,6 @@
 import { countGraphemes } from "@relspot/core";
 import { bannedIn } from "../outlets/checks.ts";
+import { oneSpelling } from "../outlets/names.ts";
 import type { TermRow } from "../store/store.ts";
 import { termsIn, termUsed } from "./terms.ts";
 import type { Unit } from "./units.ts";
@@ -10,6 +11,8 @@ export type TextProblem =
   | { code: "figure"; figure: string }
   | { code: "term"; source: string; target: string }
   | { code: "script"; word: string }
+  /** Lines in the language that is spoken are the words themselves. */
+  | { code: "not_said" }
   | { code: "banned"; words: string[] }
   | { code: "long"; chars: number; max: number };
 
@@ -24,6 +27,8 @@ export function problemInWords(problem: TextProblem): string {
       return `"${problem.source}" has to be "${problem.target}" (with the endings the sentence needs), which is the team's glossary`;
     case "script":
       return `"${problem.word}" was left in the script of the original`;
+    case "not_said":
+      return "it is not what is said there; write the words themselves, in their order";
     case "banned":
       return `it uses words this page never uses: ${problem.words.map((word) => `"${word}"`).join(", ")}. Say the same without them`;
     case "long":
@@ -110,6 +115,42 @@ function leftIn(text: string, from: string, to: string): string | undefined {
   const script = scriptOf(from);
   if (script === undefined || script === scriptOf(to)) return undefined;
   return SCRIPTS[script]?.exec(text.replace(/[\u060c\u061b\u061f\u0640\u0660-\u066c]/g, ""))?.[0];
+}
+
+// ----- lines under a clip
+
+/** Of the words of a line in the language that is spoken, so many were said. */
+const SAID = 0.7;
+
+function isSaid(source: string, text: string): boolean {
+  const [said, written] = [source, text].map((one) => oneSpelling(one).split(" "));
+  const share = (of: string[] = [], among: string[] = []): number =>
+    of.filter((word) => among.includes(word)).length / Math.max(1, of.length);
+  return share(written, said) >= SAID && share(said, written) >= SAID;
+}
+
+/**
+ * What lines under a clip have against what is said while they stand, by the place of each. A
+ * figure or a term may stand a line earlier or later than it is said: languages order a
+ * sentence differently.
+ */
+export function lineProblems(
+  lines: readonly { source: string; text: string }[],
+  rules: Omit<TextRules, "banned">,
+): TextProblem[][] {
+  const all = { ...rules, banned: [] };
+  const same = rules.from === rules.to;
+  return lines.map(({ source, text }, i) => {
+    // Without a letter or a figure it stands for a line that never came.
+    if (!/[\p{L}\p{N}]/u.test(text)) return [{ code: "empty" }];
+    const near = lines.slice(Math.max(0, i - 1), i + 2).map((line) => line.text);
+    const own = textProblems({ text: source }, text, all).filter(({ code }) => code === "script");
+    const around = textProblems({ text: source }, near.join(" "), all).filter(
+      ({ code }) => code === "figure" || code === "term",
+    );
+    const strays = same && source !== "" && !isSaid(source, text);
+    return [...own, ...around, ...(strays ? [{ code: "not_said" as const }] : [])];
+  });
 }
 
 export interface TextRules {

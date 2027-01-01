@@ -1,5 +1,7 @@
+import type { SubtitleLook } from "@relspot/core";
 import type { ClaudePort } from "../../src/claude/client.ts";
 import type { TermRow } from "../../src/store/store.ts";
+import { spokenOf } from "../../src/translation/cues.ts";
 import type { WishInput } from "../../src/translation/prompts.ts";
 import { type Translated, Translator } from "../../src/translation/translator.ts";
 import type { Unit } from "../../src/translation/units.ts";
@@ -56,6 +58,15 @@ export async function knowsWhatIsAsked(provider: Pick<ClaudePort, "wish">): Prom
   return `what a text asks of language, ${lines.length - wrong} of ${lines.length} right\n${report}`;
 }
 
+type Translating = Pick<ClaudePort, "translate" | "translateSpeech" | "review">;
+const translatorOf = (provider: Translating): Translator =>
+  new Translator({
+    translate: async (input, signal) => (await provider.translate(input, signal)).output,
+    speech: async (input, signal) => (await provider.translateSpeech(input, signal)).output,
+    review: async (input, signal) => (await provider.review(input, signal)).output,
+    log: quiet,
+  });
+
 /** A made-up piece of news, as it stands on a design, with what usually goes wrong in it. */
 const NEWS: Unit[] = [
   { id: "field:category", what: "التصنيف", text: "محليات", maxChars: 24 },
@@ -93,12 +104,8 @@ const glossary = (language: string, target: string): TermRow[] => [
  * original. What can be counted has to be right; whether it reads well is for whoever reads
  * the report.
  */
-export async function translatesAPost(provider: Pick<ClaudePort, "translate" | "review">): Promise<string> {
-  const translator = new Translator({
-    translate: async (input, signal) => (await provider.translate(input, signal)).output,
-    review: async (input, signal) => (await provider.review(input, signal)).output,
-    log: quiet,
-  });
+export async function translatesAPost(provider: Translating): Promise<string> {
+  const translator = translatorOf(provider);
   const into = async (to: string, council: string): Promise<string> => {
     const started = performance.now();
     const done: Translated = await translator.texts({
@@ -121,6 +128,51 @@ export async function translatesAPost(provider: Pick<ClaudePort, "translate" | "
   const reports = await Promise.all([
     into("tr", "Yeşiltepe Belediyesi"),
     into("en", "Green Hill Municipality"),
+  ]);
+  return reports.join("\n");
+}
+
+/** A made-up talk, as a speech service writes it out: a dialect, few commas, a sentence cut in two. */
+const TALK: [speaker: string, fromSec: number, toSec: number, text: string][] = [
+  ["speaker_0", 0.2, 3.4, "أنا كمال حداد رئيس بلدية التل الأخضر"],
+  ["speaker_0", 3.9, 9.6, "هاد الطريق اللي واقفين عليه بناه أبوي مع أهل القرية سنة 1974"],
+  ["speaker_0", 9.7, 15.8, "وإحنا اليوم جايين نرجع نفتحه بعد ما ضل مسكر أكتر من 12 سنة قدام المزارعين"],
+  ["speaker_1", 16.6, 18.9, "وقديش كلف المشروع"],
+  [
+    "speaker_0",
+    19.4,
+    25.9,
+    "ما كلفنا ولا قرش من الموازنة. الناس هي اللي اشتغلت بإيديها وكل بيت قدم اللي بقدر عليه",
+  ],
+  ["speaker_0", 26.7, 30.2, "وهاد الإشي ما بنساه طول عمري"],
+];
+
+/** A real model makes the lines of a made-up clip, in both looks and two languages. */
+export async function subtitlesAClip(provider: Translating): Promise<string> {
+  const translator = translatorOf(provider);
+  const spoken = spokenOf(TALK.map(([speaker, fromSec, toSec, text]) => ({ speaker, fromSec, toSec, text })));
+  const into = async (to: string, look: SubtitleLook, council: string): Promise<string> => {
+    const started = performance.now();
+    const done = await translator.speech({ from: "ar", to, look, spoken, terms: glossary(to, council) });
+    const report = [
+      `a clip into ${to}, look ${look}, ${((performance.now() - started) / 1000).toFixed(0)} s:`,
+      ...done.lines.map(
+        ({ fromSec, source, text, key, speaker }, i) =>
+          `  ${i + 1}. ${fromSec.toFixed(1)} ${source}\n     ${text}${key === undefined ? "" : ` [${key}]`}${speaker === undefined ? "" : ` (${speaker})`}`,
+      ),
+      `  doubts: ${done.doubts.join(" | ") || "none"}`,
+    ].join("\n");
+    if (done.problems.length > 0) throw new Error(`${JSON.stringify(done.problems)}\n${report}`);
+    if (!done.reviewed) throw new Error(`nobody read it against what is said\n${report}`);
+    if (!done.lines.some(({ speaker, text }) => `${speaker} ${text}`.includes("Haddad"))) {
+      throw new Error(`nobody is named\n${report}`);
+    }
+    return report;
+  };
+  const reports = await Promise.all([
+    into("tr", "line", "Yeşiltepe Belediyesi"),
+    into("tr", "headline", "Yeşiltepe Belediyesi"),
+    into("en", "line", "Green Hill Municipality"),
   ]);
   return reports.join("\n");
 }
