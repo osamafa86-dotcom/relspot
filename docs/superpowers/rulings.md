@@ -2,6 +2,13 @@
 
 Decisions taken while a plan was carried out, where the plan and the design left something open or a review finding was left as it is. Each says what was decided, why, and what it costs if it is wrong. They are kept here word for word as they were recorded, newest phase first.
 
+## Arabic lines and text over a bright picture
+
+- Ruling: Arabic is set at 1.4 from line to line in headlines, and the red boxes go lower than in Turkish, for the dots of a final ي; the title's box is made taller so that the text keeps its size — cost if wrong: a card stands a little higher over the picture than before.
+- Ruling: how much a picture is darkened is measured under each text and logo, and only ever raised: where the design's own darkening serves, the picture stays as it was drawn — cost if wrong: a very bright picture comes out darker than an editor likes, most of all at 16:9.
+- Ruling: a clip is judged by six moments and a montage by the middle of each scene, twelve at most, and the darkest need holds for the whole clip, so that nothing changes while it plays — cost if wrong: a flash between two moments is not seen, and a dark scene is darkened for the sake of a bright one.
+- Ruling: a clip that cannot be looked at is drawn as designed — its render says what is wrong with it — cost if wrong: a pale source line over that clip.
+
 ## The montage editor and the open AI key
 
 Design: `specs/2027-01-01-montage-design.md`. Plan: `plans/2027-01-01-montage.md`. One line each: what was decided, why, and what it costs if it is wrong.
