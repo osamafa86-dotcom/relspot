@@ -13,7 +13,7 @@ import type { JobRow } from "./store/store.ts";
 
 /** The commands Telegram offers everyone in its menu. */
 export const COMMANDS: { command: string; description: string }[] = (
-  ["start", "help", "templates", "status", "history", "cancel"] as const
+  ["start", "help", "montage", "templates", "status", "history", "cancel"] as const
 ).map((command) => ({ command, description: M.commands[command] }));
 /** What a group is offered: the same for its place, and /link. */
 export const GROUP_COMMANDS: { command: string; description: string }[] = [

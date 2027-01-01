@@ -401,6 +401,7 @@ describe("the command menu", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
+      "montage",
       "templates",
       "status",
       "history",
@@ -416,6 +417,7 @@ describe("the command menu", () => {
     // Everyone in a group sees its menu: /link stands there, and nothing of the admins' own chat.
     expect(GROUP_COMMANDS.map((c) => c.command)).toEqual([
       "help",
+      "montage",
       "templates",
       "status",
       "history",

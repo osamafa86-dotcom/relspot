@@ -672,6 +672,7 @@ export class JobEngine {
       await api
         .editMessageReplyMarkup(job.chatId, job.receiptMessageId)
         .catch((error: unknown) => log.warn("a question's button could not be removed", { jobId, error }));
+      store.patchJob(jobId, { receiptMessageId: null }, clock.now());
     }
     await this.accept(jobId);
     return true;
@@ -3384,6 +3385,13 @@ export class JobEngine {
     const { store, clock, log } = this.#deps;
     const job = store.getJob(jobId);
     if (job === undefined) return;
+    if (job.receiptMessageId !== null) {
+      // The card a montage was gathered under is its card from here on.
+      await this.#show(jobId, { text: M.receiptWorking(jobId) }).catch((error: unknown) =>
+        log.warn("a card could not be updated", { jobId, error }),
+      );
+      return;
+    }
     try {
       const sent = await this.#tell(job, M.receiptWorking(jobId));
       store.patchJob(jobId, { receiptMessageId: sent.message_id }, clock.now());

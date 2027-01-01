@@ -20,7 +20,7 @@ import type { Drive } from "./drive.ts";
 import { JobEngine } from "./engine.ts";
 import { groupGate, registerGroups } from "./groups.ts";
 import { startHeartbeat } from "./heartbeat.ts";
-import { bringsMedia, type Intake, registerIntake } from "./intake.ts";
+import { bringsMedia, bringsToMontage, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import { answerIn, mayMove, notModified } from "./places.ts";
@@ -193,7 +193,7 @@ export function createApp(deps: AppDeps): App {
 
   // The bot talks to people one to one, and in the groups an admin linked. A channel gets no
   // answer at all, nor does a person who only blocked the bot or let it back in.
-  const forTheBot = groupGate(deps, bringsMedia);
+  const forTheBot = groupGate(deps, (msg) => bringsMedia(msg) || bringsToMontage(store, msg));
   bot.use(async (ctx, next) => {
     const type = ctx.chat?.type;
     if (type === "private" && ctx.myChatMember === undefined) await next();
@@ -305,7 +305,10 @@ export function createApp(deps: AppDeps): App {
 
   const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice, admit });
   registerCommands(bot, deps, engine);
-  registerJobActions(bot, deps, engine);
+  registerJobActions(bot, deps, engine, {
+    begin: (jobId, by) => intake.begin(jobId, by),
+    apart: (jobId) => intake.apart(jobId),
+  });
   registerTemplateActions(bot, deps);
   registerAi(bot, deps);
   deps.onFallback?.((event) => {
@@ -323,7 +326,7 @@ export function createApp(deps: AppDeps): App {
   let conversation: Conversation | undefined;
   let listen: ReturnType<typeof createListener> | undefined;
   // After the commands and the buttons: it takes every message nothing above answered.
-  const intake = registerIntake(
+  const intake: Intake = registerIntake(
     bot,
     { ...deps, track },
     {

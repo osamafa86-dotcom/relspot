@@ -170,7 +170,15 @@ describe("the other commands in a group", () => {
 
   it("the group's menu says that its history is the place's", () => {
     const named = Object.fromEntries(GROUP_COMMANDS.map((c) => [c.command, c.description]));
-    expect(Object.keys(named)).toEqual(["help", "templates", "status", "history", "cancel", "link"]);
+    expect(Object.keys(named)).toEqual([
+      "help",
+      "montage",
+      "templates",
+      "status",
+      "history",
+      "cancel",
+      "link",
+    ]);
     expect(named.history).toBe(M.commands.placeHistory);
   });
 });

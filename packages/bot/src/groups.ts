@@ -105,6 +105,7 @@ export function placeName(store: Pick<Store, "groupOf">, place: Place): string {
 const GROUP_COMMANDS = new Set([
   "start",
   "help",
+  "montage",
   "templates",
   "status",
   "history",

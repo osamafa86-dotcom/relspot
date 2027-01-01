@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createDrive, type DriveError, driveLinks, readDriveCredentials } from "../src/drive.ts";
+import {
+  createDrive,
+  type DriveError,
+  driveLinks,
+  readDriveCredentials,
+  withoutDriveLinks,
+} from "../src/drive.ts";
 import {
   ACCOUNT,
   API_KEY,
@@ -50,6 +56,13 @@ describe("links to Drive in a message", () => {
       link(`${ROOT}d`),
       link(`${ROOT}e`),
     ]);
+  });
+
+  it("leaves the rest of a text as it is without them", () => {
+    const text = `قصة الميناء  https://drive.google.com/drive/folders/${ROOT}?usp=sharing بثلاثين ثانية\n\nhttps://drive.google.com/file/d/${ROOT}b/view\n\nالمصدر: https://example.com/a  وكالة`;
+    expect(withoutDriveLinks(text)).toBe("قصة الميناء بثلاثين ثانية\n\nالمصدر: https://example.com/a وكالة");
+    expect(withoutDriveLinks(text, new Set([ROOT]))).toContain(`/file/d/${ROOT}b/view`);
+    expect(withoutDriveLinks(text, new Set([ROOT]))).not.toContain("folders");
   });
 
   it("takes nothing else for one", () => {

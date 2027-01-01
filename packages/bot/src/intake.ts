@@ -1,8 +1,20 @@
 import type { Bot, Context } from "grammy";
 import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
+import { type Card, gatheringCard } from "./cards.ts";
+import { isDocument } from "./documents.ts";
+import { driveLinks, withoutDriveLinks } from "./drive.ts";
 import { answered, callsBot, isShared, itself, mayAnswer, withoutCall } from "./groups.ts";
 import { M } from "./messages.ts";
+import {
+  canBeApart,
+  GATHERING_MS,
+  gathered,
+  gatheringNotes,
+  hasFootage,
+  MAX_MEDIA,
+  takeFromDrive,
+} from "./montage/gather.ts";
 import {
   type Address,
   addressOf,
@@ -17,7 +29,7 @@ import {
 import type { JobRow } from "./store/store.ts";
 import { transferLimits } from "./telegram-files.ts";
 
-export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log"> & {
+export type IntakeDeps = Pick<AppDeps, "config" | "store" | "clock" | "log" | "drive"> & {
   track(work: Promise<unknown>): void;
 };
 
@@ -63,14 +75,28 @@ export interface Intake {
    * Telegram split, or for the rest of its album. Their next text belongs to it.
    */
   continues(where: Where): boolean;
+  /**
+   * Opens a montage that gathers files and words until it is told to begin; what the person
+   * is gathering already becomes one. Gives its number, or why there is none. `words` is
+   * what was said with it, `messageId` the message it answers in a group.
+   */
+  openMontage(
+    where: Where,
+    opts?: { words?: string; messageId?: number },
+  ): Promise<number | "disk_guard" | "over_budget">;
+  /**
+   * Begins a montage that gathers. "empty": nothing has come that can be shown. While
+   * something is still on its way it begins as soon as that is here.
+   */
+  begin(jobId: number, by: number): Promise<"begun" | "empty" | "gone">;
+  /** A video for each clip instead of a montage of them, while the request still gathers. */
+  apart(jobId: number): Promise<boolean>;
   /** Takes up the requests that were still gathering when the last process ended. */
   recover(): void;
   /** Forgets every wait: what still gathers is taken up at the next start. */
   stop(): void;
 }
 
-/** A request holds as many pictures and clips as an album does. */
-export const MAX_MEDIA = 10;
 /**
  * Telegram cuts a message at 4096 characters, and its desktop app cuts earlier: at a break
  * in the second half of that length. A text this long may be the first part of a longer one.
@@ -78,13 +104,15 @@ export const MAX_MEDIA = 10;
 const MAY_CONTINUE = 2000;
 const PICTURE_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|heic|heif)$/i;
 const CLIP_NAME = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g|3gp|ts|wmv|flv)$/i;
+const SOUND_NAME = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|aiff?|wma)$/i;
 const MB = 1024 * 1024;
 /** A reference picture is looked at, not published: one far larger than a picture is, is not fetched. */
 export const REFERENCE_MAX_BYTES = 50 * MB;
 
-/** A picture or a clip, as Telegram describes it when it arrives. */
+/** A file of a request, as Telegram describes it when it arrives. */
 interface Taken {
-  kind: "image" | "video";
+  /** A sound or a document ("text") has its place in a montage only. */
+  kind: "image" | "video" | "audio" | "text";
   fileId: string;
   fileName: string | null;
   mime: string | null;
@@ -145,6 +173,19 @@ function classify(msg: Message): Incoming {
       seconds: msg.video_note.duration,
     };
   }
+  if (msg.audio !== undefined) {
+    return {
+      kind: "audio",
+      fileId: msg.audio.file_id,
+      fileName: msg.audio.file_name ?? null,
+      mime: msg.audio.mime_type?.toLowerCase() ?? "audio/mpeg",
+      sentAsFile: true,
+      width: null,
+      height: null,
+      bytes: msg.audio.file_size ?? null,
+      seconds: msg.audio.duration,
+    };
+  }
   if (msg.document !== undefined) {
     const mime = msg.document.mime_type?.toLowerCase() ?? null;
     const fileName = msg.document.file_name ?? null;
@@ -153,11 +194,17 @@ function classify(msg: Message): Incoming {
       ? "video"
       : mime?.startsWith("image/")
         ? "image"
-        : named(CLIP_NAME)
-          ? "video"
-          : named(PICTURE_NAME)
-            ? "image"
-            : undefined;
+        : mime?.startsWith("audio/")
+          ? "audio"
+          : named(CLIP_NAME)
+            ? "video"
+            : named(PICTURE_NAME)
+              ? "image"
+              : named(SOUND_NAME)
+                ? "audio"
+                : isDocument(fileName ?? "", mime ?? "")
+                  ? "text"
+                  : undefined;
     if (kind !== undefined) {
       return {
         kind,
@@ -175,8 +222,37 @@ function classify(msg: Message): Incoming {
   return { kind: "other" };
 }
 
+const isMaterial = (kind: Incoming["kind"]): boolean => kind === "image" || kind === "video";
+
 /** Whether a message brings a picture or a clip, in whatever form it was sent. */
-export const bringsMedia = (msg: Message): boolean => !isTalk(msg) && classify(msg).kind !== "other";
+export const bringsMedia = (msg: Message): boolean => !isTalk(msg) && isMaterial(classify(msg).kind);
+
+/** The montage that gathers and that this message of a group answers: by its card, or by a file of it. */
+function answeredMontage(store: AppDeps["store"], msg: Message): JobRow | undefined {
+  const replied = isGroup(msg.chat.id) ? answered(msg) : undefined;
+  if (replied === undefined) return undefined;
+  const jobId =
+    store.jobOfMessage(msg.chat.id, replied.message_id)?.jobId ??
+    store.jobOfMedia(msg.chat.id, replied.message_id);
+  const job = jobId === undefined ? undefined : store.getJob(jobId);
+  return job?.state === "collecting" && job.kind === "montage" ? job : undefined;
+}
+
+/** The montage a file goes to: the one its message answers, else what its sender is gathering. */
+function montageFor(store: AppDeps["store"], msg: Message): JobRow | undefined {
+  const named = answeredMontage(store, msg);
+  if (named !== undefined) return named;
+  const by = msg.from?.id ?? msg.chat.id;
+  if (isShared(by)) return undefined;
+  const own = store.findCollecting(whereOf(msg.chat, threadOf(msg), by));
+  return own?.kind === "montage" ? own : undefined;
+}
+
+/** Whether a message brings a sound or a document to a montage that gathers. */
+export const bringsToMontage = (store: AppDeps["store"], msg: Message): boolean => {
+  const { kind } = classify(msg);
+  return (kind === "audio" || kind === "text") && montageFor(store, msg) !== undefined;
+};
 
 /** In a group: a round note is speech, and a moving picture without a word is a reaction. */
 const isTalk = (msg: Message): boolean =>
@@ -241,6 +317,14 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const waits = new Map<number, () => void>();
   /** Albums that answer "which style", still arriving, by chat and group. */
   const looks = new Map<string, Look>();
+  /** Montages whose links to Drive are being read. */
+  const reading = new Set<number>();
+  /** What came of what was sent, for the next card of a montage or for the chat when it begins. */
+  const notes = new Map<number, string[]>();
+  const note = (jobId: number, text: string): void => {
+    notes.set(jobId, [...(notes.get(jobId) ?? []), text]);
+  };
+  const stopping = new AbortController();
   /**
    * The albums that answered "which style" and were taken. Telegram can hand a picture of
    * one over after that: it belongs to the reference, and is no request of its own.
@@ -252,45 +336,157 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     file.kind === "image" && (file.bytes === null || file.bytes <= referenceBytes);
 
   const busy = (jobId: number): boolean =>
-    waits.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
+    waits.has(jobId) || reading.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
 
-  async function start(job: JobRow): Promise<void> {
+  async function start(job: JobRow, by = job.ownerId): Promise<void> {
     waits.get(job.id)?.();
     waits.delete(job.id);
     const moved = store.moveJob(
       job.id,
       "collecting",
       "understanding",
-      { actor: `user:${job.ownerId}`, now: clock.now() },
+      { actor: `user:${by}`, now: clock.now() },
       { pending: null },
     );
+    const said = notes.get(job.id);
+    notes.delete(job.id);
     // Only the delivery that moved the job starts it: a repeat finds it gone.
-    if (moved) await hooks.ready(job.id);
+    if (!moved) return;
+    if (said !== undefined) await bot.api.sendMessage(job.chatId, said.join("\n\n"), addressOf(job));
+    await hooks.ready(job.id);
+  }
+
+  // ----- montages
+
+  /**
+   * Puts a card of a montage at the bottom of its chat, in place of the one before: files
+   * went on coming below that.
+   */
+  async function showBelow(job: JobRow, card: Card): Promise<void> {
+    const sent = await bot.api.sendMessage(job.chatId, card.text, {
+      ...addressOf(job),
+      ...(card.buttons === undefined ? {} : { reply_markup: card.buttons }),
+    });
+    const before = store.getJob(job.id)?.receiptMessageId ?? null;
+    store.linkMessage(job.chatId, sent.message_id, job.id, "receipt", job.specRev);
+    store.patchJob(job.id, { receiptMessageId: sent.message_id }, job.updatedAt);
+    if (before === null) return;
+    await bot.api.deleteMessage(job.chatId, before).catch(async (error: unknown) => {
+      deps.log.warn("an earlier card of a montage could not be removed", { jobId: job.id, error });
+      await bot.api.editMessageReplyMarkup(job.chatId, before).catch(() => undefined);
+    });
+  }
+
+  /** What a montage has so far, with what begins it. */
+  async function showGathered(job: JobRow): Promise<void> {
+    const said = notes.get(job.id);
+    notes.delete(job.id);
+    await showBelow(
+      job,
+      gatheringCard(gathered(store, job), {
+        apart: canBeApart(store, job),
+        ...(said === undefined ? {} : { notes: said }),
+      }),
+    );
+  }
+
+  /** Reads the links in a montage's words, records what they lead to, and takes them out of the words. */
+  async function readLinks(job: JobRow): Promise<void> {
+    const { drive } = deps;
+    if (drive === undefined) return;
+    const links = driveLinks(job.editorText);
+    const read = new Set(links.map((link) => link.id));
+    try {
+      const outcome = await takeFromDrive(
+        { store, drive, limits: config.montage, admit: hooks.admit },
+        job.id,
+        links,
+        stopping.signal,
+      );
+      const now = store.getJob(job.id);
+      if (now?.state !== "collecting") return;
+      for (const code of new Set(outcome.troubles)) note(job.id, M.driveTrouble(code, drive.account));
+      if (outcome.room !== "ok") note(job.id, outcome.room === "disk_guard" ? M.diskFull : M.noRoom);
+      if (outcome.empty) note(job.id, M.driveEmpty);
+      if (outcome.left > 0) note(job.id, M.driveLeft(outcome.left));
+      if (outcome.others > 0) note(job.id, M.filesSkipped(outcome.others));
+      // What could not be read is waited for: the words that came with it do not begin anything yet.
+      const waits = outcome.troubles.length > 0 || outcome.room !== "ok";
+      store.patchJob(
+        job.id,
+        {
+          // A link that came meanwhile stays, and is read next.
+          editorText: withoutDriveLinks(now.editorText, read),
+          ...(waits ? { pending: { ...gatheringNotes(now), kind: "button" } } : {}),
+        },
+        clock.now(),
+      );
+    } catch (error) {
+      // The process is stopping: the links stay where they are, and the next run reads them.
+      if (!stopping.signal.aborted) {
+        deps.log.error("the links of a montage could not be read", { jobId: job.id, error });
+        note(job.id, M.driveTrouble("unavailable", drive.account));
+        const text = withoutDriveLinks(store.getJob(job.id)?.editorText ?? "");
+        store.patchJob(job.id, { editorText: text, pending: { kind: "button" } }, clock.now());
+      }
+    } finally {
+      reading.delete(job.id);
+    }
+    if (!stopping.signal.aborted) await settle(job.id);
+  }
+
+  /** Nothing more is on its way for a montage: begin it, or show what it has and what it waits for. */
+  async function settleMontage(job: JobRow): Promise<void> {
+    const waits = gatheringNotes(job)?.kind;
+    const has = gathered(store, job);
+    if (hasFootage(has) && (waits === "begun" || (waits !== "button" && has.text))) {
+      await start(job);
+      return;
+    }
+    await showGathered(job);
+    if (job.pending !== null) return;
+    store.setAwaiting(seatAt(job, job.ownerId), null);
+    store.patchJob(job.id, { pending: { kind: "text" } }, job.updatedAt);
   }
 
   /** Nothing more is on its way for the job: start it, or ask once for its text. */
   async function settle(jobId: number): Promise<void> {
     if (busy(jobId)) return;
-    const job = store.getJob(jobId);
+    let job = store.getJob(jobId);
     if (job?.state !== "collecting") return;
+    const links = deps.drive !== undefined && driveLinks(job.editorText).length > 0;
+    if (job.kind === "post" && gatheringNotes(job)?.apart !== true) {
+      const clips = store.listMedia(job.id).filter((file) => file.kind === "video").length;
+      if (clips > 1 || links) {
+        // A request that was asked for its text says anew what it waits for, now that it is a montage.
+        store.patchJob(job.id, { kind: "montage", pending: null }, job.updatedAt);
+        job = { ...job, kind: "montage", pending: null };
+      }
+    }
+    if (job.kind === "montage") {
+      if (!links) return settleMontage(job);
+      reading.add(job.id);
+      await showBelow(job, { text: M.readingDrive(job.id) });
+      deps.track(readLinks(job));
+      return;
+    }
     if (job.editorText !== "") {
       await start(job);
       return;
     }
     if (job.pending !== null) return;
-    const inGroup = isGroup(job.chatId);
-    const asked = await bot.api.sendMessage(
-      job.chatId,
-      M.sendText(job.id, !inGroup ? "sender" : isShared(job.ownerId) ? "reply" : "anyone"),
-      addressOf(job),
-    );
+    const asked = await bot.api.sendMessage(job.chatId, M.sendText(job.id, askedOf(job)), addressOf(job));
     // Whoever answers this message gives the text of this request.
-    if (inGroup) store.linkMessage(job.chatId, asked.message_id, job.id, "status", job.specRev);
+    if (isGroup(job.chatId)) store.linkMessage(job.chatId, asked.message_id, job.id, "status", job.specRev);
     // The owner's next text is this job's, whatever they were awaited for before. The stamp
     // stays: the waiting time runs from the last picture.
     store.setAwaiting(seatAt(job, job.ownerId), null);
     store.patchJob(job.id, { pending: { kind: "text" } }, job.updatedAt);
   }
+
+  /** Who may give a request its text. */
+  const askedOf = (job: JobRow): "sender" | "anyone" | "reply" =>
+    !isGroup(job.chatId) ? "sender" : isShared(job.ownerId) ? "reply" : "anyone";
 
   function waitForMore(jobId: number): void {
     waits.get(jobId)?.();
@@ -303,9 +499,16 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     );
   }
 
-  /** Ends the wait of a job whose text is overdue. Nothing is said: the editor has moved on. */
+  /**
+   * Ends the wait of a job whose text is overdue, or of a montage nobody has added to for
+   * long. Nothing is said: the editor has moved on.
+   */
   function expired(job: JobRow): boolean {
-    if (job.editorText !== "" || clock.now() - job.updatedAt <= config.pendingTextMs) return false;
+    const byButton = gatheringNotes(job)?.kind === "button";
+    if ((job.editorText !== "" && !byButton) || busy(job.id)) return false;
+    const limit =
+      job.kind === "montage" ? Math.max(GATHERING_MS, config.pendingTextMs) : config.pendingTextMs;
+    if (clock.now() - job.updatedAt <= limit) return false;
     store.moveJob(job.id, "collecting", "expired", {
       actor: "bot",
       note: "no text in time",
@@ -356,11 +559,14 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       if (isShared(ownerId)) {
         // Another of those who hide may have sent the earlier picture: each has its own request.
         for (const earlier of store.listJobs({ ownerId, chatId, states: ["collecting"] })) expired(earlier);
-        job = ofAlbum;
-      } else job = ofAlbum ?? gathering(where);
-      if (job !== undefined && store.listMedia(job.id).length >= MAX_MEDIA) {
-        await answerIn(ctx, M.tooMany(MAX_MEDIA));
-        return undefined;
+        job = ofAlbum ?? answeredMontage(store, msg);
+      } else job = ofAlbum ?? answeredMontage(store, msg) ?? gathering(where);
+      if (job !== undefined) {
+        const refused = await refusal(job, picture);
+        if (refused !== undefined) {
+          await answerIn(ctx, refused.text);
+          return refused.noRoom ? "no_room" : undefined;
+        }
       }
       if (job === undefined) {
         // Asked before anything of the request is recorded: a refused request leaves no trace.
@@ -406,6 +612,23 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const caption = captionOf(ctx, msg);
     if (caption !== "" && !job.editorText.includes(caption)) addText(job, caption);
     return job.id;
+  }
+
+  /** Why a file cannot join what a request has, if it cannot. */
+  async function refusal(job: JobRow, file: Taken): Promise<{ text: string; noRoom: boolean } | undefined> {
+    const media = store.listMedia(job.id);
+    const clips = [...media, file].filter(({ kind }) => kind === "video").length;
+    if (job.kind !== "montage" && (clips < 2 || gatheringNotes(job)?.apart === true)) {
+      return media.length < MAX_MEDIA ? undefined : { text: M.tooMany(MAX_MEDIA), noRoom: false };
+    }
+    // A document is words, and takes none of the places of the footage.
+    if (file.kind === "text") return undefined;
+    const { maxFiles, maxBytes } = config.montage;
+    if (media.length >= maxFiles) return { text: M.montageFull(maxFiles), noRoom: false };
+    const bytes = media.reduce((sum, { bytes: own }) => sum + (own ?? 0), file.bytes ?? 0);
+    if (bytes > maxBytes) return { text: M.montageHeavy(Math.round(maxBytes / MB)), noRoom: false };
+    const room = await hooks.admit(bytes);
+    return room === "ok" ? undefined : { text: room === "disk_guard" ? M.diskFull : M.noRoom, noRoom: true };
   }
 
   async function albumDone(key: string): Promise<void> {
@@ -468,7 +691,10 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       const { file_id: fileId, duration: seconds, mime_type: mime } = msg.voice;
       if (await hooks.voice(ctx, { fileId, seconds, mime: mime ?? null })) return;
     }
-    const incoming = classify(msg);
+    const found = classify(msg);
+    const forMontage = found.kind === "audio" || found.kind === "text";
+    const homeless = forMontage && montageFor(store, msg) === undefined;
+    const incoming: Incoming = homeless ? { kind: "other" } : found;
     const groupId = msg.media_group_id;
     const inGroup = isGroup(msg.chat.id);
     // In a group a file the bot does not take is most likely meant for the others there.
@@ -489,7 +715,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
     if (groupId === undefined) {
       if (incoming.kind === "other") {
-        await ctx.reply(M.unsupportedKind);
+        await ctx.reply(homeless ? M.montageOnly : M.unsupportedKind);
         return;
       }
       if (tooBig(incoming)) {
@@ -503,7 +729,10 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         return;
       }
       const jobId = await takeMedia(ctx, msg, incoming);
-      if (typeof jobId === "number") await settle(jobId);
+      if (typeof jobId !== "number") return;
+      // Files of a montage come one after another: it says what it has when they have come.
+      if (awaitsButton(jobId)) waitForMore(jobId);
+      else await settle(jobId);
       return;
     }
 
@@ -534,6 +763,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
   }
 
+  const awaitsButton = (jobId: number): boolean => {
+    const job = store.getJob(jobId);
+    return job?.kind === "montage" && gatheringNotes(job)?.kind === "button";
+  };
+
   /** A text without the call that makes it the bot's, in a group. */
   const spoken = (ctx: Context, msg: Message, text: string): string =>
     isGroup(msg.chat.id) ? withoutCall(text, itself(ctx).username, config.groupNames) : text.trim();
@@ -558,12 +792,125 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
     const text = spoken(ctx, msg, raw);
     const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
+    if (await takeLinks(ctx, msg, where, text, raw.length)) return;
     if (!continues(where) && (await hooks.text(ctx, text, raw.length))) return;
     if (await giveText(where, text, raw.length, repliedRequest(msg))) return;
     // Someone the bot waits for, who did not speak to it: most likely they spoke to the others.
     if (isGroup(msg.chat.id) && !callsBot(msg, itself(ctx), config.groupNames)) return;
     await answerIn(ctx, M.sendMedia);
   }
+
+  /**
+   * A message with a link to Drive brings material: it joins what the person is gathering, or
+   * begins a montage. False: it has none, or it is about something else.
+   */
+  async function takeLinks(
+    ctx: Context,
+    msg: Message,
+    where: Where,
+    text: string,
+    rawLength: number,
+  ): Promise<boolean> {
+    if (driveLinks(text).length === 0) return false;
+    const inGroup = isGroup(msg.chat.id);
+    const by = msg.from?.id ?? msg.chat.id;
+    const named = repliedRequest(msg);
+    const own = isShared(by) ? undefined : gathering(where);
+    if (named === undefined && own === undefined) {
+      // People of a group send each other links too.
+      if (inGroup && !callsBot(msg, itself(ctx), config.groupNames)) return false;
+      // An answer to what the bot asked, or a change to a request: the link is part of what is said.
+      if (store.awaiting(where, inGroup ? clock.now() - config.pendingTextMs : 0) !== undefined) return false;
+      const replied = answered(msg);
+      if (replied !== undefined && store.jobOfMessage(msg.chat.id, replied.message_id) !== undefined)
+        return false;
+    }
+    if (deps.drive === undefined) {
+      await answerIn(ctx, M.driveOff);
+      return true;
+    }
+    if (named !== undefined || own !== undefined) return giveText(where, text, rawLength, named);
+    const room = await hooks.admit(0);
+    if (room !== "ok") {
+      await answerIn(ctx, room === "disk_guard" ? M.diskFull : M.noRoom);
+      return true;
+    }
+    const { chatId, threadId, userId } = seatOf(where);
+    const job = store.createJob({
+      ownerId: userId,
+      chatId,
+      threadId,
+      kind: "montage",
+      ...(inGroup ? { replyTo: msg.message_id } : {}),
+      now: clock.now(),
+    });
+    addText(job, text);
+    if (rawLength >= MAY_CONTINUE) waitForMore(job.id);
+    else await settle(job.id);
+    return true;
+  }
+
+  async function openMontage(
+    where: Where,
+    opts: { words?: string; messageId?: number } = {},
+  ): Promise<number | "disk_guard" | "over_budget"> {
+    const { chatId, threadId, userId } = seatOf(where);
+    let job = isShared(userId) ? undefined : gathering(where);
+    if (job === undefined) {
+      const room = await hooks.admit(0);
+      if (room !== "ok") return room;
+      job = store.createJob({
+        ownerId: userId,
+        chatId,
+        threadId,
+        kind: "montage",
+        ...(isGroup(chatId) ? { replyTo: opts.messageId ?? null } : {}),
+        now: clock.now(),
+      });
+    }
+    store.patchJob(job.id, { kind: "montage", pending: { kind: "button" } }, clock.now());
+    store.setAwaiting(where, null);
+    const words = opts.words?.trim() ?? "";
+    if (words !== "") addText(job, words);
+    await settle(job.id);
+    return job.id;
+  }
+
+  async function begin(jobId: number, by: number): Promise<"begun" | "empty" | "gone"> {
+    const job = store.getJob(jobId);
+    if (job?.state !== "collecting" || job.kind !== "montage") return "gone";
+    if (reading.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId)) {
+      store.patchJob(jobId, { pending: { kind: "begun" } }, clock.now());
+      return "begun";
+    }
+    if (!hasFootage(gathered(store, job))) return "empty";
+    await start(job, by);
+    return "begun";
+  }
+
+  async function apart(jobId: number): Promise<boolean> {
+    const job = store.getJob(jobId);
+    if (job?.state !== "collecting" || !canBeApart(store, job)) return false;
+    store.patchJob(jobId, { kind: "post", pending: { kind: "text", apart: true } }, clock.now());
+    const now = store.getJob(jobId) as JobRow;
+    if (now.editorText !== "") {
+      if (!busy(jobId)) await start(now);
+      return true;
+    }
+    if (now.receiptMessageId !== null) {
+      await bot.api.editMessageText(now.chatId, now.receiptMessageId, M.sendText(jobId, askedOf(now)));
+    }
+    // The card has become the question for the text. What is said when work begins is a message of its own.
+    store.patchJob(jobId, { receiptMessageId: null }, clock.now());
+    return true;
+  }
+
+  bot.command("montage", async (ctx) => {
+    const where = whereOf(ctx.chat, threadOf(ctx.msg), ctx.from?.id ?? ctx.chat.id);
+    const words = spoken(ctx, ctx.msg, ctx.match);
+    const opened = await openMontage(where, { words, messageId: ctx.msg.message_id });
+    if (typeof opened !== "number") await answerIn(ctx, opened === "disk_guard" ? M.diskFull : M.noRoom);
+  });
 
   /** The person's gathering job has a text and still waits: for the rest of it, or for its album. */
   function continues(where: Where): boolean {
@@ -589,14 +936,14 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     };
     const job = colleagues ?? own();
     if (job === undefined) return false;
-    const withText = addText(job, text.trim());
-    if (rawLength >= MAY_CONTINUE) {
+    addText(job, text.trim());
+    if (rawLength >= MAY_CONTINUE || awaitsButton(job.id)) {
       waitForMore(job.id);
       return true;
     }
     waits.get(job.id)?.();
     waits.delete(job.id);
-    if (!busy(job.id)) await start(withText);
+    await settle(job.id);
     return true;
   }
 
@@ -609,6 +956,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   return {
     giveText,
     continues,
+    openMontage,
+    begin,
+    apart,
     recover() {
       for (const job of store.listJobs({ states: ["collecting"] }).reverse()) {
         // What Telegram still holds of the request arrives right after the start: the job
@@ -617,6 +967,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       }
     },
     stop() {
+      stopping.abort();
       for (const album of albums.values()) album.cancel();
       albums.clear();
       for (const look of looks.values()) look.cancel();

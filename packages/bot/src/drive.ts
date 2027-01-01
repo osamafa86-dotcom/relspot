@@ -116,24 +116,45 @@ const QUIET_MS = 60_000;
 const ID = /^[\w-]{10,}$/;
 const LINK = /(?<![\w./-])(?:https?:\/\/)?((?:drive|docs)\.google\.com)\/([^\s<>"'،؛)\]]+)/gi;
 
+/** What an address of Drive's names. Undefined for one that leads to no file and no folder. */
+function linkTo(host: string, rest: string): DriveLink | undefined {
+  const url = new URL(`https://${host}/${rest}`);
+  const id =
+    /^\/drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/([^/]+)/.exec(url.pathname)?.[1] ??
+    /^\/(?:file|document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/(?!e\/)([^/]+)/.exec(
+      url.pathname,
+    )?.[1] ??
+    (/^\/(?:open|uc|folderview)$/.test(url.pathname) ? url.searchParams.get("id") : undefined);
+  if (id === undefined || id === null || !ID.test(id)) return undefined;
+  const key = url.searchParams.get("resourcekey");
+  return { id, ...(key === null || !/^[\w-]+$/.test(key) ? {} : { resourceKey: key }) };
+}
+
 /** The links to Drive in a text, each once, in order. */
 export function driveLinks(text: string): DriveLink[] {
   const links = new Map<string, DriveLink>();
-  for (const [, host, rest] of text.matchAll(LINK)) {
-    const url = new URL(`https://${host}/${rest}`);
-    const id =
-      /^\/drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/([^/]+)/.exec(url.pathname)?.[1] ??
-      /^\/(?:file|document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/(?!e\/)([^/]+)/.exec(
-        url.pathname,
-      )?.[1] ??
-      (/^\/(?:open|uc|folderview)$/.test(url.pathname) ? url.searchParams.get("id") : undefined);
-    if (id === undefined || id === null || !ID.test(id)) continue;
-    const key = url.searchParams.get("resourcekey");
-    if (!links.has(id))
-      links.set(id, { id, ...(key === null || !/^[\w-]+$/.test(key) ? {} : { resourceKey: key }) });
+  for (const [, host = "", rest = ""] of text.matchAll(LINK)) {
+    const link = linkTo(host, rest);
+    if (link !== undefined && !links.has(link.id)) links.set(link.id, link);
   }
   return [...links.values()];
 }
+
+/**
+ * A text without its links to Drive, or without those to these files and folders: what is left
+ * is what its writer has to say.
+ */
+export const withoutDriveLinks = (text: string, ids?: ReadonlySet<string>): string =>
+  text
+    .replace(LINK, (whole, host: string, rest: string) => {
+      const link = linkTo(host, rest);
+      return link === undefined || ids?.has(link.id) === false ? whole : "";
+    })
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 interface Facts {
   id: string;

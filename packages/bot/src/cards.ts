@@ -2,7 +2,7 @@ import type { JobSpec, TemplateManifest } from "@relspot/core";
 import { InlineKeyboard } from "grammy";
 import type { Draft } from "./claude/schemas.ts";
 import { shownFields } from "./draft.ts";
-import { B, type Design, M } from "./messages.ts";
+import { B, type Design, type Gathered, M } from "./messages.ts";
 
 /** What a message of the bot shows: its text, and the buttons under it when it has any. */
 export interface Card {
@@ -23,6 +23,20 @@ const design = (jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateMa
     fields: shownFields(draft, manifest),
   };
 };
+
+/**
+ * What a montage has gathered, with the button that begins it once there is something to show.
+ * `apart`: its clips could as well be a video each. `notes`: what came of what was sent.
+ */
+export function gatheringCard(g: Gathered, opts: { apart?: boolean; notes?: string[] } = {}): Card {
+  const buttons = new InlineKeyboard();
+  if (g.clips + g.pictures > 0) {
+    buttons.text(B.beginMontage, `j:${g.jobId}:begin`).row();
+    if (opts.apart === true) buttons.text(B.apart, `j:${g.jobId}:apart`);
+  }
+  buttons.text(B.cancel, `j:${g.jobId}:cancel`);
+  return { text: [...(opts.notes ?? []), M.gathering(g)].join("\n\n"), buttons };
+}
 
 /** The proposal: what the design will say and look like, before anything is rendered. */
 export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {

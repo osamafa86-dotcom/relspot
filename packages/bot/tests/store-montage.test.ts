@@ -65,6 +65,86 @@ describe("schema 6", () => {
   });
 });
 
+describe("a request for a montage", () => {
+  const sent = (jobId: number, messageId: number, kind: "image" | "video" | "audio" | "text") => ({
+    jobId,
+    chatId: 1,
+    messageId,
+    kind,
+    fileId: `f${messageId}`,
+    file: null,
+    fileName: null,
+    mime: null,
+    sentAsFile: true,
+    width: null,
+    height: null,
+    bytes: 10,
+  });
+
+  it("is told from a post, from the start or later", () => {
+    const store = opened();
+    expect(store.createJob({ ownerId: 1, chatId: 1, now: 1 }).kind).toBe("post");
+    const job = store.createJob({ ownerId: 1, chatId: 1, now: 1, kind: "montage" });
+    expect(job.kind).toBe("montage");
+    store.patchJob(job.id, { kind: "post" }, 2);
+    expect(store.getJob(job.id)?.kind).toBe("post");
+  });
+
+  it("keeps documents apart from the media, which are numbered without them", () => {
+    const store = opened();
+    const { id } = store.createJob({ ownerId: 1, chatId: 1, now: 1, kind: "montage" });
+    store.addMedia(sent(id, 10, "video"));
+    store.addMedia(sent(id, 11, "text"));
+    store.addMedia(sent(id, 12, "audio"));
+    expect(store.listMedia(id).map((m) => [m.mediaId, m.kind])).toEqual([
+      ["m1", "video"],
+      ["m2", "audio"],
+    ]);
+    expect(store.listDocuments(id)).toMatchObject([{ messageId: 11, fileId: "f11" }]);
+    store.setMediaFile(id, "m2", { file: "m2.mp3" });
+    expect(store.listMedia(id)[1]?.file).toBe("m2.mp3");
+  });
+
+  it("takes files from elsewhere in their order, each once, and remembers where they are", () => {
+    const store = opened();
+    const { id } = store.createJob({ ownerId: 1, chatId: 1, now: 1, kind: "montage" });
+    const from = (name: string, kind: "video" | "text" = "video") => ({
+      kind,
+      fileName: name,
+      mime: "video/mp4",
+      bytes: 5,
+      source: { drive: `id-${name}`, resourceKey: "0-k" },
+    });
+    expect(store.addSourced(id, [from("b.mp4"), from("a.mp4"), from("n.docx", "text")])).toBe(3);
+    store.addMedia(sent(id, 3, "image"));
+    expect(store.addSourced(id, [from("a.mp4"), from("c.mp4")])).toBe(1);
+    expect(store.listMedia(id).map((m) => m.fileName)).toEqual(["b.mp4", "a.mp4", "c.mp4", null]);
+    expect(store.listMedia(id)[0]?.source).toEqual({ drive: "id-b.mp4", resourceKey: "0-k" });
+    expect(store.listMedia(id)[3]?.source).toBeUndefined();
+    expect(store.listDocuments(id)).toMatchObject([{ fileName: "n.docx", source: { drive: "id-n.docx" } }]);
+    // Another request of the same chat takes the same folder.
+    const other = store.createJob({ ownerId: 1, chatId: 1, now: 1, kind: "montage" }).id;
+    expect(store.addSourced(other, [from("a.mp4")])).toBe(1);
+    expect(store.listMedia(id)).toHaveLength(4);
+  });
+
+  it("keeps what was seen in the footage and the stories until the media goes", () => {
+    const store = opened();
+    const { id } = store.createJob({ ownerId: 1, chatId: 1, now: 1, kind: "montage" });
+    expect(store.footage(id)).toBeUndefined();
+    store.setFootage(id, { log: { shots: [1] } }, 2);
+    expect(store.footage(id)).toEqual({ log: { shots: [1] }, stories: null });
+    store.setFootage(id, { stories: [{ title: "أ" }] }, 3);
+    expect(store.footage(id)).toEqual({ log: { shots: [1] }, stories: [{ title: "أ" }] });
+    store.setFootage(id, { log: { shots: [2] }, stories: null }, 4);
+    expect(store.footage(id)).toEqual({ log: { shots: [2] }, stories: null });
+    expect(() => store.setFootage(id + 1, { stories: [] }, 4)).toThrow(/log/);
+    store.moveJob(id, "collecting", "cancelled", { actor: "bot", now: 5 });
+    expect(store.dropMedia(id, 6)).toBe(true);
+    expect(store.footage(id)).toBeUndefined();
+  });
+});
+
 describe("what the models cost", () => {
   it("keeps who answered and what it cost with the request", () => {
     const store = opened();

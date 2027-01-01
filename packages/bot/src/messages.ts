@@ -26,6 +26,10 @@ export const B = {
   stopDesign: "إيقاف التصميم",
   /** Under the bot's question: takes the question back. */
   unask: "تراجع",
+  /** Ends the gathering of a montage: what has come is what it is made of. */
+  beginMontage: "ابدأ المونتاج",
+  /** Several clips of one request: each in a video of its own, and no montage of them. */
+  apart: "كل مقطع وحده",
   /** Links a group without a style of its own. */
   anyTemplate: "البوت يختار القالب",
   unlink: "إلغاء الربط",
@@ -96,6 +100,27 @@ const size = (bytes: number): string =>
 /** A number of files, as Arabic counts them. */
 const fileCount = (n: number): string =>
   n === 1 ? "ملف واحد" : n === 2 ? "ملفان" : n <= 10 ? `${n} ملفات` : `${n} ملفاً`;
+
+/** A number of things, as Arabic counts them: one, two, a few, many. */
+const count = (n: number, [one, two, few, many]: readonly [string, string, string, string]): string =>
+  n === 1 ? one : n === 2 ? two : n % 100 >= 3 && n % 100 <= 10 ? `${n} ${few}` : `${n} ${many}`;
+const CLIPS = ["مقطع واحد", "مقطعان", "مقاطع", "مقطعاً"] as const;
+const PICTURES = ["صورة واحدة", "صورتان", "صور", "صورة"] as const;
+const SOUNDS = ["ملف صوتي", "ملفان صوتيان", "ملفات صوتية", "ملفاً صوتياً"] as const;
+const DOCUMENTS = ["مستند", "مستندان", "مستندات", "مستنداً"] as const;
+
+/** What has come for a montage so far. */
+export interface Gathered {
+  jobId: number;
+  clips: number;
+  pictures: number;
+  sounds: number;
+  documents: number;
+  text: boolean;
+  /** What begins it: the button alone, or the text as well. */
+  waits: "button" | "text";
+  inGroup?: boolean;
+}
 
 const person = (p: Person): string =>
   [short(p.name, 64), p.username ? `@${p.username}` : null, String(p.telegramId)].filter(Boolean).join(" · ");
@@ -179,7 +204,60 @@ export const M = {
   },
   filesTooBig: (count: number, limitMb: number): string =>
     `تجاوزتُ ملفات في الألبوم أكبر من ${limitMb} ميغابايت (${count}): هذا أقصى ما يسلّمه تيليجرام للبوت.`,
-  filesSkipped: (count: number): string => `تجاوزتُ ملفات في الألبوم ليست صوراً ولا مقاطع (${count}).`,
+  filesSkipped: (count: number): string => `تجاوزتُ ملفات ليست صوراً ولا مقاطع (${count}).`,
+
+  // ----- gathering a montage
+  gathering: (g: Gathered): string => {
+    const came = [
+      ...(g.clips > 0 ? [count(g.clips, CLIPS)] : []),
+      ...(g.pictures > 0 ? [count(g.pictures, PICTURES)] : []),
+      ...(g.sounds > 0 ? [count(g.sounds, SOUNDS)] : []),
+      ...(g.documents > 0 ? [count(g.documents, DOCUMENTS)] : []),
+      ...(g.text ? ["النص"] : []),
+    ];
+    const answer = g.inGroup === true ? " ردًّا على هذه الرسالة" : "";
+    const shown = g.clips + g.pictures > 0;
+    const next =
+      g.waits === "text" && shown && !g.text
+        ? `أرسل نص الخبر${answer} لأبدأ، أو اضغط «${B.beginMontage}» من دون نص.`
+        : came.length === 0
+          ? `أرسل${answer} المقاطع والصور، ومعها إن شئت موسيقى أو مستند أو نص أو رابط مجلد على Google Drive، على دفعات كما تحب. وحين تكتمل اضغط «${B.beginMontage}».`
+          : shown
+            ? `أرسل الباقي${answer}، أو اضغط «${B.beginMontage}».`
+            : `بقيت المادة المصورة: أرسل${answer} مقطعاً أو صورة على الأقل.`;
+    return [`مونتاج #${g.jobId}${came.length === 0 ? "" : ` · وصل: ${came.join("، ")}`}`, next].join("\n");
+  },
+  readingDrive: (jobId: number): string => `مونتاج #${jobId} · أقرأ رابط Google Drive…`,
+  montageEmpty: "أرسل مقطعاً أو صورة أولاً.",
+  montageFull: (max: number): string => `يتسع المونتاج الواحد لـ ${max} ملفاً، فلم يُضف هذا الملف.`,
+  montageHeavy: (limitMb: number): string =>
+    `وصلت مواد هذا المونتاج إلى ${size(limitMb * MB)}، وهو أقصى ما يتسع له، فلم يُضف هذا الملف.`,
+  montageOnly:
+    "الملفات الصوتية والمستندات مكانها المونتاج: أرسل /montage ثم أرسلها مع المقاطع. وإن كان هذا نص خبر فأرسله نصاً في رسالة.",
+  driveOff:
+    "قراءة Google Drive غير مفعّلة على هذا البوت بعد، ويفعّلها المسؤول. أرسل الملفات هنا مباشرة بعد /montage.",
+  /** `account`: whom a folder has to be shared with, when the bot reads Drive in a name of its own. */
+  driveTrouble: (
+    code: "not_shared" | "locked" | "auth" | "setup" | "unavailable",
+    account: string | undefined,
+  ): string => {
+    switch (code) {
+      case "not_shared":
+        return account === undefined
+          ? "لا أستطيع فتح رابط Google Drive. اجعله مفتوحاً لكل من لديه الرابط، ثم أرسله من جديد."
+          : `لا أستطيع فتح رابط Google Drive. شاركه مع ${ltr(account)} (مشاهد)، ثم أرسله من جديد.`;
+      case "locked":
+        return "صاحب ملفات Google Drive منع تنزيلها. اسمح بالتنزيل من إعداد المشاركة، ثم أرسل الرابط من جديد.";
+      case "auth":
+      case "setup":
+        return "إعداد Google Drive على السيرفر لا يعمل الآن، ويلزمه المسؤول. أرسل الملفات هنا مباشرة.";
+      case "unavailable":
+        return "لم يُجب Google Drive الآن. أرسل الرابط من جديد بعد قليل.";
+    }
+  },
+  driveEmpty: "لا مقاطع ولا صور ولا أصوات في رابط Google Drive.",
+  driveLeft: (left: number): string =>
+    `في الرابط أكثر مما يتسع له المونتاج الواحد، فأخذت الأول فالأول بترتيب الأسماء وتركت ${left === 1 ? "ملفاً واحداً" : left === 2 ? "ملفين" : left <= 10 ? `${left} ملفات` : `${left} ملفاً`}.`,
 
   // ----- understanding and the proposal
   receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
@@ -329,6 +407,7 @@ export const M = {
   commands: {
     start: "بدء الاستخدام",
     help: "شرح الاستخدام",
+    montage: "فيديو واحد من عدة مقاطع وصور",
     templates: "القوالب المتاحة",
     status: "الطلبات الجارية",
     history: "آخر طلباتي",
@@ -589,8 +668,8 @@ export const M = {
     "اكتب لي كما تكتب لزميل وسأفهم وأنفّذ: «اعتمد»، «غيّر العنوان إلى…»، «اعمل من هذا النص اقتباساً ونفّذه»، أو اسألني عن طلباتك والقوالب.",
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل منصة.",
-    "• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)",
+    "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
+    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)",
   ].join("\n\n"),
   unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",
 
@@ -650,7 +729,7 @@ export const M = {
     [
       `النمط هنا: «${at.style}».`,
       M.groupUse(at.username),
-      "/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير النمط أو إلغاء الربط (لمشرفي البوت)",
+      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير النمط أو إلغاء الربط (لمشرفي البوت)",
     ].join("\n\n"),
   groupMakeAdmin:
     "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",

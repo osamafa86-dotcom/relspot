@@ -61,6 +61,23 @@ export interface JobRow {
   bytes: number;
 }
 
+/** Where a file is that did not come through Telegram. */
+export interface MediaSource {
+  /** Its number in Google Drive. */
+  drive: string;
+  resourceKey?: string;
+  md5?: string;
+}
+
+/** A file named by a link, as it is recorded before it is fetched. */
+export interface SourcedFile {
+  kind: FileKind | "text";
+  fileName: string;
+  mime: string | null;
+  bytes: number | null;
+  source: MediaSource;
+}
+
 export interface JobMediaRow {
   jobId: number;
   /** m1, m2… in message order. Stable once the job has left `collecting`. */
@@ -77,7 +94,16 @@ export interface JobMediaRow {
   width: number | null;
   height: number | null;
   bytes: number | null;
+  /** Of a file that came from elsewhere: its `fileId` is empty, and its number is below zero. */
+  source?: MediaSource;
 }
+
+/** A document that came with a montage: what is written in it is material, and it is no media. */
+export type DocumentRow = Pick<
+  JobMediaRow,
+  "jobId" | "messageId" | "fileId" | "fileName" | "mime" | "bytes"
+> &
+  Pick<Partial<JobMediaRow>, "source">;
 
 export interface JobEvent {
   id: number;
@@ -93,6 +119,7 @@ export interface JobEvent {
 export type JobPatch = Partial<
   Pick<
     JobRow,
+    | "kind"
     | "editorText"
     | "draft"
     | "specRev"
@@ -200,6 +227,7 @@ type Row = Record<string, unknown>;
 type BesideTheRow = "ownTemplate" | "designBefore";
 
 const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, BesideTheRow>, { column: string; json: boolean }> = {
+  kind: { column: "kind", json: false },
   editorText: { column: "editor_text", json: false },
   draft: { column: "draft", json: true },
   specRev: { column: "spec_rev", json: false },
@@ -219,6 +247,9 @@ const json = (value: unknown): string | null =>
   value === null || value === undefined ? null : JSON.stringify(value);
 const parsed = (value: unknown): unknown => (typeof value === "string" ? JSON.parse(value) : null);
 const marks = (count: number): string => Array.from({ length: count }, () => "?").join(", ");
+
+const sourceOf = (row: Row): { source?: MediaSource } =>
+  row.source === null ? {} : { source: parsed(row.source) as MediaSource };
 
 function toJob(row: Row): JobRow {
   return {
@@ -451,16 +482,25 @@ export class Store {
     threadId?: number;
     replyTo?: number | null;
     mediaGroupId?: string;
+    kind?: JobKind;
     now: number;
   }): JobRow {
     const create = this.#db.transaction((): number => {
       const id = this.#db
         .prepare(
-          `INSERT INTO jobs (owner_id, chat_id, thread_id, reply_to, state, media_group_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'collecting', ?, ?, ?)`,
+          `INSERT INTO jobs (owner_id, chat_id, thread_id, reply_to, state, media_group_id, kind, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'collecting', ?, ?, ?, ?)`,
         )
-        .run(j.ownerId, j.chatId, j.threadId ?? 0, j.replyTo ?? null, j.mediaGroupId ?? null, j.now, j.now)
-        .lastInsertRowid as number;
+        .run(
+          j.ownerId,
+          j.chatId,
+          j.threadId ?? 0,
+          j.replyTo ?? null,
+          j.mediaGroupId ?? null,
+          j.kind ?? "post",
+          j.now,
+          j.now,
+        ).lastInsertRowid as number;
       this.#db
         .prepare(
           "INSERT INTO job_events (job_id, at, from_state, to_state, actor) VALUES (?, ?, NULL, 'collecting', ?)",
@@ -677,13 +717,48 @@ export class Store {
    * the job is not finished (it was opened again) or its media is already gone.
    */
   dropMedia(id: number, now: number): boolean {
-    const done = this.#db
-      .prepare(
-        `UPDATE jobs SET media_deleted_at = ?, bytes = 0, updated_at = ?
-         WHERE id = ? AND media_deleted_at IS NULL AND state IN (${marks(FINISHED.length)})`,
-      )
-      .run(now, now, id, ...FINISHED);
-    return done.changes === 1;
+    return this.#db
+      .transaction((): boolean => {
+        const done = this.#db
+          .prepare(
+            `UPDATE jobs SET media_deleted_at = ?, bytes = 0, updated_at = ?
+             WHERE id = ? AND media_deleted_at IS NULL AND state IN (${marks(FINISHED.length)})`,
+          )
+          .run(now, now, id, ...FINISHED);
+        // What was seen in the footage names files that are gone with it.
+        if (done.changes === 1) this.#db.prepare("DELETE FROM job_footage WHERE job_id = ?").run(id);
+        return done.changes === 1;
+      })
+      .immediate();
+  }
+
+  // ----- what is known of a montage's footage
+
+  /** What was measured, heard and seen in a job's footage, and the stories offered from it. */
+  footage(jobId: number): { log: unknown; stories: unknown | null } | undefined {
+    const row = this.#db.prepare("SELECT log, stories FROM job_footage WHERE job_id = ?").get(jobId) as
+      | Row
+      | undefined;
+    return row === undefined ? undefined : { log: parsed(row.log), stories: parsed(row.stories) };
+  }
+
+  /** Keeps what is given and leaves the rest as it is. The log comes first: stories are told from it. */
+  setFootage(jobId: number, f: { log?: unknown; stories?: unknown | null }, now: number): void {
+    this.#db
+      .transaction(() => {
+        const known = this.footage(jobId);
+        const log = f.log ?? known?.log;
+        if (log === undefined) throw new Error(`job ${jobId} has no log of its footage yet`);
+        const stories = f.stories === undefined ? (known?.stories ?? null) : f.stories;
+        this.#db
+          .prepare(
+            `INSERT INTO job_footage (job_id, log, stories, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT (job_id) DO UPDATE
+             SET log = excluded.log, stories = excluded.stories, updated_at = excluded.updated_at`,
+          )
+          .run(jobId, json(log), json(stories), now);
+      })
+      .immediate();
   }
 
   // ----- the permanent archive
@@ -771,12 +846,13 @@ export class Store {
   // ----- media
 
   /** Records one media of a job. False when that Telegram message is already recorded. */
-  addMedia(m: Omit<JobMediaRow, "mediaId"> & { chatId: number }): boolean {
+  addMedia(m: Omit<JobMediaRow, "mediaId" | "kind"> & { chatId: number; kind: FileKind | "text" }): boolean {
     const result = this.#db
       .prepare(
         `INSERT INTO job_media
-           (chat_id, message_id, job_id, kind, file_id, file, file_name, mime, sent_as_file, width, height, bytes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+           (chat_id, message_id, job_id, kind, file_id, file, file_name, mime, sent_as_file, width, height, bytes,
+            source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
       )
       .run(
         m.chatId,
@@ -791,8 +867,49 @@ export class Store {
         m.width,
         m.height,
         m.bytes,
+        json(m.source),
       );
     return result.changes === 1;
+  }
+
+  /**
+   * Records files that a link led to, in this order. Those the job has already are left out.
+   * Gives how many are new. No message brought them: they get numbers below zero, far from
+   * any of Telegram's, each higher than the one before.
+   */
+  addSourced(jobId: number, files: readonly SourcedFile[]): number {
+    return this.#db
+      .transaction((): number => {
+        const chatId = this.getJob(jobId)?.chatId;
+        if (chatId === undefined) return 0;
+        const known = new Set(
+          [...this.listMedia(jobId), ...this.listDocuments(jobId)].map((m) => m.source?.drive),
+        );
+        const last = this.#db
+          .prepare("SELECT MAX(message_id) AS last FROM job_media WHERE chat_id = ? AND message_id < 0")
+          .get(chatId) as Row;
+        let messageId = (last.last as number | null) ?? -1_000_000_000_000;
+        let added = 0;
+        for (const file of files) {
+          if (known.has(file.source.drive)) continue;
+          known.add(file.source.drive);
+          messageId += 1;
+          this.addMedia({
+            ...file,
+            jobId,
+            chatId,
+            messageId,
+            fileId: "",
+            file: null,
+            sentAsFile: true,
+            width: null,
+            height: null,
+          });
+          added += 1;
+        }
+        return added;
+      })
+      .immediate();
   }
 
   /** The job that holds the media of this Telegram message, if any does. */
@@ -819,10 +936,26 @@ export class Store {
       .run(f.file, f.width ?? null, f.height ?? null, f.bytes ?? null, jobId, target.messageId);
   }
 
+  /** The documents that came with a montage, in message order. */
+  listDocuments(jobId: number): DocumentRow[] {
+    const rows = this.#db
+      .prepare("SELECT * FROM job_media WHERE job_id = ? AND kind = 'text' ORDER BY message_id")
+      .all(jobId) as Row[];
+    return rows.map((row) => ({
+      jobId: row.job_id as number,
+      messageId: row.message_id as number,
+      fileId: row.file_id as string,
+      fileName: row.file_name as string | null,
+      mime: row.mime as string | null,
+      bytes: row.bytes as number | null,
+      ...sourceOf(row),
+    }));
+  }
+
   /** A job's media in message order, which is the order the editor sent them in. */
   listMedia(jobId: number): JobMediaRow[] {
     const rows = this.#db
-      .prepare("SELECT * FROM job_media WHERE job_id = ? ORDER BY message_id")
+      .prepare("SELECT * FROM job_media WHERE job_id = ? AND kind <> 'text' ORDER BY message_id")
       .all(jobId) as Row[];
     return rows.map((row, index) => ({
       jobId: row.job_id as number,
@@ -837,6 +970,7 @@ export class Store {
       width: row.width as number | null,
       height: row.height as number | null,
       bytes: row.bytes as number | null,
+      ...sourceOf(row),
     }));
   }
 

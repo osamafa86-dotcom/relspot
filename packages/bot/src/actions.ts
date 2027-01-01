@@ -3,7 +3,7 @@ import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import type { JobEngine, Said } from "./engine.ts";
 import { answered, callsBot, itself, mayAnswer } from "./groups.ts";
-import type { IntakeHooks } from "./intake.ts";
+import type { Intake, IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
 import { answerIn, isGroup, threadOf, type Where, whereIn } from "./places.ts";
 import type { Awaiting } from "./store/store.ts";
@@ -15,7 +15,12 @@ import { cleanTemplateName, TEMPLATE_NAME_MAX } from "./team-templates.ts";
  * whoever is there, for the requests of that very place. A press is answered at once; a
  * button whose moment has passed is answered "no longer valid" and changes nothing.
  */
-export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): void {
+export function registerJobActions(
+  bot: Bot,
+  deps: AppDeps,
+  engine: JobEngine,
+  gathering: Pick<Intake, "begin" | "apart">,
+): void {
   const { store, config, log } = deps;
 
   /**
@@ -72,6 +77,18 @@ export function registerJobActions(bot: Bot, deps: AppDeps, engine: JobEngine): 
 
     let done = false;
     switch (action) {
+      case "begin": {
+        const outcome = await gathering.begin(jobId, by);
+        if (outcome === "empty") {
+          await ctx.answerCallbackQuery({ text: M.montageEmpty });
+          return;
+        }
+        done = outcome === "begun";
+        break;
+      }
+      case "apart":
+        done = await gathering.apart(jobId);
+        break;
       case "style":
         done = await engine.askStyle(jobId, by);
         break;
