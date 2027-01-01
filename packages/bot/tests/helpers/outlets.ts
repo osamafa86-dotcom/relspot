@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { type OutletProfile, plainProfile } from "../../src/outlets/profile.ts";
+import type { OutletAnswer } from "../../src/outlets/schemas.ts";
 import type { OutletRow, Store } from "../../src/store/store.ts";
 import { tiny } from "./paths.ts";
 
@@ -44,6 +45,40 @@ export function northAndSouth(
   const north = onlyNorth(store, over.north, { "logo.png": logo, "logo-on-dark.png": logo });
   return { north, south: addSouth(store, over.south) };
 }
+
+/** What a model answers when it is asked for a page's identity: a whole one, with no files. */
+export const identityAnswer = (over: Partial<OutletAnswer> = {}): OutletAnswer => ({
+  name: "الشمال بوست",
+  aliases: ["الشمال"],
+  language: "ar",
+  primary: "#062B1C",
+  onPrimary: "#FFFFFF",
+  accent: "#0A7A4B",
+  onAccent: "#FFFFFF",
+  background: "#FFFFFF",
+  text: "#111111",
+  muted: "#6B6B6B",
+  headingFont: "",
+  headingWeight: 0,
+  bodyFont: "",
+  bodyWeight: 0,
+  logo: "",
+  logoOnDark: "",
+  templates: [],
+  sizes: [],
+  networks: [],
+  headlineMax: 0,
+  sourceRequired: false,
+  banned: [],
+  maxVideoSec: 0,
+  notes: "",
+  style: "عناوين قصيرة تبدأ بالفعل.",
+  hashtags: [],
+  signature: "",
+  said: ["name", "language"],
+  remarks: [],
+  ...over,
+});
 
 /** A second one, with nothing of the first's. */
 export const addSouth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>

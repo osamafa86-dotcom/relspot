@@ -375,7 +375,7 @@ export const catalogue = (templates: TemplateManifest[]): string =>
 
 const TAGS = [
   ...["editor_text", "editor_answer", "editor_instruction", "editor_message"],
-  ...["style_guide", "notes", "material", "outlet"],
+  ...["style_guide", "notes", "material", "outlet", "admin_words"],
 ];
 const TAG_LIKE = new RegExp(`<\\s*/?\\s*(?:${TAGS.join("|")})\\s*>`, "gi");
 

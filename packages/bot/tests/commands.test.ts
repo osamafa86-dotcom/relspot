@@ -397,7 +397,7 @@ describe("a command the bot does not know", () => {
 });
 
 describe("the command menu", () => {
-  it("lists the editors' commands, and /groups, /users, /deltemplate and /ai for the admins only", () => {
+  it("lists the editors' commands, and /outlets, /groups, /users, /deltemplate and /ai for the admins only", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
@@ -409,6 +409,7 @@ describe("the command menu", () => {
     ]);
     expect(ADMIN_COMMANDS.map((c) => c.command)).toEqual([
       ...COMMANDS.map((c) => c.command),
+      "outlets",
       "groups",
       "users",
       "deltemplate",

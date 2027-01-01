@@ -22,13 +22,15 @@ import type {
   StoryOutcome,
 } from "../../src/montage/schemas.ts";
 import { outletsNamedIn } from "../../src/outlets/names.ts";
-import type { OutletsInput } from "../../src/outlets/prompts.ts";
-import type { OutletsMeant } from "../../src/outlets/schemas.ts";
+import type { OutletProfileInput, OutletsInput } from "../../src/outlets/prompts.ts";
+import type { OutletAnswer, OutletsMeant } from "../../src/outlets/schemas.ts";
 import type { StepUsage } from "../../src/store/store.ts";
+import { identityAnswer } from "./outlets.ts";
 
 type Texts = { platform: string; text: string }[];
 interface Steps {
   outlets: { input: OutletsInput; output: OutletsMeant };
+  outlet: { input: OutletProfileInput; output: OutletAnswer };
   understand: { input: UnderstandInput; output: Draft };
   edit: { input: EditInput; output: EditOutcome };
   texts: { input: TextsInput; output: Texts };
@@ -82,8 +84,8 @@ export const plainScene = (shot: number, fromSec: number, toSec: number): RawSce
 });
 
 export const usageEntry = (step: FakeStep): StepUsage => ({
-  // Whom a request is for is asked as a part of understanding it.
-  step: step === "outlets" ? "understand" : step,
+  // Whom a request is for is asked as a part of understanding it, and a page's identity of the designer.
+  step: step === "outlets" ? "understand" : step === "outlet" ? "design" : step,
   model: "claude-opus-5-6",
   servedModel: "claude-opus-5-6",
   inputTokens: 100,
@@ -106,6 +108,7 @@ export class FakeClaude implements ClaudePort {
   readonly designSignals: (AbortSignal | undefined)[] = [];
   #script: { [S in FakeStep]: Answer<S>[] } = {
     outlets: [],
+    outlet: [],
     understand: [],
     edit: [],
     texts: [],
@@ -206,6 +209,15 @@ export class FakeClaude implements ClaudePort {
   /** Every outlet the text names is meant, unless a test says otherwise. */
   outletsMeant(input: OutletsInput): Promise<StepResult<OutletsMeant>> {
     return this.#answer("outlets", input, () => ({ outlets: outletsNamedIn(input.text, input.outlets) }));
+  }
+
+  /** The identity as it stands, else a whole one whose logo is the first picture that was sent. */
+  outletProfile(input: OutletProfileInput): Promise<StepResult<OutletAnswer>> {
+    return this.#answer(
+      "outlet",
+      input,
+      () => input.present ?? identityAnswer({ logo: input.pictures[0]?.id ?? "" }),
+    );
   }
 
   edit(input: EditInput): Promise<StepResult<EditOutcome>> {

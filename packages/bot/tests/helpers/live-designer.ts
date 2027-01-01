@@ -72,6 +72,7 @@ export async function designsANewStyle(opts: {
     listen: (input) => stand.listen(input),
     footage: (input) => stand.footage(input),
     outletsMeant: (input) => stand.outletsMeant(input),
+    outletProfile: (input) => stand.outletProfile(input),
     story: (input) => stand.story(input),
     recut: (input) => stand.recut(input),
     async design(input, signal) {

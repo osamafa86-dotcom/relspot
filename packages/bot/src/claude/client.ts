@@ -5,8 +5,8 @@ import { MONTAGE_MS } from "../ai/steps.ts";
 import { type AiStep, type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../montage/prompts.ts";
 import type { RawHeard, RawLook, RecutOutcome, StoryOutcome } from "../montage/schemas.ts";
-import type { OutletsInput } from "../outlets/prompts.ts";
-import type { OutletsMeant } from "../outlets/schemas.ts";
+import type { OutletProfileInput, OutletsInput } from "../outlets/prompts.ts";
+import type { OutletAnswer, OutletsMeant } from "../outlets/schemas.ts";
 import type { StepUsage } from "../store/store.ts";
 import type {
   ChatInput,
@@ -51,6 +51,8 @@ export interface ClaudePort {
   understand(input: UnderstandInput): Promise<StepResult<Draft>>;
   /** Which outlets a request is to be made for, where its text names one. Asked as a part of understanding. */
   outletsMeant(input: OutletsInput): Promise<StepResult<OutletsMeant>>;
+  /** The identity of a page, out of what an admin gave for it. Asked of the designer's model. */
+  outletProfile(input: OutletProfileInput, signal?: AbortSignal): Promise<StepResult<OutletAnswer>>;
   edit(input: EditInput): Promise<StepResult<EditOutcome>>;
   platformTexts(input: TextsInput): Promise<StepResult<{ platform: string; text: string }[]>>;
   /**

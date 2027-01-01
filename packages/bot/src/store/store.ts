@@ -8,6 +8,7 @@ import type { ChatDone } from "../claude/prompts.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
 import { filesOf, type OutletProfile, outletProfileSchema, plainProfile } from "../outlets/profile.ts";
+import type { OutletSession } from "../outlets/session.ts";
 import { type Place, seatOf, type Where } from "../places.ts";
 import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
 
@@ -1131,7 +1132,8 @@ export class Store {
            SELECT u.value ->> 'provider', u.value ->> 'model', u.value ->> 'servedModel',
              u.value ->> 'inputTokens', u.value ->> 'outputTokens', u.value ->> 'cacheReadTokens',
              u.value ->> 'cacheWriteTokens', u.value ->> 'costUsd'
-           FROM chat_turns, json_each(chat_turns.usage) AS u WHERE chat_turns.at >= @at
+           FROM (SELECT at, usage FROM chat_turns UNION ALL SELECT at, usage FROM outlet_usage) AS turns,
+             json_each(turns.usage) AS u WHERE turns.at >= @at
          )
          SELECT provider, model, served_model, COUNT(*) AS requests, SUM(input_tokens) AS input_tokens,
            SUM(output_tokens) AS output_tokens, SUM(cache_read_tokens) AS cache_read_tokens,
@@ -1377,6 +1379,43 @@ export class Store {
       | Row
       | undefined;
     return row?.bytes as Buffer | undefined;
+  }
+
+  /** What an admin is gathering for a page. */
+  outletSession(userId: number): OutletSession | undefined {
+    const row = this.#db.prepare("SELECT * FROM outlet_sessions WHERE user_id = ?").get(userId) as
+      | Row
+      | undefined;
+    return row === undefined
+      ? undefined
+      : { ...(JSON.parse(row.data as string) as OutletSession), updatedAt: row.updated_at as number };
+  }
+
+  saveOutletSession(userId: number, session: OutletSession): void {
+    this.#db
+      .prepare(
+        `INSERT INTO outlet_sessions (user_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(userId, JSON.stringify(session), session.updatedAt);
+  }
+
+  dropOutletSession(userId: number): void {
+    this.#db.prepare("DELETE FROM outlet_sessions WHERE user_id = ?").run(userId);
+  }
+
+  /** Who is gathering something for a page. */
+  outletSessionsOpen(): number[] {
+    const rows = this.#db.prepare("SELECT user_id FROM outlet_sessions ORDER BY user_id").all() as Row[];
+    return rows.map((row) => row.user_id as number);
+  }
+
+  /** What asking a model for a page's identity used: it belongs to no request. */
+  addOutletUsage(userId: number, usage: StepUsage[], now: number): void {
+    if (usage.length === 0) return;
+    this.#db
+      .prepare("INSERT INTO outlet_usage (user_id, at, usage) VALUES (?, ?, ?)")
+      .run(userId, now, JSON.stringify(usage));
   }
 
   /**

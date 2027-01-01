@@ -115,6 +115,7 @@ const GROUP_COMMANDS = new Set([
   "link",
   "users",
   "deltemplate",
+  "outlets",
   "groups",
 ]);
 
@@ -511,7 +512,7 @@ export function registerGroups(
   }
 
   // What is the whole bot's is not shown in front of a group, whoever asks.
-  bot.command(["groups", "users", "deltemplate"], async (ctx, next) => {
+  bot.command(["groups", "users", "deltemplate", "outlets"], async (ctx, next) => {
     if (!isGroup(ctx.chat.id)) return next();
     await answerIn(ctx, M.privateOnly);
   });

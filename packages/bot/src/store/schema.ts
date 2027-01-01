@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS outlet_sessions (
   data       TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS outlet_usage (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  at      INTEGER NOT NULL,
+  usage   TEXT NOT NULL
+);
 `;
 
 /**

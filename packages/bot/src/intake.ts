@@ -60,6 +60,11 @@ export interface IntakeHooks {
    * with how many seconds it runs.
    */
   admit(inputBytes: number, videoSeconds?: number): Promise<"ok" | "disk_guard" | "over_budget">;
+  /**
+   * What an admin sends for the page they are adding or changing, in their own chat. False:
+   * it is none of that, and goes where it always did.
+   */
+  workshop?: { file(msg: Message): Promise<boolean>; text(msg: Message, text: string): Promise<boolean> };
 }
 
 export interface Intake {
@@ -712,6 +717,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       const { file_id: fileId, duration: seconds, mime_type: mime } = msg.voice;
       if (await hooks.voice(ctx, { fileId, seconds, mime: mime ?? null })) return;
     }
+    if (!isGroup(msg.chat.id) && (await hooks.workshop?.file(msg))) return;
     const found = classify(msg);
     const forMontage = found.kind === "audio" || found.kind === "text";
     const homeless = forMontage && montageFor(store, msg) === undefined;
@@ -812,6 +818,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       return;
     }
     const text = spoken(ctx, msg, raw);
+    if (!isGroup(msg.chat.id) && (await hooks.workshop?.text(msg, text))) return;
     const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
     if (await takeLinks(ctx, msg, where, text, raw.length)) return;
     if (!continues(where) && (await hooks.text(ctx, text, raw.length))) return;

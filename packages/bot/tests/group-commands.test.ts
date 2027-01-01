@@ -157,10 +157,10 @@ describe("the other commands in a group", () => {
     }
   });
 
-  it("/users, /deltemplate and /groups are for the private chat, whoever asks", async () => {
+  it("/users, /deltemplate, /outlets and /groups are for the private chat, whoever asks", async () => {
     const t = await makeApp();
     const group = linkedGroup(t);
-    for (const text of ["/users", "/deltemplate", "/groups"]) {
+    for (const text of ["/users", "/deltemplate", "/outlets", "/groups"]) {
       for (const by of [salem, t.admin]) {
         const said = await command(t, group, text, by);
         expect(said).toMatchObject({ text: M.privateOnly, replyTo: said.asked, buttons: [] });

@@ -2,7 +2,10 @@ import type { AiPreset } from "./ai/routes.ts";
 import type { AiStep } from "./ai/steps.ts";
 import type { JobState } from "./job-states.ts";
 import type { CutFault } from "./montage/story.ts";
+import type { KitNotice, Lack } from "./outlets/answer.ts";
 import type { OutletNotice } from "./outlets/checks.ts";
+import type { BrandColor, OutletProfile } from "./outlets/profile.ts";
+import type { OutletPart } from "./outlets/schemas.ts";
 
 /**
  * Everything an editor or an admin reads, in one place. The button labels are fixed by the
@@ -43,6 +46,13 @@ export const B = {
   /** Links a group without a style of its own. */
   anyTemplate: "البوت يختار القالب",
   unlink: "إلغاء الربط",
+  // ----- the pages the team publishes on
+  newOutlet: "منصة جديدة",
+  /** Goes on with a page that was left half done. */
+  resumeOutlet: "أكمل المنصة",
+  editOutlet: "تعديل الهوية",
+  prepareOutlet: "جهّز الهوية",
+  approveOutlet: "اعتماد المنصة",
 } as const;
 
 const TEAM_TEMPLATE = "قالب الفريق";
@@ -131,6 +141,8 @@ const PICTURES = ["صورة واحدة", "صورتان", "صور", "صورة"] a
 const SOUNDS = ["ملف صوتي", "ملفان صوتيان", "ملفات صوتية", "ملفاً صوتياً"] as const;
 const DOCUMENTS = ["مستند", "مستندان", "مستندات", "مستنداً"] as const;
 const SHOTS = ["لقطة واحدة", "لقطتان", "لقطات", "لقطة"] as const;
+const FONTS = ["خط واحد", "خطان", "خطوط", "خطاً"] as const;
+const GROUPS = ["جروب واحد", "جروبان", "جروبات", "جروباً"] as const;
 const LETTERS = ["حرف واحد", "حرفان", "أحرف", "حرفاً"] as const;
 const SCENES = ["مشهد واحد", "مشهدان", "مشاهد", "مشهداً"] as const;
 
@@ -154,6 +166,87 @@ const whatCame = (g: Gathered): string[] => [
   ...(g.documents > 0 ? [count(g.documents, DOCUMENTS)] : []),
   ...(g.text ? ["النص"] : []),
 ];
+
+const COLOR_NAMES: Record<BrandColor, string> = {
+  primary: "الأرضية الداكنة",
+  onPrimary: "النص عليها",
+  accent: "اللون المميز",
+  onAccent: "النص عليه",
+  background: "الأرضية الفاتحة",
+  text: "النص عليها",
+  muted: "النص الهادئ",
+};
+/** Colours a text stands on or is written in, named so that each is known without the others. */
+const TEXT_COLORS: Record<BrandColor, string> = {
+  ...COLOR_NAMES,
+  onPrimary: "النص على الأرضية الداكنة",
+  onAccent: "النص على اللون المميز",
+  text: "النص على الأرضية الفاتحة",
+};
+
+/** How the parts of a page's identity are called where files and templates have names of their own. */
+export interface IdentityNames {
+  /** What the typefaces are called, by file. */
+  families?: Record<string, string>;
+  /** The templates' names, by id. */
+  templates: Record<string, string>;
+  /** The networks' names, by id. */
+  networks: Record<string, string>;
+}
+
+/** What is set of a page's identity, a line for each part. */
+function identityLines(profile: OutletProfile, names: IdentityNames): Map<OutletPart, string> {
+  const { colors, fonts, logo } = profile;
+  const lines = new Map<OutletPart, string>();
+  const put = (part: OutletPart, name: string, value: string | undefined): void => {
+    if (value !== undefined && value !== "") lines.set(part, `• ${name}: ${value}`);
+  };
+  const font = (of: string, face: OutletProfile["fonts"]["heading"]): string[] =>
+    face === null
+      ? []
+      : [`${of} ${ltr(short(names.families?.[face.file] || "خط خاص", 40))} بوزن ${face.weight}`];
+  /** Kept short; nothing stays nothing. */
+  const brief = (text: string, max: number): string => (text === "" ? "" : short(text, max));
+  const listed = (ids: readonly string[], of: Record<string, string>): string =>
+    brief(ids.map((id) => of[id] ?? id).join("، "), 300);
+  put("name", "الاسم", profile.name);
+  put("aliases", "أسماء أخرى", brief(profile.aliases.join("، "), 300));
+  put("language", "اللغة", profile.language === null ? undefined : `${languageName(profile.language)} دائماً`);
+  put(
+    "logo",
+    "الشعار",
+    logo === null ? undefined : logo.file === logo.fileOnDark ? "نسخة واحدة" : "نسختان: للفاتح وللداكن",
+  );
+  put(
+    "colors",
+    "الألوان",
+    (Object.keys(COLOR_NAMES) as BrandColor[])
+      .filter((name) => colors[name] !== undefined)
+      .map((name) => `${COLOR_NAMES[name]} ${ltr(colors[name] ?? "")}`)
+      .join("، "),
+  );
+  put("fonts", "الخط", [...font("العناوين", fonts.heading), ...font("النص", fonts.body)].join("، "));
+  put("templates", "القوالب", listed(profile.templates, names.templates));
+  put("sizes", "المقاسات", profile.sizes.join("، "));
+  put("networks", "الشبكات", listed(profile.networks, names.networks));
+  put(
+    "headlineMax",
+    "العنوان",
+    profile.headlineMax === null ? undefined : `حتى ${count(profile.headlineMax, LETTERS)}`,
+  );
+  put("sourceRequired", "المصدر", profile.sourceRequired ? "يُذكر في كل منشور" : undefined);
+  put("banned", "كلمات لا تُستعمل", brief(profile.banned.join("، "), 500));
+  put(
+    "maxVideoSec",
+    "الفيديو",
+    profile.maxVideoSec === null ? undefined : `حتى ${playerTime(profile.maxVideoSec)}`,
+  );
+  put("signature", "آخر كل منشور", profile.signature);
+  put("hashtags", "الهاشتاقات", brief(profile.hashtags.join(" "), 300));
+  put("style", "الأسلوب", brief(profile.style, 700));
+  put("notes", "ملاحظات", brief(profile.notes, 700));
+  return lines;
+}
 
 /** What has come for a montage so far. */
 export interface Gathered {
@@ -616,6 +709,7 @@ export const M = {
     users: "المصرّح لهم",
     ai: "من يشغّل الذكاء وكلفته",
     deltemplate: "حذف قالب من قوالب الفريق",
+    outlets: "المنصات وهوياتها",
   },
   /**
    * Under a template's picture. Telegram takes a caption of 1024 characters. A template
@@ -826,6 +920,147 @@ export const M = {
         return `النص مترجم إلى ${languageName(notice.language)} كما تكتب هذه المنصة. راجع الترجمة قبل الاعتماد.`;
     }
   },
+  // ----- adding and changing a page
+  /** The list of /outlets. */
+  outlets: (names: string[]): string =>
+    [
+      names.length === 1 ? "منصة واحدة:" : `المنصات (${names.length}):`,
+      ...names.map((name) => `• ${name}`),
+      "اضغط على منصة لترى هويتها أو تعدّلها أو تحذفها.",
+    ].join("\n"),
+  /** What is known of one page. */
+  outletDetails: (profile: OutletProfile, names: IdentityNames): string => {
+    const lines = [...identityLines(profile, names).values()];
+    return [
+      `منصة «${profile.name}»`,
+      ...lines,
+      ...(lines.length > 1 ? [] : ["ما عدا ذلك كما يعمل البوت للجميع: هويته وقوالبه ولغته."]),
+    ].join("\n");
+  },
+  /** `groups`: how many groups and topics belong to the page. */
+  confirmDeleteOutlet: (name: string, groups: number): string =>
+    [
+      `حذف المنصة «${name}»؟ الطلبات التي بدأت بها تكمل بهويتها.`,
+      ...(groups > 0 ? [`مربوط بها ${count(groups, GROUPS)}: سيُسأل فيها عن المنصة عند كل طلب.`] : []),
+    ].join("\n"),
+  outletDeleted: (name: string): string => `حُذفت المنصة «${name}».`,
+  lastOutlet: "هذه المنصة الوحيدة، فلا تُحذف. أضف غيرها أولاً.",
+  /** The session is open. `name` is the page that is changed; without it the page is new. */
+  outletOpened: (name?: string): string =>
+    name === undefined
+      ? [
+          "منصة جديدة. ابعث لي هنا ما عندك منها، بأي ترتيب:",
+          "• الشعار، والأفضل ملف PNG بخلفية شفافة أو SVG",
+          "• ملف الخط (TTF أو OTF) إن كان لها خط خاص",
+          "• من 5 إلى 10 صور لمنشورات سابقة: أقرأ منها الألوان وطريقة الكتابة",
+          "• بالكلام: اسمها وألوانها ولغتها، وكل ما تلتزم به أو لا تنشره",
+          "ثم أجهّز لك عيّنة بهويتها لتعتمدها أو تعدّلها.",
+        ].join("\n")
+      : `تعديل منصة «${name}». اكتب لي ما تريد تغييره، أو ابعث شعاراً أو خطاً جديداً. ما لا تذكره يبقى كما هو.`,
+  /** What has come so far, in place of the one before it. */
+  outletGathered: (has: { pictures: number; fonts: string[]; documents: number; words: boolean }): string =>
+    [
+      `وصلني: ${[
+        ...(has.pictures > 0 ? [count(has.pictures, PICTURES)] : []),
+        ...(has.fonts.length > 0 ? [`${count(has.fonts.length, FONTS)} (${nameList(has.fonts)})`] : []),
+        ...(has.documents > 0 ? [count(has.documents, DOCUMENTS)] : []),
+        ...(has.words ? ["كلامك عنها"] : []),
+      ].join("، ")}.`,
+      "ابعث ما بقي، أو اضغط «جهّز الهوية».",
+    ].join("\n"),
+  outletEmpty: "لم يصلني شيء عن المنصة بعد. ابعث شعارها أو صوراً من منشوراتها، أو اكتب لي عنها.",
+  outletWorking: "أقرأ ما أرسلته وأجهّز عيّنة بهوية المنصة…",
+  /** Between what the admin said and what was read off the files. */
+  outletInferred: "استنتجته من الملفات، راجعه:",
+  /** What was understood of a page, beside its sample. `said` names the parts the admin stated. */
+  outletCard: (
+    card: {
+      profile: OutletProfile;
+      nameless: boolean;
+      said: OutletPart[];
+      notices: string[];
+      lacks: string[];
+      remarks: string[];
+      change: boolean;
+    },
+    names: IdentityNames,
+  ): string => {
+    const lines = identityLines(card.profile, names);
+    if (card.nameless) lines.delete("name");
+    const mine = [...lines].filter(([part]) => card.said.includes(part)).map(([, line]) => line);
+    const read = [...lines].filter(([part]) => !card.said.includes(part)).map(([, line]) => line);
+    const before = card.change ? "بقية الهوية كما هي الآن:" : M.outletInferred;
+    const parts = [
+      card.nameless ? "هوية المنصة" : `هوية «${card.profile.name}»`,
+      ...(mine.length > 0 ? [`قلتَه لي:\n${mine.join("\n")}`] : []),
+      ...(read.length > 0 ? [`${before}\n${read.join("\n")}`] : []),
+      ...(card.notices.length > 0 ? [card.notices.join("\n")] : []),
+      ...(card.remarks.length > 0 ? [card.remarks.map((remark) => `❔ ${remark}`).join("\n")] : []),
+      card.lacks.length > 0
+        ? card.lacks.join("\n")
+        : "لتغيير أي شيء اكتبه لي أو ابعث الملف، وأعيد العيّنة. وإن أعجبتك اعتمدها.",
+    ];
+    const text = parts.join("\n\n");
+    return text.length > 4000 ? `${text.slice(0, 3999)}…` : text;
+  },
+  /** Why a page cannot be added yet. */
+  outletLacks: (lack: Lack): string => {
+    switch (lack) {
+      case "name":
+        return "ينقص اسم المنصة: اكتبه لي.";
+      case "taken":
+        return "يوجد منصة أخرى بهذا الاسم. اكتب لي اسماً مختلفاً، أو ألغِ وعدّل تلك.";
+      case "logo":
+        return "ينقص الشعار وحده في صورة: ابعثه ملفاً، والأفضل PNG بخلفية شفافة أو SVG.";
+    }
+  },
+  outletKitNotice: (notice: KitNotice): string => {
+    const named = (name: string | null): string => (name === null ? "" : ` «${short(name, 48)}»`);
+    switch (notice.code) {
+      case "logo_solid":
+        return "⚠️ الشعار بلا خلفية شفافة، فتظهر خلفيته على التصميم. الأفضل ملف PNG شفاف أو SVG.";
+      case "logo_small":
+        return `⚠️ الشعار صغير (${ltr(`${notice.width}×${notice.height}`)}) فقد لا يكون حاداً. ابعث نسخة أكبر إن وُجدت.`;
+      case "logo_white":
+        return "الشعار داكن، فصنعتُ منه نسخة بيضاء للتصاميم الداكنة. إن كان له نسخة فاتحة خاصة فابعثها.";
+      case "logo_black":
+        return "الشعار فاتح، فصنعتُ منه نسخة سوداء للأرضيات الفاتحة. إن كان له نسخة داكنة خاصة فابعثها.";
+      case "logo_dark":
+        return "⚠️ الشعار داكن وقد لا يظهر على التصاميم الداكنة. ابعث نسخة فاتحة منه إن وُجدت.";
+      case "font_broken":
+        return `⚠️ الملف${named(notice.name)} ليس خطاً أستطيع قراءته، فلم أستعمله. ابعثه TTF أو OTF.`;
+      case "font_lacks": {
+        const letters = { arabic: "العربية", latin: "اللاتينية", turkish: "التركية" }[notice.letters];
+        return `⚠️ الخط «${short(notice.family, 40)}» بلا حروف ${letters}: أرسمها بخط الهوية الأساسية. إن كان له ملف بها فابعثه.`;
+      }
+      case "picture_broken":
+        return `⚠️ صورة${named(notice.name)} لم أستطع فتحها، فلم أستعملها.`;
+      case "file_lost":
+        return `⚠️ لم أستطع جلب الملف${named(notice.name)} من تيليجرام، فلم أستعمله. ابعثه مرة أخرى.`;
+      case "colors":
+        return `عدّلتُ ما لا يُقرأ فوق لونه: ${notice.names.map((name) => TEXT_COLORS[name]).join("، ")}.`;
+      case "alias_taken":
+        return `⚠️ أسماء تخص منصة أخرى، فلم أضفها: ${guillemets(notice.names.map((name) => short(name, 40)))}.`;
+    }
+  },
+  outletFileUnknown:
+    "لا أقرأ هذا النوع في هوية المنصة. ابعث صوراً (شعار أو لقطات من منشوراتها) أو ملف خط TTF أو OTF أو نصاً. وإن كان طلباً عادياً فاعتمد المنصة أو ألغها أولاً ثم ابعثه.",
+  outletNoLinks: "لا أفتح الروابط في هوية المنصة: ابعث الملفات أو صوراً من المنشورات هنا.",
+  outletFileTooBig: (limitMb: number): string => `هذا الملف أكبر من ${limitMb} ميغابايت. ابعث نسخة أصغر منه.`,
+  outletFull: (max: number): string =>
+    `وصل عدد الملفات إلى ${max}، وهذا يكفي لقراءة الهوية. اضغط «جهّز الهوية».`,
+  outletNotDrawn: "لم أستطع رسم العيّنة الآن. كل ما أرسلته محفوظ: اضغط «إعادة المحاولة».",
+  outletModelDown: (ai = "Claude"): string => `لم يُجب ${ai} الآن. كل ما أرسلته محفوظ: اضغط «إعادة المحاولة».`,
+  /** To a word that approves while there is no sample to approve. */
+  outletNoSample: "لا عيّنة جاهزة لاعتمادها بعد.",
+  outletCancelled: "أُلغيت، ولم يتغيّر شيء في المنصات.",
+  outletAdded: (name: string): string =>
+    `✅ أُضيفت المنصة «${name}». من الآن سمِّها في الطلب («لـ${name}») فيُعمل بهويتها، أو اربط بها جروباً بـ /link.`,
+  outletChanged: (name: string): string =>
+    `✅ عُدّلت هوية «${name}». الطلبات الجديدة بها، وما بدأ قبلها يكمل بالهوية السابقة.`,
+  /** To an admin who begins a page while another is not finished. */
+  outletUnfinished: (name?: string): string =>
+    `عندك ${name === undefined ? "منصة جديدة لم تكتمل" : `تعديل لم يكتمل على «${short(name, 40)}»`}. أكمله أو ألغه أولاً.`,
   /** Under the moving preview of a clip. `slide` counts from one, and is given for albums only. */
   previewClip: (jobId: number, slide?: number): string =>
     [
@@ -892,7 +1127,7 @@ export const M = {
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل شبكة.",
     "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)",
+    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
   ].join("\n\n"),
   unexpected: "حدث خطأ غير متوقع. حاول مرة أخرى، وإن تكرر فأخبر المسؤول.",
 

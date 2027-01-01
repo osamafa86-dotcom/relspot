@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 /** Undoes what version 7 changed, so that a file written by this version is one of version 6. */
 export function backToVersion6(db: Database.Database): void {
   db.exec(`
+    DROP TABLE outlet_usage;
     DROP TABLE outlet_sessions;
     DROP TABLE outlet_files;
     DROP TABLE outlet_versions;

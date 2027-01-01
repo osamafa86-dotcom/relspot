@@ -23,7 +23,9 @@ import { startHeartbeat } from "./heartbeat.ts";
 import { bringsMedia, bringsToMontage, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { registerOutletActions } from "./outlets/actions.ts";
 import { NAME_MAX } from "./outlets/profile.ts";
+import { createWorkshop } from "./outlets/workshop.ts";
 import { answerIn, mayMove, notModified } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
@@ -320,6 +322,14 @@ export function createApp(deps: AppDeps): App {
   });
   registerTemplateActions(bot, deps);
   registerAi(bot, deps);
+  const workshop = createWorkshop({
+    ...deps,
+    api: bot.api,
+    files,
+    track,
+    askFailed: (error) => engine.askFailed(error),
+  });
+  registerOutletActions(bot, deps, workshop);
   deps.onFallback?.((event) => {
     log.warn("a provider is out of order, and another was asked", {
       step: event.step,
@@ -354,6 +364,10 @@ export function createApp(deps: AppDeps): App {
       },
       reference: referenceRouter(deps, engine),
       admit,
+      workshop: {
+        file: (msg) => workshop.takeFile(msg),
+        text: (msg, text) => workshop.takeText(msg.chat.id, text, msg.reply_to_message?.message_id),
+      },
     },
   );
   if (config.chat.enabled) {
@@ -482,6 +496,7 @@ export function createApp(deps: AppDeps): App {
       }
       await engine.recover();
       intake.recover();
+      workshop.recover();
       await publishCommands(bot.api, config.adminIds, log);
       // The first round. With an archive it lasts as long as the uploads it owes, which
       // can be every delivery on the disk: it goes on beside the bot, as each later round
@@ -540,6 +555,7 @@ export function createApp(deps: AppDeps): App {
         cancelSweep = undefined;
         conversation?.stop();
         intake.stop();
+        workshop.stop();
         engine.stop();
         // Telegram is told which updates were handled. If it cannot be told, it delivers
         // them again to the next run, which knows them by their numbers.
