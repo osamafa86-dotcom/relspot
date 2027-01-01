@@ -18,7 +18,7 @@ const CHAT = { ...ONE_SIZE, RELSPOT_CHAT: "on" };
 
 const say = (reply: string, ...actions: (Partial<ChatAction> & { do: ChatDo })[]): ChatAnswer => ({
   reply,
-  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, ...action })),
+  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, outlets: [], ...action })),
 });
 const asked = (t: TestApp): ChatInput[] => t.claude.inputs("chat");
 const stateGiven = (input: ChatInput | undefined): ChatState => {

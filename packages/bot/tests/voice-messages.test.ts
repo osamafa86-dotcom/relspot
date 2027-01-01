@@ -17,7 +17,7 @@ const SOUND = Buffer.from("OggS-what-an-editor-recorded");
 
 const say = (reply: string, ...actions: (Partial<ChatAction> & { do: ChatDo })[]): ChatAnswer => ({
   reply,
-  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, ...action })),
+  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, outlets: [], ...action })),
 });
 const texts = (t: TestApp, user: FakeUser = t.editor): (string | undefined)[] =>
   t.tg.to(user.id).map((message) => message.text);

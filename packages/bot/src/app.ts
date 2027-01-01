@@ -25,8 +25,8 @@ import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
 import { registerOutletActions } from "./outlets/actions.ts";
 import { NAME_MAX } from "./outlets/profile.ts";
-import { createWorkshop } from "./outlets/workshop.ts";
-import { answerIn, mayMove, notModified } from "./places.ts";
+import { createWorkshop, onlyLinks, type Workshop } from "./outlets/workshop.ts";
+import { answerIn, isGroup, mayMove, notModified } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
@@ -65,6 +65,8 @@ export interface App {
   engine: JobEngine;
   /** What takes pictures, clips and their texts in. */
   intake: Intake;
+  /** Where an admin adds and changes the pages the team publishes on. */
+  workshop: Workshop;
   /** Takes up what the last run left unfinished, then begins receiving updates. Resolves once the bot is listening. */
   start(): Promise<void>;
   /**
@@ -366,7 +368,10 @@ export function createApp(deps: AppDeps): App {
       admit,
       workshop: {
         file: (msg) => workshop.takeFile(msg),
-        text: (msg, text) => workshop.takeText(msg.chat.id, text, msg.reply_to_message?.message_id),
+        // A conversation understands which words are for the page, and which are not.
+        text: async (msg, text) =>
+          (conversation === undefined || onlyLinks(text)) &&
+          (await workshop.takeText(msg.chat.id, text, msg.reply_to_message?.message_id)),
       },
     },
   );
@@ -381,7 +386,12 @@ export function createApp(deps: AppDeps): App {
         begin: intake.begin,
         apart: intake.apart,
         continues: intake.continues,
-        fallback: byPlace,
+        workshop,
+        fallback: async (ctx, text, rawLength) =>
+          (ctx.chat !== undefined &&
+            !isGroup(ctx.chat.id) &&
+            (await workshop.takeText(ctx.chat.id, text, ctx.msg?.reply_to_message?.message_id))) ||
+          byPlace(ctx, text, rawLength),
         voice: deps.transcriber !== undefined,
       },
     );
@@ -469,6 +479,7 @@ export function createApp(deps: AppDeps): App {
     bot,
     engine,
     intake,
+    workshop,
     track,
     settled,
     failed,

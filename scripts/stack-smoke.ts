@@ -100,7 +100,10 @@ function approves(request: ClaudeRequest): unknown {
   if (ready.length !== 1 || only === undefined) {
     return { reply: `${ready.length} requests can be approved`, actions: [] };
   }
-  return { reply: APPROVED, actions: [{ do: "approve", jobId: only.id, text: null, templateId: null }] };
+  return {
+    reply: APPROVED,
+    actions: [{ do: "approve", jobId: only.id, text: null, templateId: null, outlets: [] }],
+  };
 }
 const ONE_NEWS_DRAFT = draft("news", ["1:1"], NEWS_DRAFT.fields);
 

@@ -9,6 +9,9 @@ import { isShared, memberName } from "../groups.ts";
 import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
 import { gatheringNotes } from "../montage/gather.ts";
+import { oneSpelling } from "../outlets/names.ts";
+import { outletCalled } from "../outlets/which.ts";
+import type { Workshop } from "../outlets/workshop.ts";
 import { addressOf, isGroup, type Place, whereOf } from "../places.ts";
 import type { JobRow } from "../store/store.ts";
 import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
@@ -19,6 +22,8 @@ import { groupTitle, phraseOf } from "./state.ts";
 export interface ActionOps extends Pick<Intake, "giveText" | "openMontage" | "begin" | "apart"> {
   engine: JobEngine;
   api: Api;
+  /** Where an admin adds and changes the pages the team publishes on. */
+  workshop?: Workshop;
 }
 
 /** Approved, and its finished files not yet with the person. */
@@ -30,8 +35,16 @@ const ON_THE_WAY: readonly JobState[] = ["understanding", "editing", "preview_qu
 /** Why a turn's waits were ended when the bot itself is stopping, and not because the person wrote again. */
 export const STOPPED = "stopped";
 
+/** What a person had before them when they wrote: only that can they have approved. */
+export interface Seen {
+  /** The previews: request → revision. */
+  shown: Map<number, number>;
+  /** The sample of a page's identity, by its session's count. */
+  sample?: number;
+}
+
 /** The message a turn answers, as far as an action needs it. */
-export interface TurnContext {
+export interface TurnContext extends Seen {
   chatId: number;
   /** The topic of a group it was written in. */
   threadId?: number;
@@ -42,8 +55,6 @@ export interface TurnContext {
   said: string;
   /** Its length as it arrived: a long one may be the first part of a longer text. */
   rawLength: number;
-  /** The previews the speaker had before them when the message arrived: request → revision. */
-  shown: Map<number, number>;
   /** The message that the person's message replies to. */
   repliedTo?: number;
   /** Fires when the chat's next message arrives: a wait ends. */
@@ -67,6 +78,15 @@ export function shownPreviews(deps: Pick<AppDeps, "store">, by: number, place?: 
   return shown;
 }
 
+/** All a person has before them now. */
+export function seenBy(deps: Pick<AppDeps, "store">, by: number, place?: Place): Seen {
+  const session = place !== undefined && isGroup(place.chatId) ? undefined : deps.store.outletSession(by);
+  return {
+    shown: shownPreviews(deps, by, place),
+    ...(session?.state === "shown" ? { sample: session.rev } : {}),
+  };
+}
+
 const WAITS = {
   edit: "a change in words",
   style: "the description of a look",
@@ -74,7 +94,7 @@ const WAITS = {
   answer: "an answer",
 } as const;
 
-const isRefusal = (found: JobRow | ChatDone): found is ChatDone => "result" in found;
+const isRefusal = (found: JobRow | Workshop | ChatDone): found is ChatDone => "result" in found;
 
 /**
  * Carries out one action for this speaker, through the operations the buttons use and
@@ -251,6 +271,43 @@ async function carryOut(
       .map((template) => `${template.manifest.id} (${template.manifest.name})`)
       .join(", ")}.`;
 
+  const outletsLine = (): string => {
+    const named = store.outlets().map(({ profile }) => `"${profile.name}"`);
+    return named.length === 0 ? "There are no outlets." : `The outlets are: ${named.join(", ")}.`;
+  };
+  /** The outlets an action names, by any of their names. Empty: it names none. */
+  const outletsNamed = (): number[] | ChatDone => {
+    const ids = new Set<number>();
+    for (const name of action.outlets) {
+      const wanted = oneSpelling(name);
+      const found = store
+        .outlets()
+        .find(({ profile }) => [profile.name, ...profile.aliases].some((one) => oneSpelling(one) === wanted));
+      if (found === undefined) return no(`There is no outlet "${name}". Nothing was done. ${outletsLine()}`);
+      ids.add(found.id);
+    }
+    return [...ids];
+  };
+
+  /** What an admin's page in the making needs to be worked on, or why this speaker cannot. */
+  const workshopOf = (): Workshop | ChatDone => {
+    if (!admin) {
+      return no(
+        "The outlets and their identities are the admins' to add and change. Nothing was done: the person can ask an admin of the bot.",
+        null,
+      );
+    }
+    if (inGroup || ops.workshop === undefined) {
+      return no(
+        "An outlet is added and changed by an admin in their private chat with the bot, not in a group. Nothing was done.",
+        null,
+      );
+    }
+    return ops.workshop;
+  };
+  const noSession = (): ChatDone =>
+    no("No outlet is being added or changed in this chat. `outlet_open` begins one.", null);
+
   /** Whether the person's message replies to one of this request: the bot's, or its material. */
   const answersRequest = (jobId: number): boolean =>
     turn.repliedTo !== undefined &&
@@ -279,6 +336,9 @@ async function carryOut(
         );
       }
       const montage = waiting.kind === "montage";
+      const outlets = outletsNamed();
+      if (!Array.isArray(outlets)) return outlets;
+      if (outlets.length > 0) await engine.chooseOutlets(waiting.id, outlets, turn.by);
       // The whole message, word for word: what the model wrote in `text` is not used.
       if (!(await ops.giveText(where, turn.said, turn.rawLength, inGroup ? waiting.id : undefined))) {
         return no(
@@ -304,12 +364,15 @@ async function carryOut(
     }
 
     case "create": {
+      const outlets = outletsNamed();
+      if (!Array.isArray(outlets)) return outlets;
       const made = await engine.fromText(
         turn.by,
         where,
         text,
         templateId === "" ? undefined : templateId,
         inGroup ? turn.messageId : undefined,
+        outlets,
       );
       // Nobody named a template: the one that does not do is the group's.
       const groups = inGroup && templateId === "";
@@ -340,6 +403,8 @@ async function carryOut(
     }
 
     case "montage": {
+      const outlets = outletsNamed();
+      if (!Array.isArray(outlets)) return outlets;
       const opened = await ops.openMontage(where, {
         ...(text === "" ? {} : { words: text }),
         ...(inGroup && turn.messageId !== undefined ? { messageId: turn.messageId } : {}),
@@ -347,6 +412,7 @@ async function carryOut(
       if (typeof opened !== "number") {
         return no("The bot's disk has no room for a new request right now. Nothing was opened.", null);
       }
+      if (outlets.length > 0) await engine.chooseOutlets(opened, outlets, turn.by);
       return yes(
         `Montage #${opened} is open, and the bot posts a card that counts what it has. The person now sends what it is made of, and says what it is to tell; it begins when they say so (go) or press the card's button.`,
         opened,
@@ -731,6 +797,143 @@ async function carryOut(
         `The bot showed a confirmation with a button for the template "${target.name}". Nothing is deleted until the person presses it.`,
         null,
       );
+    }
+
+    case "outlet": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const outlets = outletsNamed();
+      if (!Array.isArray(outlets)) return outlets;
+      if (outlets.length === 0) return no(`\`outlets\` must name who it is for. ${outletsLine()}`);
+      const names = outlets.map((id) => `"${store.outlet(id)?.profile.name ?? ""}"`).join(", ");
+      // What gathers keeps the choice, and what is approved stays as it is: neither is waited for.
+      const settledAlready = [...APPROVED, "delivered", "collecting"].includes(job.state);
+      const ready = settledAlready ? job : await settled(job);
+      if (isRefusal(ready)) return ready;
+      const own = outlets.length === 1 && outlets[0] === ready.outletId;
+      if (own && store.outlet(outlets[0] as number)?.version === ready.outletVersion) {
+        return no(`Request #${job.id} is for the outlet ${names} already. ${stands(job.id)}`);
+      }
+      // An answer to the bot's question may say more than a name: that goes with the request.
+      const bare = outletCalled(turn.said, store.outlets()) !== undefined;
+      const said = engine.view(ready).asksOutlet && !bare ? turn.said : undefined;
+      switch (await engine.chooseOutlets(job.id, outlets, turn.by, said)) {
+        case "done":
+          break;
+        case "gone":
+          return no(`One of the outlets was deleted just now. ${outletsLine()}`);
+        default:
+          return no(`Another outlet cannot be chosen for request #${job.id} now. ${stands(job.id)}`);
+      }
+      if (ready.state === "collecting") {
+        return yes(
+          `Request #${job.id} will be made for ${names}. It still waits for the rest of its material.`,
+        );
+      }
+      if (settledAlready) {
+        return yes(
+          `Request #${job.id} stays as it is, and a request like it is being made for ${names} beside it. The bot posts it under a number of its own.`,
+        );
+      }
+      return yes(
+        `Request #${job.id} is being made for ${names}${
+          outlets.length > 1 ? ": a request for each, and the further ones have numbers of their own" : ""
+        }. The bot posts what comes of it.`,
+      );
+    }
+
+    case "outlet_open": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      const outlets = outletsNamed();
+      if (!Array.isArray(outlets)) return outlets;
+      if (outlets.length > 1) return no("One outlet is changed at a time. Nothing was opened.", null);
+      const [outletId] = outlets;
+      const open = store.outletSession(turn.by);
+      if (open !== undefined && open.outletId !== null && open.outletId === outletId) {
+        await workshop.resume(turn.by);
+        return yes("That outlet was being changed already; the bot shows where that stands.", null);
+      }
+      switch (await workshop.open(turn.by, outletId)) {
+        case "open":
+          return yes(
+            outletId === undefined
+              ? "A new outlet is begun. The bot posted what to send for it: a logo, typefaces, pictures of earlier posts, and words about it."
+              : "The outlet is open to be changed. The bot posted that the person can say or send what is to change; the rest stays.",
+            null,
+          );
+        case "unfinished":
+          return no(
+            "Another outlet is being added or changed in this chat and is not finished (`workshop` in the state). It has to be approved or given up first: ask which the person wants.",
+            null,
+          );
+        default:
+          return no(`That outlet was deleted just now. ${outletsLine()}`, null);
+      }
+    }
+
+    case "outlet_tell": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      const wanted = store.outletSession(turn.by)?.wanted === true;
+      // The whole message, word for word, as with the text of a request.
+      if (!workshop.tell(turn.by, turn.said)) return noSession();
+      return yes(
+        wanted
+          ? "The message was added to what is known of the outlet, and a sample is drawn anew with it in a moment. The bot posts it."
+          : "The message was added to what is known of the outlet. The bot posts a card that counts what it has; a sample is drawn when the person asks for it (outlet_prepare).",
+        null,
+      );
+    }
+
+    case "outlet_prepare": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      if (store.outletSession(turn.by) === undefined) return noSession();
+      return workshop.prepare(turn.by)
+        ? yes(
+            "The bot reads what was sent and draws a sample post of the outlet, which takes a minute or so. It posts the sample with what it understood.",
+            null,
+          )
+        : no("Nothing has come for the outlet yet: there is nothing to draw a sample of.", null);
+    }
+
+    case "outlet_approve": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      const session = store.outletSession(turn.by);
+      if (session === undefined) return noSession();
+      if (turn.sample === undefined || turn.sample !== session.rev) {
+        return no(
+          session.state === "shown"
+            ? "The sample appeared after the person wrote, so they cannot have approved it. Ask them to look at it and say so."
+            : "There is no sample to approve yet: it is drawn with `outlet_prepare`, and approved once the person has seen it.",
+          null,
+        );
+      }
+      switch (await workshop.approve(turn.by, turn.sample)) {
+        case "done":
+          return yes("The outlet was saved as its sample shows it. The bot said so in the chat.", null);
+        case "lacks":
+          return no("The outlet cannot be saved yet; the bot said in the chat what it lacks.", null);
+        case "gone":
+          return no("The outlet was deleted while it was being changed; the bot said so in the chat.", null);
+        case "again":
+          return no(
+            "The files of the sample are gone, so it is being drawn again. The bot posts it, and it can be approved then.",
+            null,
+          );
+        default:
+          return no("There is no sample to approve any more.", null);
+      }
+    }
+
+    case "outlet_cancel": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      return (await workshop.cancel(turn.by))
+        ? yes("It was given up, and no outlet was changed. The bot said so in the chat.", null)
+        : noSession();
     }
 
     default: {

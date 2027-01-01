@@ -265,6 +265,12 @@ export interface JobView {
   unsavedStyle: boolean;
   /** What a montage offers, and the video made of it. */
   montage?: MontageView;
+  /** The outlets it is for: one, or several while it still gathers. */
+  outlets: string[];
+  /** It waits for its editor to say which outlet it is for. */
+  asksOutlet: boolean;
+  /** It can be taken to another outlet, or made for another beside this one. */
+  outletable: boolean;
 }
 
 /** A montage's stories and the scenes of the one its video is made from, as a conversation is told of them. */
@@ -297,6 +303,8 @@ const TELL_AGAIN_MS = 6 * 3_600_000;
 const LIMITED_NOTE = "note:limited";
 /** How the log of a job calls the choice of a template by its editor. */
 const ANOTHER_TEMPLATE = "another template";
+/** And the choice of its outlets. */
+const FOR_OUTLETS = "for an outlet";
 /** And of the word that its posts have words the outlet never uses. */
 const BANNED_NOTE = "note:banned";
 /** While a job is here, its design can still be changed in words. */
@@ -494,6 +502,7 @@ export class JobEngine {
     text: string,
     named?: string,
     replyTo?: number,
+    outletIds: readonly number[] = [],
   ): Promise<number | "no_room" | "no_template" | "needs_picture" | "empty"> {
     const { store, clock, admit } = this.#deps;
     const words = text.trim();
@@ -515,6 +524,7 @@ export class JobEngine {
       now: clock.now(),
     });
     store.patchJob(job.id, { editorText: words }, clock.now());
+    if (outletIds.length > 0) await this.chooseOutlets(job.id, outletIds, by);
     store.moveJob(
       job.id,
       "collecting",
@@ -625,6 +635,13 @@ export class JobEngine {
       reopenable: this.reopenable(job),
       unsavedStyle: job.state === "delivered" && this.#unsavedStyle(job) !== undefined,
       ...(job.kind === "montage" ? { montage: this.#montageView(job) } : {}),
+      outlets: (job.outletId === null ? this.#outletsAsked(job) : [job.outletId]).flatMap(
+        (id) => this.#deps.store.outlet(id)?.profile.name ?? [],
+      ),
+      asksOutlet: job.state === "asking" && askedOutlet === true,
+      outletable:
+        (job.state === "collecting" || RETARGETABLE.includes(job.state) || SETTLED.includes(job.state)) &&
+        this.#deps.store.outlets().length > 1,
     };
   }
 
@@ -833,7 +850,8 @@ export class JobEngine {
    * These are the outlets the request is for: the answer to the question about them, or a
    * change of mind. It goes on, or starts over, in the identity of one of them as that is now:
    * its own when that is among them. Each of the others gets a request like it. `said` is what
-   * the editor wrote, where that is more than a name.
+   * the editor wrote, where that is more than a name. A request that still gathers keeps the
+   * choice until it begins.
    */
   async chooseOutlets(
     jobId: number,
@@ -850,9 +868,13 @@ export class JobEngine {
     const event = {
       actor: `user:${by}`,
       now: clock.now(),
-      note: "for an outlet",
+      note: FOR_OUTLETS,
       data: { outlets: wanted.map(({ id }) => id), ...(said === undefined ? {} : { said }) },
     };
+    if (job.state === "collecting") {
+      store.noteJob(jobId, event);
+      return "done";
+    }
     if (SETTLED.includes(job.state)) {
       const more = wanted.filter((outlet) => outlet !== own);
       for (const outlet of more) await this.#copyFor(job, outlet);
@@ -902,6 +924,19 @@ export class JobEngine {
     }
     for (const other of others) await this.#copyFor(job, other, pinned);
     return "done";
+  }
+
+  /** The outlets that were chosen for a request while it still gathered, and are still there. */
+  #outletsAsked(job: JobRow): number[] {
+    const chosen = this.#deps.store
+      .events(job.id)
+      .filter((event) => event.note === FOR_OUTLETS && event.to === "collecting")
+      .at(-1);
+    const { outlets = [] } = (chosen?.data ?? {}) as { outlets?: number[] };
+    return this.#deps.store
+      .outlets()
+      .map(({ id }) => id)
+      .filter((id) => outlets.includes(id));
   }
 
   /** The template the editor chose for the job by its button. Undefined when none was, or it is gone. */
@@ -1011,16 +1046,19 @@ export class JobEngine {
   }
 
   /**
-   * Finds out which outlet a new request is for: by its words, by the place it was asked for
-   * in, or because there is one only. Undefined: nobody can tell, and the editor is asked.
+   * Finds out which outlet a new request is for: by what was chosen for it, by its words, by
+   * the place it was asked for in, or because there is one only. Undefined: nobody can tell, and the editor is asked.
    */
   async #whichOutlet(job: JobRow): Promise<JobRow | undefined> {
     const { store, clock, claude, log } = this.#deps;
     if (job.outletId !== null) return job;
     const outlets = store.outlets();
+    const asked = this.#outletsAsked(job);
     const ids =
-      outlets.length < 2
-        ? outlets.map(({ id }) => id)
+      asked.length > 0 || outlets.length < 2
+        ? asked.length > 0
+          ? asked
+          : outlets.map(({ id }) => id)
         : await whichOutlets(job.editorText, {
             outlets,
             home: isGroup(job.chatId) ? store.outletOf(job)?.id : undefined,

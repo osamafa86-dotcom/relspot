@@ -918,6 +918,16 @@ export class Store {
     return place === -1 ? order.length : place;
   }
 
+  /** Writes into the log of a job what was done to it where it stands. */
+  noteJob(id: number, e: { actor: string; now: number; note: string; data?: unknown }): void {
+    this.#db
+      .prepare(
+        `INSERT INTO job_events (job_id, at, from_state, to_state, actor, note, data)
+         SELECT id, ?, state, state, ?, ?, ? FROM jobs WHERE id = ?`,
+      )
+      .run(e.now, e.actor, e.note, json(e.data), id);
+  }
+
   events(jobId: number): JobEvent[] {
     const rows = this.#db
       .prepare("SELECT * FROM job_events WHERE job_id = ? ORDER BY id")

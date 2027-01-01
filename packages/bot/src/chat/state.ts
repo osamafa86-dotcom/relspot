@@ -6,6 +6,8 @@ import { ANONYMOUS_ADMIN, memberName } from "../groups.ts";
 import { FINISHED, JOB_STATES, type JobState, QUEUED } from "../job-states.ts";
 import { M } from "../messages.ts";
 import { canBeApart, GATHERING_MS, gathered, gatheringNotes, hasFootage } from "../montage/gather.ts";
+import type { OutletProfile } from "../outlets/profile.ts";
+import type { Workshop } from "../outlets/workshop.ts";
 import { isGroup, type Place, whereOf } from "../places.ts";
 import type { JobRow, MessageRole } from "../store/store.ts";
 
@@ -23,6 +25,8 @@ export interface RequestState {
   created: string;
   /** The editor's own text, cut when it is long. */
   text: string;
+  /** The outlet it is made for, where the team has several. */
+  outlet?: string;
   pictures?: number;
   clips?: number;
   sounds?: number;
@@ -50,18 +54,49 @@ export interface MontageState {
   notes?: string[];
 }
 
+/** A page the team publishes on, with what is set of its identity. What is not set is as for everyone. */
+export type OutletState = Partial<Omit<OutletProfile, "name" | "logo" | "fonts">> & {
+  name: string;
+  /** Its typefaces are its own. */
+  ownFonts?: true;
+};
+
+/** What an admin is adding or changing among the pages. */
+export interface WorkshopState {
+  /** The page that is changed; null: a new one. */
+  outlet: string | null;
+  state: string;
+  /** What the person sends now is taken for it. False: it was left a while ago, or something else came after. */
+  live: boolean;
+  material: { pictures: number; fonts: string[]; documents: number; words: number };
+  /** What was understood of it, as its sample shows it. */
+  identity?: OutletState;
+  /** What keeps it from being approved. */
+  lacks?: string[];
+  can: ChatDo[];
+}
+
 /** What the bot knows of a chat when a person writes to it: plain data, given to the model as JSON. */
 export interface ChatState {
   /** The time on the team's clock, with the day and the zone. */
   now: string;
   editor: { name: string; admin: boolean };
   /** The group the conversation is in, and the template its requests are made in; null: the bot chooses. */
-  group?: { title: string; topic?: string; style: { id: string; name: string } | null };
+  group?: {
+    title: string;
+    topic?: string;
+    style: { id: string; name: string } | null;
+    /** The outlet its requests are made for, when it belongs to one. */
+    outlet?: string;
+  };
   /**
    * What the chat's next message is taken for, when the bot waits for one. "material": a
    * montage takes files and words until it is told to begin.
    */
-  waitingFor?: { what: "text" | "material" | "answer" | "style" | "name" | "edit"; jobId: number };
+  waitingFor?: {
+    what: "text" | "material" | "answer" | "outlet" | "style" | "name" | "edit";
+    jobId: number;
+  };
   /** The message the person replied to, when it belongs to a request. "material": a picture or clip of it. */
   repliesTo?: { jobId: number; message: MessageRole | "material"; newestPreview: boolean };
   /** In a group: a person's message that this one replies to. */
@@ -73,6 +108,10 @@ export interface ChatState {
   requests: RequestState[];
   /** For an admin: colleagues' requests that are under way or failed. `can` is cancel and retry at most. */
   team?: { id: number; owner: string; in?: string; state: string; can: ChatDo[] }[];
+  /** The pages the team publishes on. */
+  outlets: OutletState[];
+  /** For an admin in their own chat: the page they are adding or changing. */
+  workshop?: WorkshopState;
   templates: {
     id: string;
     name: string;
@@ -170,6 +209,14 @@ function doableMontage(store: AppDeps["store"], job: JobRow, view: MontageView):
 
 /** What the engine would accept for a job now, whoever asks. */
 function doable(store: AppDeps["store"], job: JobRow, view: JobView): ChatDo[] {
+  const can = doableApart(store, job, view).filter((act) => !(view.asksOutlet && act === "answer"));
+  if (!view.outletable) return can;
+  const end = can.indexOf("cancel");
+  return can.toSpliced(end === -1 ? can.length : end, 0, "outlet");
+}
+
+/** The same but for the choice of its outlet. */
+function doableApart(store: AppDeps["store"], job: JobRow, view: JobView): ChatDo[] {
   const montage = view.montage === undefined ? undefined : doableMontage(store, job, view.montage);
   if (montage !== undefined) return montage;
   switch (job.state) {
@@ -205,6 +252,65 @@ function doable(store: AppDeps["store"], job: JobRow, view: JobView): ChatDo[] {
     default:
       return [];
   }
+}
+
+/** How much of each list and text of an outlet's identity is told. */
+const RULES_SHOWN = 300;
+const WORDS_SHOWN = 40;
+
+/** What is set of an outlet's identity. */
+function outletState({ logo: _, fonts, name, ...rest }: OutletProfile): OutletState {
+  const set = Object.entries(rest).flatMap(([part, value]): [string, unknown][] => {
+    if (value === null || value === false || value === "") return [];
+    if (typeof value === "string") return [[part, cut(value, RULES_SHOWN)]];
+    if (Array.isArray(value)) return value.length === 0 ? [] : [[part, value.slice(0, WORDS_SHOWN)]];
+    return typeof value === "object" && Object.keys(value).length === 0 ? [] : [[part, value]];
+  });
+  return {
+    name,
+    ...Object.fromEntries(set),
+    ...(fonts.heading === null && fonts.body === null ? {} : { ownFonts: true }),
+  };
+}
+
+const LACKS = {
+  name: "its name",
+  taken: "a name that no other outlet has",
+  logo: "its logo, as a picture of the logo alone",
+} as const;
+
+/** What an admin is at among the outlets. */
+function workshopState(store: AppDeps["store"], by: number, workshop: Workshop): WorkshopState | undefined {
+  const session = store.outletSession(by);
+  if (session === undefined) return undefined;
+  const { state, files, words, shown, present, outletId } = session;
+  const sent = files.filter(({ sha }) => sha === undefined);
+  const ready = state === "shown" && shown !== null;
+  const any = sent.length > 0 || words.length > 0 || present !== null;
+  return {
+    outlet: outletId === null ? null : (store.outlet(outletId)?.profile.name ?? null),
+    state:
+      state === "gathering"
+        ? "gathering what the person sends and says about it"
+        : state === "preparing"
+          ? "its sample is being drawn"
+          : "its sample is shown: it waits for the person to approve it or to say what is to change",
+    live: workshop.live(by) !== undefined,
+    material: {
+      pictures: sent.filter(({ kind }) => kind === "picture").length,
+      fonts: sent.filter(({ kind }) => kind === "font").map(({ name, file }) => name ?? file),
+      documents: words.filter((one) => "fileId" in one).length,
+      words: words.filter((one) => "text" in one).length,
+    },
+    ...(ready ? { identity: outletState(shown.profile) } : {}),
+    ...(ready && shown.lacks.length > 0 ? { lacks: shown.lacks.map((lack) => LACKS[lack]) } : {}),
+    can: [
+      "outlet_tell",
+      ...(state === "gathering" && any ? (["outlet_prepare"] as const) : []),
+      ...(ready && shown.lacks.length === 0 ? (["outlet_approve"] as const) : []),
+      "outlet_cancel",
+    ],
+  };
 }
 
 /** What the model is told of a montage's stories and of the video made from one. */
@@ -260,6 +366,7 @@ export function chatState(
     repliedTo?: number;
     quoted?: { by: string; text: string };
     voice: boolean;
+    workshop?: Workshop;
   },
 ): ChatState {
   const { config, store, clock, renderer } = deps;
@@ -280,9 +387,18 @@ export function chatState(
   const gathering = store.findCollecting(where);
   const wantsText = gathering !== undefined && takesText(gathering);
   const awaited = store.awaiting(where, inGroup ? now - config.pendingTextMs : 0);
+  const outlets = store.outlets();
+  /** The bot asked which outlet a request is for. */
+  const asksOutlet = (jobId: number): boolean => {
+    const job = store.getJob(jobId);
+    return job !== undefined && engine.view(job).asksOutlet;
+  };
   const waitingFor: ChatState["waitingFor"] =
     awaited !== undefined
-      ? { what: awaited.kind, jobId: awaited.jobId }
+      ? {
+          what: awaited.kind === "answer" && asksOutlet(awaited.jobId) ? "outlet" : awaited.kind,
+          jobId: awaited.jobId,
+        }
       : wantsText && gathering !== undefined
         ? { what: gathering.kind === "montage" ? "material" : "text", jobId: gathering.id }
         : undefined;
@@ -310,6 +426,7 @@ export function chatState(
       can,
       created: minuteIn(job.createdAt, config.timeZone),
       text: cut(job.editorText, TEXT_SHOWN),
+      ...(outlets.length > 1 && view.outlets.length > 0 ? { outlet: view.outlets.join(", ") } : {}),
       ...(pictures > 0 ? { pictures } : {}),
       ...(clips > 0 ? { clips } : {}),
       ...(sounds > 0 ? { sounds } : {}),
@@ -350,6 +467,9 @@ export function chatState(
   const replied = linked === undefined ? undefined : store.getJob(linked.jobId);
 
   const link = inGroup ? store.groupOf(place) : undefined;
+  const home = inGroup ? store.outletOf(place)?.profile.name : undefined;
+  const workshop =
+    admin && !inGroup && at.workshop !== undefined ? workshopState(store, at.by, at.workshop) : undefined;
   const style = renderer.templates().find((template) => template.manifest.id === link?.templateId)?.manifest;
 
   const team =
@@ -393,6 +513,7 @@ export function chatState(
                     id: link.templateId,
                     name: style?.name ?? "deleted since: an admin chooses another with /link",
                   },
+            ...(home === undefined ? {} : { outlet: home }),
           },
         }),
     ...(waitingFor === undefined ? {} : { waitingFor }),
@@ -411,6 +532,8 @@ export function chatState(
     ...(at.quoted === undefined ? {} : { quoted: at.quoted }),
     requests,
     ...(team === undefined ? {} : { team }),
+    outlets: outlets.map(({ profile }) => outletState(profile)),
+    ...(workshop === undefined ? {} : { workshop }),
     templates: renderer.templates().map((template) => ({
       id: template.manifest.id,
       name: template.manifest.name,

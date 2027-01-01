@@ -235,6 +235,12 @@ export const CHAT_ACTIONS = [
   "withdraw",
   "templates",
   "delete_template",
+  "outlet",
+  "outlet_open",
+  "outlet_tell",
+  "outlet_prepare",
+  "outlet_approve",
+  "outlet_cancel",
 ] as const;
 export type ChatDo = (typeof CHAT_ACTIONS)[number];
 
@@ -244,6 +250,8 @@ export interface ChatAction {
   jobId: number | null;
   text: string | null;
   templateId: string | null;
+  /** The names of the outlets it is for. Empty: the person named none. */
+  outlets: string[];
 }
 
 /** A conversation's answer: what the person reads, and what the bot does first. */
@@ -276,6 +284,11 @@ export const chatSchema: z.ZodType<ChatAnswer> = z.strictObject({
           .string()
           .nullable()
           .describe("A template's id, exactly as the state lists it; null when the action names none."),
+        outlets: z
+          .array(z.string())
+          .describe(
+            "The names of the outlets the person named for this, as the state lists them; empty when they named none.",
+          ),
       }),
     )
     .describe("What the bot does now, in this order. Empty when there is only something to say."),

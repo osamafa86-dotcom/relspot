@@ -25,8 +25,8 @@ export function run(
   const { as = t.editor, ...turn } = more;
   return runAction(
     actionDeps(t),
-    { ...t.app.intake, engine: t.app.engine, api: t.app.bot.api },
-    { jobId: null, text: null, templateId: null, ...action },
+    { ...t.app.intake, engine: t.app.engine, api: t.app.bot.api, workshop: t.app.workshop },
+    { jobId: null, text: null, templateId: null, outlets: [], ...action },
     {
       chatId: as.id,
       by: as.id,
@@ -42,5 +42,5 @@ export function run(
 /** The model's answer to a message: its reply, and what it has the bot do. */
 export const say = (reply: string, ...actions: (Partial<ChatAction> & { do: ChatDo })[]): ChatAnswer => ({
   reply,
-  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, ...action })),
+  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, outlets: [], ...action })),
 });

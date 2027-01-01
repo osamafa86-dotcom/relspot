@@ -3,7 +3,7 @@ import { openAsBlob } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Api, Context } from "grammy";
-import { shownPreviews } from "./chat/actions.ts";
+import { seenBy } from "./chat/actions.ts";
 import { type Conversation, pieces } from "./chat/conversation.ts";
 import type { BotConfig } from "./config.ts";
 import { callsBot, itself } from "./groups.ts";
@@ -254,7 +254,7 @@ export function createListener(
     if (chatId === undefined || by === undefined) return;
     // What the person had before them when they spoke: writing it out takes a while.
     const threadId = threadOf(ctx.msg);
-    const shown = shownPreviews(deps, by, { chatId, threadId });
+    const seen = seenBy(deps, by, { chatId, threadId });
     const called =
       !isGroup(chatId) ||
       (ctx.message !== undefined && callsBot(ctx.message, itself(ctx), config.groupNames));
@@ -304,6 +304,6 @@ export function createListener(
       for (const piece of pieces(M.heard(heard))) await answerIn(ctx, piece);
     };
     if (called) await echo();
-    ops.conversation.take(ctx, heard, "voice", heard.length, { shown, ...(called ? {} : { echo }) });
+    ops.conversation.take(ctx, heard, "voice", heard.length, { seen, ...(called ? {} : { echo }) });
   };
 }

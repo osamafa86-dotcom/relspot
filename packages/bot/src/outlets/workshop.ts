@@ -127,6 +127,11 @@ function incomingOf(msg: Message): Incoming {
   return undefined;
 }
 
+/** A text that is nothing but links, or that leads to Drive: of an identity nothing is read behind one. */
+export const onlyLinks = (text: string): boolean =>
+  (/https?:\/\//.test(text) && withoutLinks(text) === "") || driveLinks(text).length > 0;
+const withoutLinks = (text: string): string => text.replace(/https?:\/\/\S+/g, "").trim();
+
 /** What is thrown to leave a sample that nobody waits for any more. */
 class GivenUp extends Error {}
 
@@ -364,9 +369,8 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
       return true;
     }
     if (CANCEL.test(word)) return cancel(userId);
-    const rest = text.replace(/https?:\/\/\S+/g, "").trim();
-    if (rest === "" || driveLinks(text).length > 0) await say(userId, M.outletNoLinks);
-    if (rest !== "") tell(userId, text);
+    if (onlyLinks(text)) await say(userId, M.outletNoLinks);
+    if (withoutLinks(text) !== "") tell(userId, text);
     return true;
   }
 

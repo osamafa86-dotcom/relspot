@@ -42,7 +42,7 @@ const input: ChatInput = {
 };
 const answer: ChatAnswer = {
   reply: "تمام، اعتمدته. الملفات في الطريق.",
-  actions: [{ do: "approve", jobId: 12, text: null, templateId: null }],
+  actions: [{ do: "approve", jobId: 12, text: null, templateId: null, outlets: [] }],
 };
 
 const textOf = (request: { content: { type: string }[] }): string =>
@@ -70,13 +70,19 @@ describe("the conversation's instructions, on a turn that was cut", () => {
 describe("the shape of a conversation's answer", () => {
   it("takes a reply alone, and a reply with any of the actions", () => {
     expect(chatSchema.parse({ reply: "أهلًا", actions: [] })).toEqual({ reply: "أهلًا", actions: [] });
-    const all = CHAT_ACTIONS.map((name) => ({ do: name, jobId: 3, text: "نص", templateId: "quote" }));
+    const all = CHAT_ACTIONS.map((name) => ({
+      do: name,
+      jobId: 3,
+      text: "نص",
+      templateId: "quote",
+      outlets: ["الشمال"],
+    }));
     expect(chatSchema.parse({ reply: "", actions: all }).actions.map((a) => a.do)).toEqual([...CHAT_ACTIONS]);
-    expect(CHAT_ACTIONS).toHaveLength(20);
+    expect(CHAT_ACTIONS).toHaveLength(26);
   });
 
   it("refuses an action it does not know, and a part it was not asked for", () => {
-    const act = { do: "approve", jobId: 12, text: null, templateId: null };
+    const act = { do: "approve", jobId: 12, text: null, templateId: null, outlets: [] };
     expect(() => chatSchema.parse({ reply: "", actions: [{ ...act, do: "publish" }] })).toThrow();
     expect(() => chatSchema.parse({ reply: "", actions: [{ ...act, shell: "rm" }] })).toThrow();
     expect(() => chatSchema.parse({ reply: "", actions: [], note: "x" })).toThrow();

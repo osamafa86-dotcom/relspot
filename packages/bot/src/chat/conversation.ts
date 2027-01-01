@@ -8,13 +8,13 @@ import type { Intake, IntakeHooks } from "../intake.ts";
 import { M } from "../messages.ts";
 import { type Address, addressOf, isGroup, threadAlone, threadOf, type Where, whereOf } from "../places.ts";
 import type { StepUsage } from "../store/store.ts";
-import { type ActionOps, runAction, STOPPED, shownPreviews, type TurnContext } from "./actions.ts";
+import { type ActionOps, runAction, type Seen, STOPPED, seenBy, type TurnContext } from "./actions.ts";
 import { chatState } from "./state.ts";
 
 /** What is known of a message that arrived earlier than it is taken. */
 export interface Earlier {
-  /** The previews the person had before them then. */
-  shown: Map<number, number>;
+  /** What the person had before them then. */
+  seen: Seen;
   /** Shows the person what was heard. Given when that must wait until the message proves to be the bot's. */
   echo?: () => Promise<unknown>;
 }
@@ -63,6 +63,7 @@ const ON_A_REQUEST: ReadonlySet<ChatDo> = new Set<ChatDo>([
   "cancel",
   "retry",
   "reopen",
+  "outlet",
 ]);
 
 interface Waiting {
@@ -82,8 +83,8 @@ interface Waiting {
   heard: "text" | "voice";
   rawLength: number;
   repliedTo: number | undefined;
-  /** The previews the person had before them when they wrote. */
-  shown: Map<number, number>;
+  /** What the person had before them when they wrote. */
+  seen: Seen;
   at: number;
 }
 
@@ -225,7 +226,7 @@ export function createConversation(
       ...(item.ctx.msg === undefined ? {} : { messageId: item.ctx.msg.message_id }),
       said: item.said,
       rawLength: item.rawLength,
-      shown: item.shown,
+      ...item.seen,
       hurry,
       ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
     };
@@ -297,6 +298,7 @@ export function createConversation(
               threadId,
               by,
               voice: ops.voice,
+              ...(ops.workshop === undefined ? {} : { workshop: ops.workshop }),
               ...(item.quoted === undefined ? {} : { quoted: item.quoted }),
               ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
             }),
@@ -446,7 +448,7 @@ export function createConversation(
         heard,
         rawLength,
         repliedTo: answered(msg)?.message_id,
-        shown: earlier?.shown ?? shownPreviews(deps, by, { chatId, threadId }),
+        seen: earlier?.seen ?? seenBy(deps, by, { chatId, threadId }),
         at: clock.now(),
       };
       const key = keyOf(where);
