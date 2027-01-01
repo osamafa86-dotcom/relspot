@@ -894,10 +894,52 @@ html:is([data-motion="full"], [data-motion="short"]) .side-room {
    the lower edge of its box, a red box opens out of a square, a small text clears.
    --------------------------------------------------------------------------------------- */
 
+html {
+  --scene-bottom: var(--card-bottom);
+  --scene-room: 430px; /* the most height a text may take */
+  --scene-detail-room: 190px;
+}
+
+/* What is said in the video has its own place under them: they stand over the longest line its
+   look allows, in every size, and have the less room for it where the frame is low. */
+html[data-subs="headline"] {
+  --scene-bottom: 724px;
+}
+
+html[data-size="4x5"][data-subs] {
+  --scene-bottom: 346px;
+}
+
+html[data-size="4x5"][data-subs="headline"] {
+  --scene-bottom: 402px;
+}
+
+html[data-size="1x1"][data-subs] {
+  --scene-bottom: 300px;
+  --scene-room: 296px;
+  --scene-detail-room: 110px;
+}
+
+html[data-size="1x1"][data-subs="headline"] {
+  --scene-bottom: 350px;
+  --scene-room: 246px;
+}
+
+html[data-size="16x9"][data-subs] {
+  --scene-bottom: 236px;
+  --scene-room: 300px;
+  --scene-detail-room: 110px;
+}
+
+html[data-size="16x9"][data-subs="headline"] {
+  --scene-bottom: 378px;
+  --scene-room: 180px;
+}
+
 .scene {
   position: absolute;
   inset-inline: var(--edge);
-  bottom: var(--card-bottom);
+  bottom: var(--scene-bottom);
   isolation: isolate;
   --go: calc(var(--to) - 0.62s);
 }
@@ -911,14 +953,14 @@ html[data-size="16x9"] .scene {
   position: absolute;
   z-index: -1;
   top: -420px;
-  bottom: calc(-1 * var(--card-bottom));
+  bottom: calc(-1 * var(--scene-bottom));
   inset-inline: calc(-1 * var(--edge));
   background: linear-gradient(
     to bottom,
     transparent 0,
     color-mix(in srgb, var(--shade) max(46%, var(--need-title, 0%)), transparent) 420px,
     color-mix(in srgb, var(--shade) max(62%, var(--need-text, 0%)), transparent)
-      calc(100% - var(--card-bottom)),
+      calc(100% - var(--scene-bottom)),
     color-mix(in srgb, var(--shade) 50%, transparent) 100%
   );
 }
@@ -935,7 +977,7 @@ html[data-size="16x9"] .scene-dim {
 }
 
 .scene-text {
-  max-height: 430px;
+  max-height: var(--scene-room);
   line-height: 1.16;
   text-transform: uppercase;
   text-wrap: balance;
@@ -958,7 +1000,7 @@ html[data-size="16x9"] .scene-dim {
 }
 
 .scene-detail.scene-box {
-  max-height: 190px;
+  max-height: var(--scene-detail-room);
 }
 
 /* No less than the height the face itself asks for: a lower line would count as a text that does not fit. */

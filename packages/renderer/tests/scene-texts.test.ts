@@ -1,4 +1,4 @@
-import { type Cut, type SceneText, type SizeId, sceneTextTimes } from "@relspot/core";
+import { type Cut, type SceneText, type SizeId, SUBTITLE_LOOKS, sceneTextTimes } from "@relspot/core";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
@@ -124,6 +124,66 @@ describe("the texts of scenes in the news template", () => {
         }
       }
     });
+  }
+
+  for (const size of ["9:16", "4:5", "1:1", "16:9"] as const) {
+    it.each(SUBTITLE_LOOKS)(
+      `stands over what is said in the video at ${size}, in the look %s`,
+      async (look) => {
+        const { maxChars, detailMaxChars } = rules();
+        // The longest a translator may write in each look.
+        const said = {
+          line: {
+            ar: "فتحنا السوق منذ الصباح وعاد الباعة إلى أماكنهم والناس يشترون",
+            tr: "Çarşıyı sabah erkenden açtık, esnaf döndü, herkes alışverişte",
+          },
+          headline: {
+            ar: "فتحنا السوق منذ الصباح وعاد الباعة إلى أماكنهم",
+            tr: "Çarşıyı sabah açtık, herkes yeniden alışverişte",
+          },
+        } as const;
+        for (const [lang, letter] of [
+          ["ar", "ع"],
+          ["tr", "M"],
+        ] as const) {
+          const texts = kinds.map((kind) => ({
+            kind,
+            text: fill(letter, maxChars),
+            detail: fill(letter, detailMaxChars),
+          }));
+          const cut = cutOf([undefined, ...texts, undefined], 10);
+          const text = said[look][lang];
+          const key = text.split(" ").slice(-2).join(" ");
+          const cues = [1, 2, 3, 4].map((scene) => ({
+            id: `c${scene}`,
+            fromSec: scene * 10 + 2,
+            toSec: scene * 10 + 8,
+            text,
+            speaker: lang === "ar" ? "سناء عوض، بائعة" : "Ayşe Yılmaz, esnaf",
+            ...(look === "headline" ? { key } : {}),
+          }));
+          const fields = lang === "ar" ? CARD : { headline: "Şehirde", highlight: "Yeni dönem" };
+          const page = await open(cut, size, { lang, fields, subtitles: { look, cues } }, 60);
+          expect(page.report.overflow, lang).toEqual([]);
+          const strip = await page.page.locator(".compact").boundingBox();
+          for (const scene of [1, 2, 3, 4]) {
+            await page.frame(scene * 10 + 7);
+            const box = await page.page.locator(`[data-scene-id="s${scene + 1}"]`).boundingBox();
+            const top = await page.page.evaluate(() => {
+              const shown = [...document.querySelectorAll(".rs-cue, .rs-cue *")].map((el) =>
+                el.getBoundingClientRect(),
+              );
+              return Math.min(...shown.filter(({ height }) => height > 0).map(({ y }) => y));
+            });
+            const where = `${lang}, ${kinds[scene - 1]}`;
+            expect((box?.y ?? 0) + (box?.height ?? 0), `${where}, over the line`).toBeLessThan(top - 15);
+            expect(box?.y, `${where}, under the strip`).toBeGreaterThan(
+              (strip?.y ?? 0) + (strip?.height ?? 0),
+            );
+          }
+        }
+      },
+    );
   }
 
   it("says which scene's text does not fit, in a still too", async () => {
