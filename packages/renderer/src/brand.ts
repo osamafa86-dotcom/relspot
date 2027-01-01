@@ -220,6 +220,23 @@ export function logoScale(width: number, height: number): number {
   return Math.min(Math.sqrt(shape), LOGO_HEIGHT * shape, LOGO_WIDTH);
 }
 
+const shareOf = (percent: string | undefined): number =>
+  percent === undefined ? 1 : Number.parseFloat(percent) / 100;
+
+/**
+ * The line of a family as it is drawn: how high it stands above the baseline and how far it
+ * reaches below. A page's own typeface is set on the same line. Most Arabic typefaces ask for
+ * lines of one and a half to almost two times their size, and the templates are drawn with
+ * lines of about their size: every text would be found not to fit its box.
+ */
+function lineOf({ faces }: FontFamily): Pick<FontFace, "ascentOverride" | "descentOverride"> {
+  const [face] = faces;
+  if (face?.ascentOverride === undefined || face.descentOverride === undefined) return {};
+  const drawn = (percent: string): string =>
+    `${Math.round(shareOf(percent) * shareOf(face.sizeAdjust) * 10_000) / 100}%`;
+  return { ascentOverride: drawn(face.ascentOverride), descentOverride: drawn(face.descentOverride) };
+}
+
 /** Where the files of a job's own brand are served, below those of the built-in brand. */
 const OWN = "own/";
 
@@ -241,7 +258,7 @@ export async function loadJobBrand(dir: string, base: Brand): Promise<Brand> {
     // One file stands for every weight: a template's own weights never make the browser thicken it.
     return {
       family,
-      faces: [{ file: `${OWN}${font.file}`, weight: "1 1000" }],
+      faces: [{ file: `${OWN}${font.file}`, weight: "1 1000", ...lineOf(instead) }],
       weight: font.weight ?? usual,
       stretch: "100%",
       before: { family: instead.family, faces: instead.faces },
