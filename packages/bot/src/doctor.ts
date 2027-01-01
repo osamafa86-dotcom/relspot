@@ -22,6 +22,7 @@ import { type Archive, archiveKeys, createS3Archive } from "./archive.ts";
 import { databaseVersion } from "./backups.ts";
 import { type AiCheck, ClaudeError, type ClaudePort, checkClaude, createClaude } from "./claude/client.ts";
 import { type AiProvider, type BotConfig, BotConfigError, CLAUDE_STEPS, loadBotConfig } from "./config.ts";
+import { createDrive, readDriveCredentials } from "./drive.ts";
 import { checkGemini, createGemini } from "./gemini/client.ts";
 import { envSecrets, maskOf } from "./log.ts";
 import { M } from "./messages.ts";
@@ -685,6 +686,25 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
     return {
       status: "ok",
       detail: `on: ${model}, messages up to ${maxSeconds} s (the key is tried with --live)`,
+    };
+  });
+  await look("drive", async () => {
+    const credentials = readDriveCredentials(env.GOOGLE_DRIVE_KEY);
+    if (credentials === undefined) {
+      return {
+        status: "ok",
+        detail: "off: GOOGLE_DRIVE_KEY is not set, and a link to Drive is answered that Drive is not set up",
+      };
+    }
+    const { ok, detail } = await createDrive({
+      credentials,
+      baseUrl: settings.drive.baseUrl,
+      ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+    }).check();
+    if (!ok) return { status: "fail", detail };
+    return {
+      status: "ok",
+      detail: credentials.kind === "account" ? `on: folders are shared with ${detail}` : `on: ${detail}`,
     };
   });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));

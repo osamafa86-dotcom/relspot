@@ -4,7 +4,8 @@
 #
 #   RELSPOT_ENV_FILE=<settings file> deploy/settings.sh [NAME=value ...]
 #
-# A value is handled by bash alone: none is given to another program, and none is printed.
+# A value is handled by bash: none is given to another program as an argument, and none is
+# printed. The one value that is a file's content is handed to base64 through a pipe.
 set -uo pipefail
 
 # The name a run channel hands a secret over under, and the name it has in the file.
@@ -18,6 +19,7 @@ secrets=(
   "RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_ACCESS_KEY_ID"
   "RELSPOT_S3_SECRET_ACCESS_KEY RELSPOT_S3_SECRET_ACCESS_KEY"
   "RELSPOT_ELEVENLABS_API_KEY ELEVENLABS_API_KEY"
+  "RELSPOT_GOOGLE_DRIVE_KEY GOOGLE_DRIVE_KEY"
 )
 
 say() { printf '%s\n' "$*"; }
@@ -42,10 +44,12 @@ One that is not there, or is empty, stays in the file as it is:
   RELSPOT_S3_ACCESS_KEY_ID      RELSPOT_S3_ACCESS_KEY_ID
   RELSPOT_S3_SECRET_ACCESS_KEY  RELSPOT_S3_SECRET_ACCESS_KEY
   RELSPOT_ELEVENLABS_API_KEY    ELEVENLABS_API_KEY
+  RELSPOT_GOOGLE_DRIVE_KEY      GOOGLE_DRIVE_KEY
 
 The file is made if it is not there, and can be read by its owner alone afterwards. Every
 other line of it stays as it is. A value may hold letters, digits and _ . , : / @ % + = -
-and nothing else: a line with any other character is put in the file by hand.
+and nothing else: a line with any other character is put in the file by hand. The key file
+of a Google service account is taken as it is, and written in base64.
 
 It prints the names it wrote and the secrets the file holds, never a value. It ends with 0
 when the file is written, and with 1 when it is as it was.
@@ -120,6 +124,11 @@ for pair in "${secrets[@]}"; do
   value="${value#"${value%%[![:space:]]*}"}"
   value="${value%"${value##*[![:space:]]}"}"
   [ -n "$value" ] || continue
+  # The JSON of a service account has lines and quotes, which a line of the file cannot carry.
+  if [ "$to" = GOOGLE_DRIVE_KEY ] && [ "${value:0:1}" = "{" ]; then
+    value="$(printf '%s' "$value" | base64 | while read -r line; do printf '%s' "$line"; done)"
+    [ -n "$value" ] || refuse "the value of $from could not be written in base64"
+  fi
   writable "$value" || unwritable "$from"
   [ -n "${want[$to]+x}" ] || order+=("$to")
   want[$to]="$value"

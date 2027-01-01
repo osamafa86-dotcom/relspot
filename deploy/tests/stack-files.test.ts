@@ -247,6 +247,7 @@ describe("the stack's files", () => {
       "GEMINI_API_KEY",
       "OPENAI_API_KEY",
       "ELEVENLABS_API_KEY",
+      "GOOGLE_DRIVE_KEY",
     ]) {
       if (!fixed.has(name)) expect(offered, name).toContain(name);
     }

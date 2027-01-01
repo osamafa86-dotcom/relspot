@@ -104,6 +104,14 @@ export interface BotConfig {
     /** Root of the service's API. */
     baseUrl: string;
   };
+  /**
+   * Google Drive, whose links a montage's material may come from. The key is not kept here:
+   * without one the bot says that Drive is not set up.
+   */
+  drive: {
+    /** Root of Google's API. */
+    baseUrl: string;
+  };
   /** The designer: the step that writes a template for one request. */
   design: {
     /** How many times a design is sent back to be corrected after its check. */
@@ -400,6 +408,14 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     throw new BotConfigError("RELSPOT_ELEVENLABS_BASE_URL must be an http or https address");
   }
 
+  const driveBaseUrl = (text(env, "RELSPOT_GOOGLE_DRIVE_BASE_URL") ?? "https://www.googleapis.com").replace(
+    /\/+$/,
+    "",
+  );
+  if (!/^https?:\/\//.test(driveBaseUrl)) {
+    throw new BotConfigError("RELSPOT_GOOGLE_DRIVE_BASE_URL must be an http or https address");
+  }
+
   // An alias Google keeps pointed at its current fast model: it answers on any key.
   const geminiModel = text(env, "RELSPOT_GEMINI_MODEL") ?? "gemini-flash-latest";
   const config: BotConfig = {
@@ -467,6 +483,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       timeoutMs: integer(env, "RELSPOT_VOICE_TIMEOUT_MS", 120_000, 1000),
       baseUrl: voiceBaseUrl,
     },
+    drive: { baseUrl: driveBaseUrl },
     design: {
       rounds: integer(env, "RELSPOT_DESIGN_ROUNDS", 3, 0, 10),
       maxFiles: integer(env, "RELSPOT_DESIGN_MAX_FILES", 12, 2, 40),

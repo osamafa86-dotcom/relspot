@@ -27,11 +27,12 @@ const SECRETS: [string, string, string][] = [
   ["RELSPOT_S3_ACCESS_KEY_ID", "RELSPOT_S3_ACCESS_KEY_ID", "MARKERACCESSKEYID"],
   ["RELSPOT_S3_SECRET_ACCESS_KEY", "RELSPOT_S3_SECRET_ACCESS_KEY", "MARKER/secret+of/the=channel"],
   ["RELSPOT_ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", "MARKER-voice-key-of-the-channel"],
+  ["RELSPOT_GOOGLE_DRIVE_KEY", "GOOGLE_DRIVE_KEY", "MARKER-drive-key-of-the-channel"],
 ];
 const CHANNEL = Object.fromEntries(SECRETS.map(([from, , value]) => [from, value]));
 
 /** The only programs the script may start. Each is wrapped, and what it was given is kept. */
-const PROGRAMS = ["mkdir", "mktemp", "chmod", "mv", "rm", "dirname", "id", "cat"];
+const PROGRAMS = ["mkdir", "mktemp", "chmod", "mv", "rm", "dirname", "id", "cat", "base64"];
 
 const which = (name: string): string => {
   const found = spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
@@ -127,7 +128,7 @@ describe("settings.sh", () => {
     expect(ran.out).toContain("set from the environment: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain("secrets in the file: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain(
-      "not in the file: ANTHROPIC_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY",
+      "not in the file: ANTHROPIC_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY GOOGLE_DRIVE_KEY",
     );
     for (const value of [...Object.values(some), "777000111222", "gemini"])
       expect(ran.out).not.toContain(value);
@@ -272,6 +273,16 @@ describe("settings.sh", () => {
     expect(ran.out).toContain("secrets in the file: ELEVENLABS_API_KEY");
     expect(ran.out).not.toContain(key);
     expect(w.lines()).toEqual([...plain, `ELEVENLABS_API_KEY=${key}`]);
+  });
+
+  it("writes the key file of a Google service account in base64, and shows none of it", async () => {
+    const w = world();
+    const json = `{\n  "type": "service_account",\n  "private_key": "-----BEGIN PRIVATE KEY-----\\n${"MARKERkey+/".repeat(150)}\\n-----END PRIVATE KEY-----\\n"\n}`;
+    const ran = await w.run([], { RELSPOT_GOOGLE_DRIVE_KEY: `${json}\n` });
+    expect(ran.code).toBe(0);
+    expect(w.lines()).toEqual([`GOOGLE_DRIVE_KEY=${Buffer.from(json).toString("base64")}`]);
+    expect(ran.out).not.toContain("MARKER");
+    expect(w.givenTo()).not.toMatch(/MARKER|service_account/);
   });
 
   it("refuses a secret on the command line, without repeating it, and changes nothing", async () => {

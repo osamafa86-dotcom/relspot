@@ -12,6 +12,7 @@ import { VERSION } from "../src/version.ts";
 import { testTone } from "../src/voice.ts";
 import { claudeServer, geminiServer, openAiServer } from "./helpers/ai-servers.ts";
 import { FakeArchive } from "./helpers/fake-archive.ts";
+import { ACCOUNT, fakeDrive } from "./helpers/fake-drive.ts";
 import { repoRoot } from "./helpers/paths.ts";
 import { rendererService } from "./helpers/renderer-service.ts";
 import { telegramServer } from "./helpers/telegram-server.ts";
@@ -136,6 +137,7 @@ describe("the doctor", () => {
       "ok designer",
       "ok conversation",
       "ok voice",
+      "ok drive",
       "ok renderer",
       "ok team templates",
       "ok tools",
@@ -301,6 +303,7 @@ describe("the doctor", () => {
       "designer",
       "conversation",
       "voice",
+      "drive",
       "renderer",
       "team templates",
       "tools",
@@ -457,8 +460,8 @@ describe("the doctor", () => {
     writeFileSync(dir, "");
     const blocked = await command([], m.env, m.opts);
     expect(blocked.code).toBe(1);
-    expect(blocked.lines[9]).toMatch(/^fail team templates +.*cannot be written/);
-    expect(blocked.lines[9]).toContain(dir);
+    expect(blocked.lines[10]).toMatch(/^fail team templates +.*cannot be written/);
+    expect(blocked.lines[10]).toContain(dir);
   });
 
   it("fails renderer by name and exits 1: another version, and no answer", async () => {
@@ -466,9 +469,9 @@ describe("the doctor", () => {
     const other = await rendererService("9.9.9", 1, { templates: true });
     const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
     expect(mixed.code).toBe(1);
-    expect(mixed.lines[8]).toMatch(/^fail renderer /);
-    expect(mixed.lines[8]).toContain("9.9.9");
-    expect(mixed.lines[8]).toContain(VERSION);
+    expect(mixed.lines[9]).toMatch(/^fail renderer /);
+    expect(mixed.lines[9]).toContain("9.9.9");
+    expect(mixed.lines[9]).toContain(VERSION);
 
     await other.close();
     const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
@@ -501,7 +504,7 @@ describe("the doctor", () => {
 
     const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
     expect(noFfmpeg.code).toBe(1);
-    expect(noFfmpeg.lines[10]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+    expect(noFfmpeg.lines[11]).toMatch(/^fail tools +.*ffmpeg is not installed/);
 
     const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
     expect(noHeif).toMatchObject({ status: "fail" });
@@ -565,7 +568,7 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_TIME_ZONE: undefined });
     const { code, lines } = await command([], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[11]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines[12]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
   });
 
@@ -582,6 +585,7 @@ describe("the doctor", () => {
       "ok designer",
       "ok conversation",
       "ok voice",
+      "ok drive",
       "ok renderer",
       "ok team templates",
       "ok archive",
@@ -745,6 +749,25 @@ describe("the doctor", () => {
     expect(none.some((check) => check.name === "voice live")).toBe(false);
   });
 
+  it("says whether Drive can be read and whom a folder is shared with, and names a refused key", async () => {
+    const m = await machine();
+    expect(named(await diagnose(m.env, m.opts), "drive")).toMatchObject({
+      status: "ok",
+      detail: "off: GOOGLE_DRIVE_KEY is not set, and a link to Drive is answered that Drive is not set up",
+    });
+    const google = await fakeDrive([]);
+    const env = { ...m.env, GOOGLE_DRIVE_KEY: google.account, RELSPOT_GOOGLE_DRIVE_BASE_URL: google.url };
+    expect(named(await diagnose(env, m.opts), "drive")).toMatchObject({
+      status: "ok",
+      detail: `on: folders are shared with ${ACCOUNT}`,
+    });
+    google.revoke();
+    expect(named(await diagnose(env, m.opts), "drive")).toMatchObject({ status: "fail" });
+    const broken = await command([], { ...env, GOOGLE_DRIVE_KEY: "MARKER of a file" }, m.opts);
+    expect(broken.lines.join("\n")).toMatch(/fail drive +GOOGLE_DRIVE_KEY must be/);
+    expect(broken.lines.join("\n")).not.toContain("MARKER");
+  });
+
   it("never shows the token or the key, also when a call fails with them in its address", async () => {
     const m = await machine({ RELSPOT_AI_PROVIDER: "gemini", GEMINI_API_KEY: GEMINI_KEY });
     const leaky: typeof fetch = async (input) => {
@@ -765,8 +788,8 @@ describe("the doctor", () => {
     const m = await machine();
     const { code, lines } = await command(["--live"], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[12]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
-    expect(lines[13]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+    expect(lines[13]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[14]).toMatch(/^ok {3}admins +2 of 2 were told$/);
 
     expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");

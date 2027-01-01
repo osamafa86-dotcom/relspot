@@ -4,6 +4,7 @@ import { type App, createApp } from "../../src/app.ts";
 import type { Archive } from "../../src/archive.ts";
 import type { ClaudePort } from "../../src/claude/client.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
+import type { Drive } from "../../src/drive.ts";
 import { createLogger } from "../../src/log.ts";
 import type { RendererPort } from "../../src/renderer-port.ts";
 import { Store } from "../../src/store/store.ts";
@@ -59,6 +60,8 @@ export async function makeApp(
     clock?: FakeClock;
     /** The permanent archive, for a bot that has one. */
     archive?: Archive;
+    /** Google Drive, for a bot that has a key to it. */
+    drive?: Drive;
     /** The key of the speech-to-text service, for a bot that understands voice messages. */
     voiceKey?: string;
   } = {},
@@ -106,6 +109,7 @@ export async function makeApp(
     botInfo: tg.botInfo,
     fetch: tg.fetch,
     ...(opts.archive === undefined ? {} : { archive: opts.archive }),
+    ...(opts.drive === undefined ? {} : { drive: opts.drive }),
     ...(opts.voiceKey === undefined
       ? {}
       : { transcriber: createTranscriber({ apiKey: opts.voiceKey, settings: config.voice }) }),

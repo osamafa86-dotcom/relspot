@@ -24,6 +24,7 @@
 | اختياري: `api_id` و`api_hash` من my.telegram.org     | السرّان `RELSPOT_TELEGRAM_API_ID` و`RELSPOT_TELEGRAM_API_HASH`     | لاستلام أكبر من 20 ميغابايت وإرسال أكبر من 50 (10 و11)                |
 | اختياري وموصى به: حاوية تخزين متوافقة مع S3 ومفتاحها | السرّان `RELSPOT_S3_ACCESS_KEY_ID` و`RELSPOT_S3_SECRET_ACCESS_KEY` | ومعهما اسم الحاوية وعنوانها في الإعدادات (القسم 9)                   |
 | اختياري: مفتاح API من حساب ElevenLabs                | سرّ `RELSPOT_ELEVENLABS_API_KEY`                                   | للرسائل الصوتية. يكفي مفتاح مقصور على Speech to Text (القسم 13)     |
+| اختياري: ملف مفتاح حساب خدمة من Google Cloud         | سرّ `RELSPOT_GOOGLE_DRIVE_KEY`                                     | لمادة المونتاج من رابط Drive. يُلصق محتوى ملف JSON كما هو            |
 
 الأسرار تُضاف إلى أسرار مستودع البنية في GitHub (Settings ← Secrets and variables ← Actions) بهذه الأسماء حرفيًّا، ومنها تصل إلى ملف الإعدادات على الخادم (القسم 3). لا يُلصق سرّ في محادثة، ولا يُكتب في ملف من هذا المستودع ولا من مستودع البنية.
 
@@ -61,7 +62,7 @@ RELSPOT_ENV_FILE=<settings-file> deploy/settings.sh RELSPOT_ADMIN_IDS=<ids> RELS
 set: RELSPOT_ADMIN_IDS RELSPOT_TIME_ZONE
 set from the environment: RELSPOT_BOT_TOKEN ANTHROPIC_API_KEY
 secrets in the file: RELSPOT_BOT_TOKEN ANTHROPIC_API_KEY
-not in the file: GEMINI_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY
+not in the file: GEMINI_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY GOOGLE_DRIVE_KEY
 done: the settings file is written
 ```
 
@@ -622,6 +623,7 @@ RELSPOT_TELEGRAM_API_HASH: ${{ secrets.RELSPOT_TELEGRAM_API_HASH }}
 RELSPOT_S3_ACCESS_KEY_ID: ${{ secrets.RELSPOT_S3_ACCESS_KEY_ID }}
 RELSPOT_S3_SECRET_ACCESS_KEY: ${{ secrets.RELSPOT_S3_SECRET_ACCESS_KEY }}
 RELSPOT_ELEVENLABS_API_KEY: ${{ secrets.RELSPOT_ELEVENLABS_API_KEY }}
+RELSPOT_GOOGLE_DRIVE_KEY: ${{ secrets.RELSPOT_GOOGLE_DRIVE_KEY }}
 ```
 
 السرّ غير المضاف يصل فارغًا، و`settings.sh` يتركه.

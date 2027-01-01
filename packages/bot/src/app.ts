@@ -16,6 +16,7 @@ import type { ClaudePort } from "./claude/client.ts";
 import type { Clock } from "./clock.ts";
 import { publishCommands, registerCommands } from "./commands.ts";
 import type { BotConfig } from "./config.ts";
+import type { Drive } from "./drive.ts";
 import { JobEngine } from "./engine.ts";
 import { groupGate, registerGroups } from "./groups.ts";
 import { startHeartbeat } from "./heartbeat.ts";
@@ -49,6 +50,8 @@ export interface AppDeps {
   disk?: DiskProbe;
   /** The permanent archive. Without it deliveries are kept on this machine only, for their retention. */
   archive?: Archive;
+  /** Google Drive. Without it a link to Drive is answered with what it needs. */
+  drive?: Drive;
   /** Writes voice messages out. Without it the bot says that voice is not set up. */
   transcriber?: Transcriber;
 }

@@ -13,6 +13,7 @@ import { type App, createApp } from "./app.ts";
 import { createS3Archive } from "./archive.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
+import { createDrive, readDriveCredentials } from "./drive.ts";
 import { createLogger, envSecrets } from "./log.ts";
 import { Store } from "./store/store.ts";
 import { localRendererEnv } from "./team-templates.ts";
@@ -53,6 +54,7 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
   }
   const ai = createAi({ config, env, store });
   const voiceKey = (env.ELEVENLABS_API_KEY ?? "").trim();
+  const driveKey = readDriveCredentials(env.GOOGLE_DRIVE_KEY);
   const app = createApp({
     config,
     store,
@@ -66,6 +68,9 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     ...(voiceKey === ""
       ? {}
       : { transcriber: createTranscriber({ apiKey: voiceKey, settings: config.voice }) }),
+    ...(driveKey === undefined
+      ? {}
+      : { drive: createDrive({ credentials: driveKey, baseUrl: config.drive.baseUrl }) }),
   });
   try {
     await app.start();
