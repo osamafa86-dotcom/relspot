@@ -2,6 +2,93 @@
 
 Decisions taken while a plan was carried out, where the plan and the design left something open or a review finding was left as it is. Each says what was decided, why, and what it costs if it is wrong. They are kept here word for word as they were recorded, newest phase first.
 
+## The montage editor and the open AI key
+
+Design: `specs/2027-01-01-montage-design.md`. Plan: `plans/2027-01-01-montage.md`. One line each: what was decided, why, and what it costs if it is wrong.
+
+**The AI key**
+
+- Ruling: env names OPENAI_API_KEY + RELSPOT_OPENAI_* — same pattern as the other keys — cost if wrong: none.
+- Ruling: no /stats command exists; cost stands in /ai alone — cost if wrong: none.
+- Ruling: RELSPOT_AI_FALLBACK unset means another provider with a key; "off" switches it off — cost if wrong: a second provider sees material when the first is down.
+- Ruling: 402/credit is its own code "credit" — clearer notice to admins.
+
+**The cut and its footage**
+
+- Ruling: Cut carries its own fps and counts in frames (sceneFrames/cutFrames) — a scene's file must not change when another scene does — cost if wrong: none.
+- Ruling: kinds split in MEDIA_KINDS (slots) and FILE_KINDS (files, with audio) instead of adding "audio" to MEDIA_KINDS — a manifest then refuses audio by itself.
+- Ruling: one picture per shot, two when its end looks otherwise, instead of three moments each — a third of the model's cost, and a still shot says nothing more three times — cost if wrong: an action in the middle of a shot may go unseen.
+- Ruling: RendererPort.sheets takes cells {label,file,width,height}, the pictures being written by scouting — no second decode.
+- Ruling: speech files in parts of ~5 min, mp3 32 kbit/s mono — long clips drift in transcription.
+- Ruling: the sound is mixed in our own code (Node) rather than by sidechaincompress — the music can go down BEFORE someone speaks, joins are to the sample — cost if wrong: memory 23 MB a minute.
+- Ruling: assembleCut takes the cut's own fps and returns a PreparedVideo; scenes unused by a render are removed (forgetScenes), so an undo makes the changed scene again.
+- Ruling: a cut is put together while its overlay is drawn, as soon as the page says where it goes; one that fails calls off the other.
+- Ruling: RELSPOT_VIDEO_SCENES (jobs at once) is a new setting; default one per two cores within memory.
+- Ruling: scene texts only where the template plays its "full" motion (≥14 s played); a shorter montage carries the card alone.
+- Ruling: templates without sceneTexts (team styles) show no scene texts — the README tells the designer how to offer them.
+
+**The model**
+
+- Ruling: a story's faults are of two kinds: what can be left out (a text, a scene with no such shot) is left out after the model had one chance to correct it; what cannot refuses the story.
+- Ruling: figures on screen are held to the material when written in digits; number words in Arabic material count as the figure (25 = خمسة وعشرين). Figures written as words on screen are not checked by program. — cost if wrong: a made-up figure in words gets to the editor's preview.
+- Ruling: light and colour are brought half way towards the middle of ALL good shots, not of the cut's, so that an edit changes only the scene it names.
+- Ruling: a slowed or sped scene with speech loses its sound.
+- Ruling: ElevenLabs writes the speech out when it has a key, else a model that hears; a file nobody could hear is used without its words.
+
+**Google Drive**
+
+- Ruling: the setting is GOOGLE_DRIVE_KEY (channel: RELSPOT_GOOGLE_DRIVE_KEY), not RELSPOT_DRIVE_CREDENTIALS: the kit's checks know a secret by its name, and every vendor's key has the vendor's name. The JSON file may be pasted as it is: settings.sh writes it in base64.
+- Ruling: a file in a folder keeps its own place among the names even when a shortcut to it comes first.
+
+**In Telegram**
+
+- Ruling: every request that gathers two clips or more before its text is a montage (album or one by one); one clip among pictures stays a post — the button «كل مقطع وحده» gives the old way — cost if wrong: an editor used to slides presses one button more.
+- Ruling: /montage is begun by its button alone; an album or a link that waits for its text is begun by the text — cost if wrong: none.
+- Ruling: a link to Drive alone waits for the text or the button; a link that could not be read keeps its words and waits for the button.
+- Ruling: in a group a link is taken only when the bot is called, or it answers a gathering montage; sounds and documents only inside a montage.
+- Ruling: a document takes none of the 60 places; the weight of a montage counts all.
+- Ruling: a gathering montage is over an hour after the last that came.
+- Ruling: a montage's stage lives in `montage/stage.ts`, its record in `job_footage.log` is {log, read: scouted|heard|seen, unheard, documents, asked, shown, chosen} — each step is saved as it is done and a retry or a restart goes on from there; footage is scouted again only when the pictures scouting left are gone — cost if wrong: one more scouting.
+- Ruling: one story that holds goes straight to its preview; what the stories' card would have said of the material (files not read, speech not written out) goes with the preview — cost if wrong: the editor sees no alternative when the model gave only one.
+- Ruling: «قصة أخرى» takes the preview's buttons off and goes back to the stories' card; the story the video came from is offered from then on as it was changed since — cost if wrong: the same video is rendered again when the editor comes back to it.
+- Ruling: words on the stories' card: a bare number or ordinal chooses, anything else has the stories told again with the offered ones as the question and the words as the answer; what was asked for counts from then on as founded words (a figure or name in it may stand in the video) — cost if wrong: one more story request.
+- Ruling: a changed video of a montage is always previewed at once, never proposed first — the card of a proposal cannot show a cut.
+- Ruling: another template for a montage is a recut with that template pinned and the instruction to keep every scene; it is offered below a preview only — cost if wrong: one model request.
+- Ruling: a video that does not fit in one file goes back to the stories with the longest length that fits, from a preview and from the finals alike (new moves preview_ready→proposed, rendering_final→proposed) — cost if wrong: none seen; before, a dead end.
+- Ruling: a look of its own is designed on one clip, the cut's first scene, and a design without `sceneTexts` is sent back when scenes carry texts — cost if wrong: the designer does not see the other scenes.
+- Ruling: several clips in one album are a montage from here on, with [كل مقطع وحده] on every card of it until a story is chosen — before, each clip became a video of its own; cost: one press for those who want that.
+- Ruling: some of the shots refused by the model are left undescribed and the work goes on; only when nothing at all was seen does the request fail.
+- Ruling: four actions of a conversation instead of the plan's one — `montage` (open), `story`, `stories`, `apart` — and `go` begins a montage that gathers; everything a button of a montage does can be asked for in words — cost if wrong: 20 actions in the model's instructions instead of 16.
+- Ruling: words said to a montage that waits for its button are a turn of the conversation even within the quiet period after a file («ابدأ» right after the last clip begins it, and is not added to the story); only a text Telegram may have split is joined silently — cost if wrong: none seen.
+- Ruling: a montage whose footage is being read is not waited for by a conversation's action (minutes): the person is told.
+- Ruling: the state tells the address a Drive folder is shared with (not a secret: people need it), and null when no key is set.
+
+**The designer**
+
+- Ruling: parts are laid over the template the designer was last shown, all or none; an answer whose part has no one place is answered with the file's name and a request for it whole, which once takes no correction round — cost if wrong: one more model request.
+- Ruling: no text given with a change keeps the request's text; an example template cannot be changed in parts.
+
+**Around it**
+
+- Ruling: the doctor has a `montage` line; the smoke's montage is request 7 on footage made in the renderer's container; the runbook's montage section is the last (18), so that the numbers of the others stay — cost if wrong: none.
+- Ruling: CI asks the real models for a whole montage on pushes (live-montage.ts), its video kept as an artifact — cost if wrong: a few cents a push, some minutes.
+- Ruling: a scene's text stands at least half of its time over its own scene, else it is left out and the editor is told (found by looking at the acceptance video: «24 كيلومترًا» ran on over the next shot after an edit) — cost if wrong: a text is lost where the model does not lengthen the scene.
+
+**After the review of the whole**
+
+- Final: Ruling: with no key to Drive a link in the words of a story is a part of them and goes where every text goes; only a link alone, or one sent to a montage that gathers, is answered with "not enabled" — the words were lost before — cost if wrong: none found.
+- Final: Ruling: with Drive on, a link in the text a request waits for makes a montage of both, as in a caption — the card says so at once and takes a cancel — cost if wrong: an editor who only names a source that way cancels and sends the text without the link.
+- Final: Ruling: a montage that waited too long still takes nothing more, but can begin with what it has (a new move, expired to understanding) — adding to it later would mix two requests — cost if wrong: an editor slower than an hour makes the rest a second montage.
+- Final: Ruling: only what a montage makes on the way is counted against the disk's floor, 10 MB for each second in each size; ordinary requests are counted as before — measured 3.5 MB a second for the scenes of a real news clip, written twice, with the files around them — cost if wrong: on a nearly full disk a long montage is turned down that would just have fitted.
+- Final: Ruling: a file Telegram answers with 400 is left out of a montage and named, though its words cover "temporarily unavailable" too — the others make the video — cost if wrong: that one file has to be sent in a new montage.
+- Final: Ruling: M7's audio name is not a fault: a sound goes to these services as mp3 or wav only, by its type; a test holds it now — none.
+- Final: Ruling: M11 checked and left: a key for the third service without its model stops the readiness check at `settings`, before anything is switched — none.
+- Final: Ruling: how good the stories are and how their Arabic reads — a real Gemini made two different stories with sound Arabic in CI, on generated footage; the team's own footage decides — cost if wrong: another model for `story` in /ai.
+- Final: Ruling: prices in `ai/prices.ts` — taken from a public table, not from the providers' own pages, which cannot be reached from here; a service that says what a request cost is believed over the table — cost if wrong: /ai shows a cost that is off until RELSPOT_AI_PRICES corrects it.
+- Final: Ruling: how OpenRouter, OpenAI, DeepSeek, xAI, ElevenLabs and Drive really answer — written from their documents and tried against stand-ins; the readiness check with --live asks a real one before the team does — cost if wrong: that provider fails by name and another with a key stands in.
+- Final: Ruling: the look of the scenes' texts — looked at frame by frame in a montage made here, and one fault found and fixed (a text that ran on over the next shot) — cost if wrong: numbers in the template's manifest.
+- Final: Ruling: footage of telephones in HEVC and HDR — generated files of both kinds are in the tests of scouting and of assembling; a file of a real telephone has not been through it — cost if wrong: that file is named as unreadable, or its colours are off.
+
 ## A preview in a fraction of the time
 
 - Ruling: the encoder's preset goes from `slow` to `veryfast` at the same constant quality (16) — on the owner's kind of footage the picture is as close to the source within 0.001 SSIM for a third of the encoder's work; `superfast` and `ultrafast` were measured too and write files half again to three times as large — cost if wrong: one setting, `RELSPOT_VIDEO_PRESET`.
