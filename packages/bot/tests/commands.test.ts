@@ -397,7 +397,7 @@ describe("a command the bot does not know", () => {
 });
 
 describe("the command menu", () => {
-  it("lists the editors' commands, and /groups, /users and /deltemplate for the admins only", () => {
+  it("lists the editors' commands, and /groups, /users, /deltemplate and /ai for the admins only", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
@@ -411,6 +411,7 @@ describe("the command menu", () => {
       "groups",
       "users",
       "deltemplate",
+      "ai",
     ]);
     // Everyone in a group sees its menu: /link stands there, and nothing of the admins' own chat.
     expect(GROUP_COMMANDS.map((c) => c.command)).toEqual([

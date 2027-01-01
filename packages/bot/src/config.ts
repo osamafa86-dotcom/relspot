@@ -1,15 +1,20 @@
 import path from "node:path";
 import { SIZE_IDS, type SizeId } from "@relspot/core";
+import { PriceError, type Prices, parsePrices } from "./ai/prices.ts";
+import { type NamedRoute, parseRoute, parseRoutes, RouteError } from "./ai/routes.ts";
+import { AI_PROVIDERS, type AiProvider, type AiStep, type ClaudeStep } from "./ai/steps.ts";
 import { PLATFORMS, type Platform } from "./platforms.ts";
 
-/** The things the bot asks Claude for. Each has its own model and effort setting. */
-export const CLAUDE_STEPS = ["understand", "edit", "texts", "design", "chat"] as const;
-export type ClaudeStep = (typeof CLAUDE_STEPS)[number];
+export { AI_PROVIDERS, type AiProvider, type AiStep, CLAUDE_STEPS, type ClaudeStep } from "./ai/steps.ts";
 
-/** Who writes the drafts and the texts. The instructions were written for the first. */
-export const AI_PROVIDERS = ["claude", "gemini"] as const;
-export type AiProvider = (typeof AI_PROVIDERS)[number];
-const AI_NAMES = { claude: "Claude", gemini: "Gemini" } as const;
+/** The services known by their address. Another is called by its host. */
+const SERVICES: readonly [RegExp, string][] = [
+  [/(^|\.)openrouter\.ai$/, "OpenRouter"],
+  [/(^|\.)openai\.com$/, "OpenAI"],
+  [/(^|\.)deepseek\.com$/, "DeepSeek"],
+  [/(^|\.)x\.ai$/, "xAI"],
+  [/(^|\.)aliyuncs\.com$/, "Qwen"],
+];
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -29,15 +34,38 @@ export interface BotConfig {
     /** How long one file may take to come from Telegram's cloud. */
     downloadTimeoutMs: number;
   };
-  /** The provider in use. */
+  /** The provider that does every step nobody else was named or chosen for. */
   ai: AiProvider;
   /** Its name as editors and admins are told it. */
-  aiName: (typeof AI_NAMES)[AiProvider];
+  aiName: string;
+  /** Every provider's name. */
+  aiNames: Record<AiProvider, string>;
+  /** The providers that have a key. */
+  aiKeys: AiProvider[];
+  /** Whom the settings name for a step, whatever an admin chooses in the chat. */
+  aiRoutes: ReadonlyMap<AiStep, NamedRoute>;
+  /** Who is asked when a step's provider is out of order. Unset: another that has a key. */
+  aiFallback?: NamedRoute | "off";
+  /** Prices of models that are not in the bot's own table, or have changed since. */
+  aiPrices: Prices;
   /** Used when `ai` is "gemini". The key is not kept here: GEMINI_API_KEY is read where the client is made. */
   gemini: {
     model: string;
     /** The model that designs. Unless one is named, the model of the other steps. */
     designModel: string;
+    /** The time one request may take. */
+    timeoutMs: number;
+    /** Root of the API, without a trailing slash. */
+    baseUrl: string;
+  };
+  /**
+   * Any service that takes OpenAI's form of a request, OpenRouter unless another is named.
+   * The key is not kept here: OPENAI_API_KEY is read where the client is made.
+   */
+  openai: {
+    name: string;
+    /** Empty when the service is not in use. */
+    model: string;
     /** The time one request may take. */
     timeoutMs: number;
     /** Root of the API, without a trailing slash. */
@@ -86,6 +114,17 @@ export interface BotConfig {
     /** The time one request to the designer may take, and the most it may write. */
     timeoutMs: number;
     maxTokens: number;
+  };
+  /** Several clips cut into one video. */
+  montage: {
+    /** The most one montage may be made of: files, their bytes together, and their length together. */
+    maxFiles: number;
+    maxBytes: number;
+    maxFootageSec: number;
+    /** The longest video it may become. */
+    maxSec: number;
+    /** The time one request about footage, a story or a change of the cut may take. */
+    aiTimeoutMs: number;
   };
   /** Where the renderer service answers. Unset means the renderer runs inside this process. */
   rendererUrl?: string;
@@ -229,6 +268,9 @@ function perStep<T>(read: (suffix: string, step: ClaudeStep) => T): Record<Claud
     texts: read("TEXTS", "texts"),
     design: read("DESIGN", "design"),
     chat: read("CHAT", "chat"),
+    footage: read("FOOTAGE", "footage"),
+    story: read("STORY", "story"),
+    recut: read("RECUT", "recut"),
   };
 }
 
@@ -287,9 +329,62 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
   if (ai === undefined) {
     throw new BotConfigError(`RELSPOT_AI_PROVIDER must be one of ${AI_PROVIDERS.join(", ")}, got "${aiRaw}"`);
   }
-  if (ai === "gemini" && text(env, "GEMINI_API_KEY") === undefined) {
-    throw new BotConfigError("GEMINI_API_KEY is not set (RELSPOT_AI_PROVIDER is gemini)");
+  const keyNames = { claude: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY" };
+  const aiKeys = AI_PROVIDERS.filter(
+    (provider) =>
+      text(env, keyNames[provider]) !== undefined ||
+      // Claude's client can find its credential elsewhere: when it is asked for, it is believed to have one.
+      (provider === "claude" && (ai === "claude" || text(env, "ANTHROPIC_AUTH_TOKEN") !== undefined)),
+  );
+  if (!aiKeys.includes(ai)) {
+    throw new BotConfigError(`${keyNames[ai]} is not set (RELSPOT_AI_PROVIDER is ${ai})`);
   }
+  /** A setting that names providers and models, each with a key. */
+  const routed = <T>(name: string, read: (raw: string) => T, providers: (value: T) => AiProvider[]): T => {
+    try {
+      const value = read(text(env, name) ?? "");
+      for (const provider of providers(value)) {
+        if (aiKeys.includes(provider)) continue;
+        throw new BotConfigError(`${name} names ${provider}, and ${keyNames[provider]} is not set`);
+      }
+      return value;
+    } catch (error) {
+      if (error instanceof RouteError || error instanceof PriceError) {
+        throw new BotConfigError(`${name}: ${error.message}`);
+      }
+      throw error;
+    }
+  };
+  const aiRoutes = routed("RELSPOT_AI_ROUTES", parseRoutes, (routes) =>
+    [...routes.values()].map((route) => route.provider),
+  );
+  if (aiRoutes.get("listen")?.provider === "claude") {
+    throw new BotConfigError(
+      "RELSPOT_AI_ROUTES: Claude does not hear; listen=gemini or a service whose model does",
+    );
+  }
+  const aiFallback = routed(
+    "RELSPOT_AI_FALLBACK",
+    (raw) => (raw === "" ? undefined : raw.toLowerCase() === "off" ? ("off" as const) : parseRoute(raw)),
+    (route) => (route === undefined || route === "off" ? [] : [route.provider]),
+  );
+  const openaiBaseUrl = (text(env, "RELSPOT_OPENAI_BASE_URL") ?? "https://openrouter.ai/api/v1").replace(
+    /\/+$/,
+    "",
+  );
+  if (!/^https?:\/\/[^/]/.test(openaiBaseUrl)) {
+    throw new BotConfigError("RELSPOT_OPENAI_BASE_URL must be an http or https address");
+  }
+  const openaiHost = new URL(openaiBaseUrl).hostname;
+  const openaiModel = text(env, "RELSPOT_OPENAI_MODEL") ?? "";
+  if (aiKeys.includes("openai") && openaiModel === "") {
+    throw new BotConfigError("RELSPOT_OPENAI_MODEL is required when OPENAI_API_KEY is set");
+  }
+  const aiNames = {
+    claude: "Claude",
+    gemini: "Gemini",
+    openai: SERVICES.find(([host]) => host.test(openaiHost))?.[1] ?? openaiHost,
+  };
   const geminiBaseUrl = (
     text(env, "RELSPOT_GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com"
   ).replace(/\/+$/, "");
@@ -311,7 +406,25 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
     token,
     adminIds,
     ai,
-    aiName: AI_NAMES[ai],
+    aiName: aiNames[ai],
+    aiNames,
+    aiKeys,
+    aiRoutes,
+    ...(aiFallback === undefined ? {} : { aiFallback }),
+    aiPrices: routed("RELSPOT_AI_PRICES", parsePrices, () => []),
+    openai: {
+      name: aiNames.openai,
+      model: openaiModel,
+      timeoutMs: integer(env, "RELSPOT_OPENAI_TIMEOUT_MS", 180_000, 1000),
+      baseUrl: openaiBaseUrl,
+    },
+    montage: {
+      maxFiles: integer(env, "RELSPOT_MONTAGE_MAX_FILES", 60, 1, 500),
+      maxBytes: integer(env, "RELSPOT_MONTAGE_MAX_MB", 6000, 1) * MB,
+      maxFootageSec: integer(env, "RELSPOT_MONTAGE_MAX_FOOTAGE_MINUTES", 60, 1) * 60,
+      maxSec: integer(env, "RELSPOT_MONTAGE_MAX_SECONDS", 180, 10, 1800),
+      aiTimeoutMs: integer(env, "RELSPOT_MONTAGE_AI_TIMEOUT_MS", 300_000, 1000),
+    },
     gemini: {
       model: geminiModel,
       designModel: text(env, "RELSPOT_GEMINI_DESIGN_MODEL") ?? geminiModel,
@@ -331,7 +444,8 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       // that write a design.
       effort: perStep((suffix, step) => {
         const name = `RELSPOT_EFFORT_${suffix}`;
-        const raw = text(env, name) ?? (step === "chat" ? "medium" : "high");
+        const quick = step === "chat" || step === "footage" || step === "recut";
+        const raw = text(env, name) ?? (quick ? "medium" : "high");
         const effort = EFFORTS.find((level) => level === raw);
         if (effort === undefined) {
           throw new BotConfigError(`${name} must be one of ${EFFORTS.join(", ")}, got "${raw}"`);

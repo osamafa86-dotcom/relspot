@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Seat } from "../src/places.ts";
 import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { type GroupRow, Store } from "../src/store/store.ts";
+import { shapeOf } from "./helpers/old-schema.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "fixtures");
@@ -41,36 +42,7 @@ async function version4(fill: (db: Database.Database) => void = () => undefined)
   db.close();
   return file;
 }
-/** Every table with its columns, and every index. */
-function shapeOf(file: string): Record<string, unknown> {
-  const db = new Database(file, { readonly: true });
-  const names = db
-    .prepare("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")
-    .all() as { type: string; name: string }[];
-  const shape = Object.fromEntries(
-    names.map(({ type, name }) => [
-      `${type} ${name}`,
-      type === "table"
-        ? (db.pragma(`table_info(${name})`) as Record<string, unknown>[]).map((column) => [
-            column.name,
-            column.type,
-            column.notnull,
-            column.dflt_value,
-            column.pk,
-          ])
-        : (db.pragma(`index_info(${name})`) as Record<string, unknown>[]).map((column) => column.name),
-    ]),
-  );
-  db.close();
-  return shape;
-}
-
 describe("schema 5", () => {
-  it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(5);
-    expect(opened().getMeta("schema_version")).toBe("5");
-  });
-
   it("brings a database of version 4 up with its jobs, its turns and what it waits for", async () => {
     const file = await version4((db) => {
       db.prepare(
@@ -84,7 +56,7 @@ describe("schema 5", () => {
       ).run();
     });
     const store = opened(file);
-    expect(store.getMeta("schema_version")).toBe("5");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(7)).toMatchObject({ editorText: "نص الخبر", threadId: 0, replyTo: null });
     expect(store.awaiting(2001)).toEqual({ kind: "edit", jobId: 7 });
     expect(store.turns(2001, 5)).toMatchObject([{ said: "مرحبا", threadId: 0 }]);

@@ -310,7 +310,7 @@ export function createConversation(
         } catch (error) {
           const known = error instanceof ClaudeError;
           if (known) usage.push(...error.usage);
-          if (known && error.code === "auth") ops.engine.keyRefused();
+          if (known) ops.engine.askFailed(error);
           // What the provider said can quote the message: only the kind of failure is logged.
           log.warn("the conversation's model could not be asked", {
             chatId,

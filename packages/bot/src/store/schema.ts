@@ -1,5 +1,5 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
@@ -80,6 +80,20 @@ CREATE TABLE IF NOT EXISTS chat_waits (
 `;
 
 /**
+ * What version 6 added, for videos cut from several files. What was measured, heard and seen
+ * in a request's footage, and the stories offered from it: large, and read only while the
+ * request is worked on, so it is kept out of the job's row.
+ */
+const MONTAGE_TABLES = `
+CREATE TABLE IF NOT EXISTS job_footage (
+  job_id     INTEGER PRIMARY KEY REFERENCES jobs (id),
+  log        TEXT NOT NULL,
+  stories    TEXT,
+  updated_at INTEGER NOT NULL
+);
+`;
+
+/**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
@@ -101,6 +115,13 @@ INSERT INTO chat_waits (chat_id, thread_id, user_id, kind, job_id, at)
   SELECT chat_id, 0, chat_id, kind, job_id, 0 FROM chat_state;
 DROP TABLE chat_state;
 `,
+  // Who answered a request and what it cost; videos cut from several files, and where a file came from.
+  5: `
+ALTER TABLE claude_usage ADD COLUMN provider TEXT;
+ALTER TABLE claude_usage ADD COLUMN cost_usd REAL;
+ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'post';
+ALTER TABLE job_media ADD COLUMN source TEXT;
+${MONTAGE_TABLES}`,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -145,13 +166,16 @@ CREATE TABLE IF NOT EXISTS jobs (
   archived_at        INTEGER,
   -- In a group: the topic, and the message the request began with.
   thread_id          INTEGER NOT NULL DEFAULT 0,
-  reply_to           INTEGER
+  reply_to           INTEGER,
+  -- 'post', or 'montage': one video cut from all its files.
+  kind               TEXT NOT NULL DEFAULT 'post'
 );
 CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs (owner_id, id);
 CREATE INDEX IF NOT EXISTS jobs_by_chat ON jobs (chat_id, id);
 
 -- One Telegram message is one media: the key is what makes a redelivered update harmless.
+-- A file that came from elsewhere names its source, and has a number below zero.
 CREATE TABLE IF NOT EXISTS job_media (
   chat_id      INTEGER NOT NULL,
   message_id   INTEGER NOT NULL,
@@ -165,6 +189,7 @@ CREATE TABLE IF NOT EXISTS job_media (
   width        INTEGER,
   height       INTEGER,
   bytes        INTEGER,
+  source       TEXT,
   PRIMARY KEY (chat_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS job_media_by_job ON job_media (job_id, message_id);
@@ -202,7 +227,9 @@ CREATE TABLE IF NOT EXISTS claude_usage (
   output_tokens      INTEGER NOT NULL,
   cache_read_tokens  INTEGER NOT NULL,
   cache_write_tokens INTEGER NOT NULL,
-  stop_reason        TEXT NOT NULL
+  stop_reason        TEXT NOT NULL,
+  provider           TEXT,
+  cost_usd           REAL
 );
 CREATE INDEX IF NOT EXISTS claude_usage_by_job ON claude_usage (job_id, id);
 
@@ -215,4 +242,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-${GROUP_TABLES}${TEMPLATE_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
+${GROUP_TABLES}${TEMPLATE_TABLES}${MONTAGE_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;

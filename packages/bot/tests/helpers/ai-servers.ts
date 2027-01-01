@@ -195,3 +195,32 @@ export async function geminiServer(opts: { known?: string[] } = {}) {
     },
   };
 }
+
+/** A service that takes OpenAI's form of a request, on this machine, as far as a check needs it. */
+export async function openAiServer(opts: { known?: string[] } = {}) {
+  const known = opts.known ?? ["maker/good", "maker/better"];
+  let all: Answer | undefined;
+  const started = await listen((call) => {
+    if (all !== undefined) return all;
+    if (call.path === "/v1/models") return { status: 200, body: { data: known.map((id) => ({ id })) } };
+    if (call.path === "/v1/chat/completions") {
+      return {
+        status: 200,
+        body: {
+          model: (call.body as { model?: string } | undefined)?.model,
+          choices: [{ finish_reason: "stop", message: { content: TEXTS } }],
+          usage: { prompt_tokens: 40, completion_tokens: 8 },
+        },
+      };
+    }
+    return { status: 404, body: { error: { message: `nothing at ${call.path}` } } };
+  });
+  return {
+    url: `${started.url}/v1`,
+    calls: started.calls,
+    /** From now on every call is answered with this error. */
+    refuse(status: number, message: string): void {
+      all = { status, body: { error: { message } } };
+    },
+  };
+}

@@ -35,8 +35,9 @@ describe("the runbook", () => {
     const taken = [...help.stdout.matchAll(/^ {2}(RELSPOT_[A-Z0-9_]+) +[A-Z0-9_]+$/gm)].map((m) => m[1]);
     const handed = [...runbook.matchAll(/^([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}$/gm)];
 
-    expect(taken).toHaveLength(8);
+    expect(taken).toHaveLength(9);
     expect(taken).toContain("RELSPOT_ELEVENLABS_API_KEY");
+    expect(taken).toContain("RELSPOT_OPENAI_API_KEY");
     expect(handed.map((m) => m[1])).toEqual(taken);
     for (const [, name, secret] of handed) expect(secret).toBe(name);
   });

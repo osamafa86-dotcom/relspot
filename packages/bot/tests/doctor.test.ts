@@ -10,7 +10,7 @@ import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store } from "../src/store/store.ts";
 import { VERSION } from "../src/version.ts";
 import { testTone } from "../src/voice.ts";
-import { claudeServer, geminiServer } from "./helpers/ai-servers.ts";
+import { claudeServer, geminiServer, openAiServer } from "./helpers/ai-servers.ts";
 import { FakeArchive } from "./helpers/fake-archive.ts";
 import { repoRoot } from "./helpers/paths.ts";
 import { rendererService } from "./helpers/renderer-service.ts";
@@ -286,6 +286,7 @@ describe("the doctor", () => {
     const gemini = await geminiServer();
     const env = {
       ...m.env,
+      ANTHROPIC_API_KEY: undefined,
       RELSPOT_AI_PROVIDER: "gemini",
       GEMINI_API_KEY: GEMINI_KEY,
       RELSPOT_GEMINI_BASE_URL: gemini.url,
@@ -391,6 +392,43 @@ describe("the doctor", () => {
     expect(named(unknown, "designer")).toMatchObject({ status: "fail" });
     expect(named(unknown, "designer").detail).toContain('"gemini-9" (RELSPOT_GEMINI_DESIGN_MODEL)');
     expect(named(unknown, "designer").detail).toContain("gemini-flash-latest, gemini-pro-latest");
+  });
+
+  it("checks a service of OpenAI's form when it is the provider, and asks it once with --live", async () => {
+    const service = await openAiServer();
+    const m = await machine({
+      ANTHROPIC_API_KEY: undefined,
+      RELSPOT_AI_PROVIDER: "openai",
+      OPENAI_API_KEY: "sk-made-up-other",
+      RELSPOT_OPENAI_BASE_URL: service.url,
+      RELSPOT_OPENAI_MODEL: "maker/good",
+    });
+    const checks = await diagnose(m.env, { ...m.opts, live: true });
+    expect(named(checks, "openai")).toMatchObject({ status: "ok" });
+    expect(named(checks, "openai").detail).toContain("maker/good");
+    expect(named(checks, "designer").detail).toContain("maker/good");
+    expect(named(checks, "openai live")).toMatchObject({ status: "ok", detail: "answered by maker/good" });
+    const missing = await diagnose({ ...m.env, RELSPOT_OPENAI_MODEL: "maker/none" }, m.opts);
+    expect(named(missing, "openai")).toMatchObject({ status: "fail" });
+    expect(named(missing, "openai").detail).toContain('"maker/none"');
+  });
+
+  it("checks every other provider with a key: a warning when it only stands in, a failure when a step is its own", async () => {
+    const gemini = await geminiServer();
+    const m = await machine({ GEMINI_API_KEY: GEMINI_KEY, RELSPOT_GEMINI_BASE_URL: gemini.url });
+    expect(named(await diagnose(m.env, m.opts), "gemini")).toMatchObject({ status: "ok" });
+    // A model a route names is asked about too, by the setting that names it.
+    const routed = await diagnose({ ...m.env, RELSPOT_AI_ROUTES: "chat=gemini:gemini-9" }, m.opts);
+    expect(named(routed, "gemini")).toMatchObject({ status: "fail" });
+    expect(named(routed, "gemini").detail).toContain('"gemini-9" (RELSPOT_AI_ROUTES)');
+    expect(named(routed, "conversation").detail).toContain("gemini-9");
+    gemini.refuse(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.");
+    expect(named(await diagnose(m.env, m.opts), "gemini")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("the key was refused"),
+    });
+    const own = await diagnose({ ...m.env, RELSPOT_AI_ROUTES: "chat=gemini" }, m.opts);
+    expect(named(own, "gemini")).toMatchObject({ status: "fail" });
   });
 
   it("counts the templates the team saved, and tries their folder when the bot has made it", async () => {

@@ -538,7 +538,7 @@ describe("when the model cannot be asked", () => {
     await t.app.settled();
     await t.tg.text(t.editor, "مرحبا؟");
     await t.app.settled();
-    const notice = M.adminClaudeAuth(t.config.aiName);
+    const notice = M.adminProvider("auth", t.config.aiName);
     expect(texts(t, t.admin).filter((text) => text === notice)).toHaveLength(1);
     expect(texts(t, t.admin2).filter((text) => text === notice)).toHaveLength(1);
     expect(texts(t)).toEqual([M.chatDown, M.chatDown]);

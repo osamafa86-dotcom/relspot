@@ -21,6 +21,7 @@ const SECRETS: [string, string, string][] = [
   ["RELSPOT_BOT_TOKEN", "RELSPOT_BOT_TOKEN", "7000005:MARKER-token_of-the-channel"],
   ["RELSPOT_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "MARKER-claude-key-of-the-channel"],
   ["RELSPOT_GEMINI_API_KEY", "GEMINI_API_KEY", "MARKER-gemini-key-of-the-channel"],
+  ["RELSPOT_OPENAI_API_KEY", "OPENAI_API_KEY", "MARKER-openai-key-of-the-channel"],
   ["RELSPOT_TELEGRAM_API_ID", "TELEGRAM_API_ID", "9988776655"],
   ["RELSPOT_TELEGRAM_API_HASH", "TELEGRAM_API_HASH", "MARKERhash0123456789abcdef"],
   ["RELSPOT_S3_ACCESS_KEY_ID", "RELSPOT_S3_ACCESS_KEY_ID", "MARKERACCESSKEYID"],
@@ -126,7 +127,7 @@ describe("settings.sh", () => {
     expect(ran.out).toContain("set from the environment: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain("secrets in the file: RELSPOT_BOT_TOKEN GEMINI_API_KEY");
     expect(ran.out).toContain(
-      "not in the file: ANTHROPIC_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY",
+      "not in the file: ANTHROPIC_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY",
     );
     for (const value of [...Object.values(some), "777000111222", "gemini"])
       expect(ran.out).not.toContain(value);

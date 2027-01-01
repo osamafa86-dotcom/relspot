@@ -12,17 +12,18 @@
 
 ## 1. ما يلزم ترتيبه
 
-| المطلوب                                              | أين يوضع                                                          | ملاحظة                                                           |
-| ---------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
-| الجهاز                                               | —                                                                 | المواصفات أدناه، أو تجربة أولى على جهاز مشترك بأسقف (القسم 15)  |
-| رمز البوت من `@BotFather`                            | سرّ `RELSPOT_BOT_TOKEN`                                            |                                                                 |
-| مفتاح Claude، مع حدّ إنفاق شهري في حساب Anthropic     | سرّ `RELSPOT_ANTHROPIC_API_KEY`                                    | المزوّد الافتراضي، وله كُتبت التعليمات                             |
-| أو مفتاح Gemini للتجربة                              | سرّ `RELSPOT_GEMINI_API_KEY`                                       | ومعه الإعداد `RELSPOT_AI_PROVIDER=gemini`                        |
-| أرقام حسابات المسؤولين على تيليجرام                  | الإعداد `RELSPOT_ADMIN_IDS`                                        | يعطيها `@userinfobot`. عدة أرقام تُفصل بفواصل                    |
-| المنطقة الزمنية للفريق                               | الإعداد `RELSPOT_TIME_ZONE`                                        | مثل `Asia/Riyadh`. بها يؤرَّخ يوم الطلبات والنسخ الاحتياطية        |
-| اختياري: `api_id` و`api_hash` من my.telegram.org     | السرّان `RELSPOT_TELEGRAM_API_ID` و`RELSPOT_TELEGRAM_API_HASH`     | لاستلام أكبر من 20 ميغابايت وإرسال أكبر من 50 (10 و11)            |
-| اختياري وموصى به: حاوية تخزين متوافقة مع S3 ومفتاحها | السرّان `RELSPOT_S3_ACCESS_KEY_ID` و`RELSPOT_S3_SECRET_ACCESS_KEY` | ومعهما اسم الحاوية وعنوانها في الإعدادات (القسم 9)               |
-| اختياري: مفتاح API من حساب ElevenLabs                | سرّ `RELSPOT_ELEVENLABS_API_KEY`                                   | للرسائل الصوتية. يكفي مفتاح مقصور على Speech to Text (القسم 13) |
+| المطلوب                                              | أين يوضع                                                          | ملاحظة                                                               |
+| ---------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| الجهاز                                               | —                                                                 | المواصفات أدناه، أو تجربة أولى على جهاز مشترك بأسقف (القسم 15)      |
+| رمز البوت من `@BotFather`                            | سرّ `RELSPOT_BOT_TOKEN`                                            |                                                                     |
+| مفتاح Claude، مع حدّ إنفاق شهري في حساب Anthropic     | سرّ `RELSPOT_ANTHROPIC_API_KEY`                                    | المزوّد الافتراضي، وله كُتبت التعليمات                                 |
+| أو مفتاح Gemini للتجربة                              | سرّ `RELSPOT_GEMINI_API_KEY`                                       | ومعه الإعداد `RELSPOT_AI_PROVIDER=gemini`                            |
+| أو مفتاح خدمة بصيغة OpenAI، مثل OpenRouter           | سرّ `RELSPOT_OPENAI_API_KEY`                                       | ومعه `RELSPOT_AI_PROVIDER=openai` و`RELSPOT_OPENAI_MODEL` (القسم 3) |
+| أرقام حسابات المسؤولين على تيليجرام                  | الإعداد `RELSPOT_ADMIN_IDS`                                        | يعطيها `@userinfobot`. عدة أرقام تُفصل بفواصل                        |
+| المنطقة الزمنية للفريق                               | الإعداد `RELSPOT_TIME_ZONE`                                        | مثل `Asia/Riyadh`. بها يؤرَّخ يوم الطلبات والنسخ الاحتياطية            |
+| اختياري: `api_id` و`api_hash` من my.telegram.org     | السرّان `RELSPOT_TELEGRAM_API_ID` و`RELSPOT_TELEGRAM_API_HASH`     | لاستلام أكبر من 20 ميغابايت وإرسال أكبر من 50 (10 و11)                |
+| اختياري وموصى به: حاوية تخزين متوافقة مع S3 ومفتاحها | السرّان `RELSPOT_S3_ACCESS_KEY_ID` و`RELSPOT_S3_SECRET_ACCESS_KEY` | ومعهما اسم الحاوية وعنوانها في الإعدادات (القسم 9)                   |
+| اختياري: مفتاح API من حساب ElevenLabs                | سرّ `RELSPOT_ELEVENLABS_API_KEY`                                   | للرسائل الصوتية. يكفي مفتاح مقصور على Speech to Text (القسم 13)     |
 
 الأسرار تُضاف إلى أسرار مستودع البنية في GitHub (Settings ← Secrets and variables ← Actions) بهذه الأسماء حرفيًّا، ومنها تصل إلى ملف الإعدادات على الخادم (القسم 3). لا يُلصق سرّ في محادثة، ولا يُكتب في ملف من هذا المستودع ولا من مستودع البنية.
 
@@ -60,7 +61,7 @@ RELSPOT_ENV_FILE=<settings-file> deploy/settings.sh RELSPOT_ADMIN_IDS=<ids> RELS
 set: RELSPOT_ADMIN_IDS RELSPOT_TIME_ZONE
 set from the environment: RELSPOT_BOT_TOKEN ANTHROPIC_API_KEY
 secrets in the file: RELSPOT_BOT_TOKEN ANTHROPIC_API_KEY
-not in the file: GEMINI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY
+not in the file: GEMINI_API_KEY OPENAI_API_KEY TELEGRAM_API_ID TELEGRAM_API_HASH RELSPOT_S3_ACCESS_KEY_ID RELSPOT_S3_SECRET_ACCESS_KEY ELEVENLABS_API_KEY
 done: the settings file is written
 ```
 
@@ -77,6 +78,22 @@ the settings file can be read by others than its owner (mode 644). Close it: chm
 ```
 
 **تغيير إعداد بعد التثبيت:** يُكتب بـ `settings.sh`، ثم يفحصه `relspot.sh doctor`، ثم يطبّقه `relspot.sh start`. يبدأ البوت من جديد بالإعداد، وتبقى حاوية التصيير تعمل إن لم يكن الإعداد من إعداداتها، ويصل المسؤولين خبر البدء.
+
+### من يشغّل الذكاء، وكم يكلّف
+
+ثلاثة مزوّدين، ويكفي مفتاح واحد: `claude`، و`gemini`، و`openai`، والأخير اسم لأي خدمة تأخذ صيغة OpenAI (OpenRouter وOpenAI وDeepSeek وxAI وQwen وغيرها). النموذج المختار يجب أن يرى الصور.
+
+| الإعداد                                            | ما يفعل                                                                                             |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `RELSPOT_AI_PROVIDER`                             | المزوّد الأساسي: `claude` أو `gemini` أو `openai`                                                     |
+| `RELSPOT_OPENAI_BASE_URL` و`RELSPOT_OPENAI_MODEL` | عنوان الخدمة الثالثة ونموذجها. العنوان المبدئي OpenRouter                                           |
+| `RELSPOT_AI_ROUTES`                               | مزوّد ونموذج لخطوة بعينها: `design=claude:claude-fable-5-2,chat=gemini`                              |
+| `RELSPOT_AI_FALLBACK`                             | من يحلّ مكان مزوّد تعطّل أو نفد رصيده. بلا قيمة: أي مزوّد آخر له مفتاح. `off`: لا أحد                     |
+| `RELSPOT_AI_PRICES`                               | سعر نموذج بالدولار لكل مليون رمز، قراءةً وكتابةً، حين لا يعرفه جدول البوت أو تغيّر: `vendor/model=1.5/6` |
+
+المسؤول يرى في البوت بالأمر `/ai` من يشغّل كل خطوة وبأي سعر، وكلفة اليوم والشهر، ويختار بضغطة «الأوفر» أو «المتوازن» أو «الأقوى» من النماذج التي لها مفتاح. ما تسمّيه `RELSPOT_AI_ROUTES` يبقى كما سُمّي أيًّا كان الاختيار.
+
+حين يتعطّل مزوّد يُنجَز الطلب نفسه عند البديل، ويُبلَّغ المسؤولون مرة واحدة. رفض المحتوى ليس عطلًا: لا يُنقل الطلب إلى مزوّد آخر.
 
 ## 4. التثبيت الأول
 
@@ -463,7 +480,7 @@ bash "$CLONE/deploy/settings.sh" RELSPOT_CHAT=off || exit 1
 bash "$CLONE/deploy/relspot.sh" start
 ```
 
-**قاعدة البيانات والرجوع.** هذه النسخة ترفع قاعدة البيانات إلى الإصدار 5 (القسم 14)، والتحديث يفعل ذلك وحده بعد نسخة احتياطية. لذلك لا تفتح النسخة السابقة القاعدة بعد التحديث: الرجوع إليها يحتاج `rollback --restore-backup` (القسم 7)، ويفقد ما وصل بعد التحديث من طلبات وقوالب محفوظة. فعند مشكلة في المحادثة يُجرَّب إيقافها أولًا بالإعداد أعلاه: يبقى كل شيء آخر كما هو، بلا رجوع ولا فقد.
+**قاعدة البيانات والرجوع.** هذه النسخة ترفع قاعدة البيانات إلى الإصدار 6، والتحديث يفعل ذلك وحده بعد نسخة احتياطية. لذلك لا تفتح النسخة السابقة القاعدة بعد التحديث: الرجوع إليها يحتاج `rollback --restore-backup` (القسم 7)، ويفقد ما وصل بعد التحديث من طلبات وقوالب محفوظة. فعند مشكلة في المحادثة يُجرَّب إيقافها أولًا بالإعداد أعلاه: يبقى كل شيء آخر كما هو، بلا رجوع ولا فقد.
 
 **الفحص والسجل**
 
@@ -553,7 +570,7 @@ ok   groups          it may be added to them; it hears all that is said in one a
 - في السجل: `a group was linked` و`a group was unlinked` مع من فعل ذلك، و`the bot was added to a group`، و`the bot is out of a group` ومعه ما أُلغي، و`the requests of a group went to its new number`. و`a group could not be told something` معناه أن الجروب لا يسمح للبوت بالكتابة.
 - يحدّ تيليجرام ما يرسله بوت إلى الجروب الواحد في الدقيقة. ما يُرفض مؤقتًا يُعاد وحده، وسطر التقدم في الجروب يتغيّر كل أربع ثوانٍ بدل ثانية.
 
-**قاعدة البيانات والرجوع.** هذه النسخة ترفع قاعدة البيانات إلى الإصدار 5 (الجروبات: روابطها، وأسماء من كتب للبوت فيها، وما ينتظره من كل شخص)، والتحديث يفعل ذلك وحده بعد نسخة احتياطية. لذلك لا تفتح النسخة السابقة القاعدة بعد التحديث: الرجوع إليها يحتاج `rollback --restore-backup` (القسم 7)، ويفقد ما وصل بعد التحديث من طلبات وقوالب محفوظة وروابط جروبات. فعند مشكلة في جروب يُلغى ربطه أولًا من `/groups`: يتوقف البوت فيه وحده، ويبقى كل شيء آخر كما هو.
+**قاعدة البيانات والرجوع.** هذه النسخة ترفع قاعدة البيانات إلى الإصدار 6 (كلفة كل سؤال ومن أجاب عليه، والمونتاج وسجل لقطاته)، والتحديث يفعل ذلك وحده بعد نسخة احتياطية. لذلك لا تفتح النسخة السابقة القاعدة بعد التحديث: الرجوع إليها يحتاج `rollback --restore-backup` (القسم 7)، ويفقد ما وصل بعد التحديث من طلبات وقوالب محفوظة وروابط جروبات. فعند مشكلة في جروب يُلغى ربطه أولًا من `/groups`: يتوقف البوت فيه وحده، ويبقى كل شيء آخر كما هو.
 
 **قائمة التجربة**
 
@@ -598,6 +615,7 @@ deploy/settings.sh RELSPOT_RENDERER_CPUS=4 RELSPOT_RENDERER_MEMORY=8g RELSPOT_BO
 RELSPOT_BOT_TOKEN: ${{ secrets.RELSPOT_BOT_TOKEN }}
 RELSPOT_ANTHROPIC_API_KEY: ${{ secrets.RELSPOT_ANTHROPIC_API_KEY }}
 RELSPOT_GEMINI_API_KEY: ${{ secrets.RELSPOT_GEMINI_API_KEY }}
+RELSPOT_OPENAI_API_KEY: ${{ secrets.RELSPOT_OPENAI_API_KEY }}
 RELSPOT_TELEGRAM_API_ID: ${{ secrets.RELSPOT_TELEGRAM_API_ID }}
 RELSPOT_TELEGRAM_API_HASH: ${{ secrets.RELSPOT_TELEGRAM_API_HASH }}
 RELSPOT_S3_ACCESS_KEY_ID: ${{ secrets.RELSPOT_S3_ACCESS_KEY_ID }}

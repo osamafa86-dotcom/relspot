@@ -6,6 +6,9 @@ import { Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import { registerAccess } from "./access.ts";
 import { referenceRouter, registerJobActions, textRouter } from "./actions.ts";
+import { registerAi } from "./ai/card.ts";
+import { aiRoutes, routeText } from "./ai/routes.ts";
+import { type AiService, presetOf } from "./ai/service.ts";
 import type { Archive } from "./archive.ts";
 import { Backups } from "./backups.ts";
 import { type Conversation, createConversation } from "./chat/conversation.ts";
@@ -35,6 +38,8 @@ export interface AppDeps {
   log: Logger;
   clock: Clock;
   claude: ClaudePort;
+  /** Where the bot hears that one provider of several is stood in for by another. */
+  onFallback?: AiService["onFallback"];
   renderer: RendererPort;
   /** Who the bot is. Without it, start() asks Telegram. */
   botInfo?: BotFullInfo;
@@ -299,6 +304,16 @@ export function createApp(deps: AppDeps): App {
   registerCommands(bot, deps, engine);
   registerJobActions(bot, deps, engine);
   registerTemplateActions(bot, deps);
+  registerAi(bot, deps);
+  deps.onFallback?.((event) => {
+    log.warn("a provider is out of order, and another was asked", {
+      step: event.step,
+      code: event.code,
+      from: routeText(event.from),
+      to: routeText(event.to),
+    });
+    engine.stoodIn(event);
+  });
 
   // A text by its place alone: a reply to a job's message, or what the chat is asked for.
   const byPlace = textRouter(deps, engine);
@@ -488,7 +503,8 @@ export function createApp(deps: AppDeps): App {
         queueSlots: config.queueSlots,
         renderer: config.rendererUrl ?? "in this process",
         ai: config.ai,
-        model: config.ai === "gemini" ? config.gemini.model : config.claude.models.understand,
+        providers: config.aiKeys,
+        model: aiRoutes(config, presetOf(store)).understand?.model,
       });
       for (const adminId of config.adminIds) {
         try {

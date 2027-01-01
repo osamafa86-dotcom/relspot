@@ -1,3 +1,5 @@
+import type { AiPreset } from "./ai/routes.ts";
+import type { AiStep } from "./ai/steps.ts";
 import type { JobState } from "./job-states.ts";
 
 /**
@@ -30,6 +32,9 @@ export const B = {
 } as const;
 
 const TEAM_TEMPLATE = "قالب الفريق";
+
+/** Latin words and figures keep their own order inside an Arabic line. */
+const ltr = (text: string): string => `\u2066${text}\u2069`;
 
 /** Who a message about a user is about. */
 export interface Person {
@@ -207,8 +212,73 @@ export const M = {
     `الطلب #${jobId}: اعتذر ${ai} عن معالجة هذا النص. عدّل صياغته وأرسله مع الصورة من جديد.`,
   claudeUnavailable: (jobId: number, ai = "Claude"): string =>
     `الطلب #${jobId}: تعذّر الوصول إلى ${ai} الآن. حاول بعد قليل.`,
-  adminClaudeAuth: (ai = "Claude"): string =>
-    `تنبيه للمسؤولين: مفتاح ${ai} مرفوض (غير صالح أو بلا صلاحية). الطلبات متوقفة حتى يُصحَّح في إعداد السيرفر.`,
+  /**
+   * A provider is out of order: its credit is used up, its key refused, or it cannot be
+   * reached. `instead`: who does its work meanwhile, when someone does.
+   */
+  adminProvider: (
+    why: "auth" | "credit" | "unavailable" | "refused" | "bad_output",
+    name: string,
+    instead?: string,
+  ): string => {
+    const wrong =
+      why === "credit"
+        ? `نفد رصيد ${name}`
+        : why === "auth"
+          ? `مفتاح ${name} مرفوض (غير صالح أو بلا صلاحية)`
+          : `تعذّر الوصول إلى ${name}`;
+    const then =
+      instead !== undefined
+        ? `الطلبات تُنفَّذ الآن عند ${instead}، ولا يتوقف شيء.`
+        : "الطلبات متوقفة حتى يُعالَج ذلك.";
+    return `تنبيه للمسؤولين: ${wrong}. ${then}`;
+  },
+  // ----- who does the steps, and what they cost
+  aiStep: (step: AiStep): string =>
+    ({
+      understand: "فهم الطلب",
+      edit: "التعديل بالكلام",
+      texts: "نصوص المنصات",
+      design: "التصميم الجديد",
+      chat: "المحادثة",
+      listen: "سماع الكلام",
+      footage: "وصف اللقطات",
+      story: "كتابة القصص",
+      recut: "تعديل المونتاج",
+    })[step],
+  aiPreset: (preset: AiPreset | undefined, chosen: boolean): string => {
+    const name =
+      preset === undefined
+        ? "كما في إعداد السيرفر"
+        : { cheap: "الأوفر", balanced: "المتوازن", strong: "الأقوى" }[preset];
+    return chosen ? `✓ ${name}` : name;
+  },
+  aiChosen: "تم. يسري من الطلب القادم.",
+  aiCard: (card: {
+    preset: AiPreset | undefined;
+    doers: { name: string; model: string; steps: AiStep[]; price?: { input: number; output: number } }[];
+    fallback?: { name: string; model: string };
+    today: { usd: number; unpriced: number };
+    month: { usd: number; unpriced: number };
+  }): string => {
+    const dollars = (usd: number): string => `$${usd.toFixed(2)}`;
+    const spent = (label: string, { usd, unpriced }: { usd: number; unpriced: number }): string =>
+      `${label}: ${ltr(dollars(usd))}${unpriced > 0 ? ` (عدا ${unpriced} من الأسئلة بلا سعر معروف)` : ""}`;
+    return [
+      `من يشغّل الذكاء: ${M.aiPreset(card.preset, false)}`,
+      ...card.doers.map((doer) => {
+        const price =
+          doer.price === undefined
+            ? "سعره غير معروف"
+            : `لكل مليون: ${ltr(dollars(doer.price.input))} قراءة، ${ltr(dollars(doer.price.output))} كتابة`;
+        return `${doer.name} · ${ltr(doer.model)}\n${price}\n${doer.steps.map(M.aiStep).join("، ")}`;
+      }),
+      card.fallback === undefined
+        ? "لا بديل إن تعطّل: أضف مفتاح مزوّد آخر ليحلّ مكانه."
+        : `إن تعطّل: ${card.fallback.name} · ${ltr(card.fallback.model)}`,
+      `الكلفة\n${spent("اليوم", card.today)}\n${spent("هذا الشهر", card.month)}`,
+    ].join("\n\n");
+  },
   /** `index` counts the request's files from one, in the order they were sent. */
   mediaProblem(
     code: "corrupt" | "unsupported" | "too_large",
@@ -267,6 +337,7 @@ export const M = {
     link: "ربط الجروب بنمط (لمشرفي البوت)",
     groups: "الجروبات المربوطة",
     users: "المصرّح لهم",
+    ai: "من يشغّل الذكاء وكلفته",
     deltemplate: "حذف قالب من قوالب الفريق",
   },
   /**

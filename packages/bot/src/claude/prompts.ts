@@ -124,9 +124,16 @@ export interface ChatInput {
 }
 
 /** One request to Claude: the fixed instructions, and the content of the user's turn. */
+/** A sound given to a model that hears. */
+export interface AudioBlock {
+  type: "audio";
+  mime: "audio/mp3" | "audio/wav";
+  base64: string;
+}
+
 export interface StepRequest {
   system: string;
-  content: Anthropic.Beta.BetaContentBlockParam[];
+  content: (Anthropic.Beta.BetaContentBlockParam | AudioBlock)[];
 }
 
 /** The fixed rule, word for word at the head of every step's instructions. */

@@ -16,13 +16,16 @@ import {
   loadRendererConfig,
   type RendererConfig,
 } from "@relspot/renderer";
+import { aiRoutes, fallbackOf } from "./ai/routes.ts";
+import { AI_STEPS } from "./ai/steps.ts";
 import { type Archive, archiveKeys, createS3Archive } from "./archive.ts";
 import { databaseVersion } from "./backups.ts";
 import { type AiCheck, ClaudeError, type ClaudePort, checkClaude, createClaude } from "./claude/client.ts";
-import { type BotConfig, BotConfigError, CLAUDE_STEPS, loadBotConfig } from "./config.ts";
+import { type AiProvider, type BotConfig, BotConfigError, CLAUDE_STEPS, loadBotConfig } from "./config.ts";
 import { checkGemini, createGemini } from "./gemini/client.ts";
 import { envSecrets, maskOf } from "./log.ts";
 import { M } from "./messages.ts";
+import { checkOpenAi, createOpenAi } from "./openai/client.ts";
 import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
 import { SCHEMA_VERSION } from "./store/schema.ts";
 import { localRendererEnv, savedTemplateCount, teamTemplatesDir } from "./team-templates.ts";
@@ -368,6 +371,21 @@ function provider(
   };
   port(): ClaudePort;
 } {
+  if (config.ai === "openai") {
+    const service = {
+      apiKey: (env.OPENAI_API_KEY ?? "").trim(),
+      settings: config.openai,
+      design: config.design,
+      chat: config.chat,
+      ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+    };
+    const check = () => checkOpenAi({ ...service, models: [config.openai.model] });
+    return {
+      check,
+      designer: { model: config.openai.model, shared: true, check },
+      port: () => createOpenAi(service),
+    };
+  }
   if (config.ai === "gemini") {
     const gemini = {
       apiKey: (env.GEMINI_API_KEY ?? "").trim(),
@@ -387,11 +405,8 @@ function provider(
       port: () => createGemini(gemini),
     };
   }
-  const apiKey = env.ANTHROPIC_API_KEY?.trim() || null;
-  const authToken = env.ANTHROPIC_AUTH_TOKEN?.trim() || null;
-  const baseURL = env.ANTHROPIC_BASE_URL?.trim();
-  const client = (): Anthropic =>
-    opts.anthropic ?? new Anthropic({ apiKey, authToken, ...(baseURL ? { baseURL } : {}) });
+  const { apiKey, authToken } = claudeKeys(env);
+  const client = () => claudeClient(env, opts);
   const steps = CLAUDE_STEPS.filter((step) => step !== "design");
   const model = config.claude.models.design;
   return {
@@ -407,6 +422,74 @@ function provider(
     port: () =>
       createClaude({ client: client(), settings: config.claude, design: config.design, chat: config.chat }),
   };
+}
+
+const claudeKeys = (env: Env): { apiKey: string | null; authToken: string | null } => ({
+  apiKey: env.ANTHROPIC_API_KEY?.trim() || null,
+  authToken: env.ANTHROPIC_AUTH_TOKEN?.trim() || null,
+});
+function claudeClient(env: Env, opts: DoctorOptions): Anthropic {
+  const baseURL = env.ANTHROPIC_BASE_URL?.trim();
+  return opts.anthropic ?? new Anthropic({ ...claudeKeys(env), ...(baseURL ? { baseURL } : {}) });
+}
+
+/**
+ * What the check of the default provider leaves out: the other providers with a key, and
+ * the models a route names. `own`: a step is its to do, so it has to answer; otherwise it
+ * only stands in for another, or waits for an admin to choose it in /ai.
+ */
+function otherProviders(
+  config: BotConfig,
+  env: Env,
+  opts: DoctorOptions,
+): { name: string; own: boolean; check(): Promise<AiCheck> }[] {
+  const routes = aiRoutes(config);
+  /** Each provider's models, with the setting that names each. */
+  const asked = new Map<AiProvider, { own: boolean; models: Map<string, string> }>();
+  const ask = (provider: AiProvider, model: string, setting: string, own: boolean): void => {
+    const entry = asked.get(provider) ?? { own: false, models: new Map<string, string>() };
+    entry.own ||= own;
+    if (!entry.models.has(model)) entry.models.set(model, setting);
+    asked.set(provider, entry);
+  };
+  for (const step of AI_STEPS) {
+    const route = routes[step];
+    if (route === undefined) continue;
+    const named = config.aiRoutes.has(step);
+    if (named || route.provider !== config.ai) ask(route.provider, route.model, "RELSPOT_AI_ROUTES", named);
+    const instead = fallbackOf(config, route, step);
+    if (instead !== undefined) ask(instead.provider, instead.model, "RELSPOT_AI_FALLBACK", false);
+  }
+  const fetcher = opts.fetch === undefined ? {} : { fetch: opts.fetch };
+  const checks: Record<AiProvider, (models: Map<string, string>) => Promise<AiCheck>> = {
+    claude: (models) => checkClaude(claudeClient(env, opts), config.claude, [], models),
+    openai: (models) =>
+      checkOpenAi({
+        apiKey: (env.OPENAI_API_KEY ?? "").trim(),
+        settings: config.openai,
+        models: [...models.keys()],
+        ...fetcher,
+      }),
+    async gemini(models) {
+      const found: string[] = [];
+      for (const [id, setting] of models) {
+        const check = await checkGemini({
+          apiKey: (env.GEMINI_API_KEY ?? "").trim(),
+          settings: config.gemini,
+          model: { id, setting },
+          ...fetcher,
+        });
+        if (!check.ok) return check;
+        found.push(check.detail);
+      }
+      return { ok: true, detail: found.join(", ") };
+    },
+  };
+  return [...asked].map(([provider, { own, models }]) => ({
+    name: provider === config.ai ? `${provider} routes` : provider,
+    own,
+    check: () => checks[provider](models),
+  }));
 }
 
 /**
@@ -562,12 +645,21 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
       detail: `${ai.designer.model}, up to ${plural(rounds, "round")} of correction, ${Math.round(timeoutMs / 1000)} s a request`,
     };
   });
+  for (const other of otherProviders(settings, env, opts)) {
+    await look(other.name, async () => {
+      const { ok, detail } = await other.check();
+      if (ok) return { status: "ok", detail };
+      return other.own
+        ? { status: "fail", detail }
+        : { status: "warn", detail: `${detail}; nothing needs it while ${settings.aiName} answers` };
+    });
+  }
   await look("conversation", () => {
     const { enabled, rounds, memory } = settings.chat;
     if (!enabled) {
       return { status: "ok", detail: "off (RELSPOT_CHAT): messages are handled by their place alone" };
     }
-    const model = settings.ai === "gemini" ? settings.gemini.model : settings.claude.models.chat;
+    const model = aiRoutes(settings).chat?.model;
     return {
       status: "ok",
       detail: `on: ${model}, up to ${plural(rounds, "round")} a message, ${plural(memory, "earlier turn")} remembered`,

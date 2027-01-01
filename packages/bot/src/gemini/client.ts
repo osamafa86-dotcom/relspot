@@ -1,23 +1,9 @@
 import { z } from "zod";
-import { type AiCheck, ClaudeError, type ClaudePort, type StepResult } from "../claude/client.ts";
-import {
-  chatRequest,
-  designRequest,
-  editRequest,
-  type StepRequest,
-  textsRequest,
-  understandRequest,
-} from "../claude/prompts.ts";
-import {
-  chatSchema,
-  designSchema,
-  draftSchema,
-  editSchema,
-  textsSchema,
-  toDesignOutcome,
-  toEditOutcome,
-} from "../claude/schemas.ts";
-import type { BotConfig, ClaudeStep } from "../config.ts";
+import { type Ask, portOf } from "../ai/port.ts";
+import { MONTAGE_MS } from "../ai/steps.ts";
+import { type AiCheck, ClaudeError, type ClaudePort } from "../claude/client.ts";
+import type { StepRequest } from "../claude/prompts.ts";
+import type { AiStep, BotConfig } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
 import { post } from "./post.ts";
 
@@ -58,6 +44,7 @@ interface Reply {
 function toParts(content: StepRequest["content"]): Part[] {
   return content.map((block) => {
     if (block.type === "text") return { text: block.text };
+    if (block.type === "audio") return { inlineData: { mimeType: block.mime, data: block.base64 } };
     if (block.type === "image" && block.source.type === "base64") {
       return { inlineData: { mimeType: block.source.media_type, data: block.source.data } };
     }
@@ -143,38 +130,50 @@ export async function checkGemini(opts: {
  * for as JSON of the step's shape, and that answer is parsed here before anyone uses it.
  * The key travels in a header, never in the address, so it is in no error and no log.
  */
-export function createGemini(opts: {
+export function askGemini(opts: {
   apiKey: string;
   settings: BotConfig["gemini"];
   design: Pick<BotConfig["design"], "timeoutMs">;
   chat: Pick<BotConfig["chat"], "timeoutMs">;
+  /** The steps of a montage. Without it, five minutes each. */
+  montage?: Pick<BotConfig["montage"], "aiTimeoutMs">;
   fetch?: typeof fetch;
-}): ClaudePort {
+}): Ask {
   const { apiKey, settings } = opts;
   // Not node's fetch: it gives up after five minutes a request that was allowed more.
   const send = opts.fetch ?? post;
   /** The designer has a model and a time of its own. */
-  const modelOf = (step: ClaudeStep): string => (step === "design" ? settings.designModel : settings.model);
-  const settingOf = (step: ClaudeStep): string =>
-    step === "design" && settings.designModel !== settings.model
-      ? "RELSPOT_GEMINI_DESIGN_MODEL"
-      : "RELSPOT_GEMINI_MODEL";
+  const modelOf = (step: AiStep): string => (step === "design" ? settings.designModel : settings.model);
+  /** The setting a model comes from, for whoever has to change it. */
+  const settingOf = (step: AiStep, model: string): string =>
+    model !== modelOf(step)
+      ? "RELSPOT_AI_ROUTES, or the choice in /ai"
+      : step === "design" && settings.designModel !== settings.model
+        ? "RELSPOT_GEMINI_DESIGN_MODEL"
+        : "RELSPOT_GEMINI_MODEL";
+  const timeFor = (step: AiStep): number =>
+    step === "design"
+      ? opts.design.timeoutMs
+      : step === "chat"
+        ? opts.chat.timeoutMs
+        : step === "footage" || step === "story" || step === "recut" || step === "listen"
+          ? (opts.montage?.aiTimeoutMs ?? MONTAGE_MS)
+          : settings.timeoutMs;
 
   /** One request. A failure of the request itself is thrown; the reply is returned as it came. */
   async function ask(
-    step: ClaudeStep,
+    step: AiStep,
+    model: string,
     body: unknown,
     usage: StepUsage[],
     signal?: AbortSignal,
   ): Promise<Reply | undefined> {
     // The designer may take minutes; a conversation's answer is waited for by a person.
-    const time = AbortSignal.timeout(
-      step === "design" ? opts.design.timeoutMs : step === "chat" ? opts.chat.timeoutMs : settings.timeoutMs,
-    );
+    const time = AbortSignal.timeout(timeFor(step));
     let response: Response;
     try {
       response = await send(
-        `${settings.baseUrl}/v1beta/models/${encodeURIComponent(modelOf(step))}:generateContent`,
+        `${settings.baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
@@ -198,9 +197,16 @@ export function createGemini(opts: {
     if (status === 404) {
       throw new ClaudeError(
         "unavailable",
-        `Gemini has no model "${modelOf(step)}" for this key (${settingOf(step)}) (${step})`,
+        `Gemini has no model "${model}" for this key (${settingOf(step, model)}) (${step})`,
         usage,
       );
+    }
+    // Out of money is said as too many requests, and no waiting helps it.
+    if (
+      status === 429 &&
+      /credits? (are|is|have|has)? ?(depleted|exhausted|used up)|prepa(id|y)/i.test(reason)
+    ) {
+      throw new ClaudeError("credit", `Gemini has no credit left (${step})`, usage);
     }
     if (status === 408 || status === 429 || status >= 500) {
       throw new ClaudeError(
@@ -212,12 +218,9 @@ export function createGemini(opts: {
     throw new Error(`Gemini refused the request: ${status} ${state}: ${reason} (${step})`);
   }
 
-  async function run<T>(
-    step: ClaudeStep,
-    request: StepRequest,
-    schema: z.ZodType<T>,
-    signal?: AbortSignal,
-  ): Promise<StepResult<T>> {
+  return async (step, request, schema, given = {}) => {
+    const { signal } = given;
+    const model = given.model ?? modelOf(step);
     const { $schema: _, ...shape } = z.toJSONSchema(schema) as Record<string, unknown>;
     const body = {
       systemInstruction: { parts: [{ text: request.system }] },
@@ -234,15 +237,15 @@ export function createGemini(opts: {
           ])
         : signal;
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-      const reply = (await ask(step, body, usage, within)) ?? {};
+      const reply = (await ask(step, model, body, usage, within)) ?? {};
       const candidate = reply.candidates?.[0];
       const stopReason = candidate?.finishReason ?? reply.promptFeedback?.blockReason ?? "unknown";
       const used = reply.usageMetadata ?? {};
       const cached = used.cachedContentTokenCount ?? 0;
       usage.push({
         step,
-        model: modelOf(step),
-        servedModel: reply.modelVersion ?? modelOf(step),
+        model,
+        servedModel: reply.modelVersion ?? model,
         // Gemini counts what it read from a cache among the prompt's tokens, and its
         // thinking apart from the answer's.
         inputTokens: Math.max(0, (used.promptTokenCount ?? 0) - cached),
@@ -271,22 +274,7 @@ export function createGemini(opts: {
       }
     }
     throw new ClaudeError("bad_output", `Gemini did not return the structured output (${step})`, usage);
-  }
-
-  return {
-    understand: (input) => run("understand", understandRequest(input), draftSchema),
-    async edit(input) {
-      const { output, usage } = await run("edit", editRequest(input), editSchema);
-      return { output: toEditOutcome(output), usage };
-    },
-    async platformTexts(input) {
-      const { output, usage } = await run("texts", textsRequest(input), textsSchema);
-      return { output: output.texts, usage };
-    },
-    async design(input, signal) {
-      const { output, usage } = await run("design", designRequest(input), designSchema, signal);
-      return { output: toDesignOutcome(output), usage };
-    },
-    chat: (input) => run("chat", chatRequest(input), chatSchema),
   };
 }
+
+export const createGemini = (opts: Parameters<typeof askGemini>[0]): ClaudePort => portOf(askGemini(opts));

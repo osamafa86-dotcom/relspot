@@ -210,10 +210,13 @@ describe("what a conversation is told of a request", () => {
 describe("a refused key", () => {
   it("is told to the admins once", async () => {
     const t = await makeApp();
-    t.app.engine.keyRefused();
-    t.app.engine.keyRefused();
+    t.app.engine.askFailed(new ClaudeError("auth", "made up", []));
+    t.app.engine.askFailed(new ClaudeError("auth", "made up", []));
     await t.app.settled();
     const told = [t.admin, t.admin2].map((admin) => t.tg.to(admin.id).map((message) => message.text));
-    expect(told).toEqual([[M.adminClaudeAuth(t.config.aiName)], [M.adminClaudeAuth(t.config.aiName)]]);
+    expect(told).toEqual([
+      [M.adminProvider("auth", t.config.aiName)],
+      [M.adminProvider("auth", t.config.aiName)],
+    ]);
   });
 });

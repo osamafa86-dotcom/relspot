@@ -1,6 +1,5 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import Anthropic from "@anthropic-ai/sdk";
 import {
   BrandError,
   ConfigError,
@@ -9,12 +8,11 @@ import {
   loadRendererConfig,
   type RendererService,
 } from "@relspot/renderer";
+import { createAi } from "./ai/service.ts";
 import { type App, createApp } from "./app.ts";
 import { createS3Archive } from "./archive.ts";
-import { createClaude } from "./claude/client.ts";
 import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
-import { createGemini } from "./gemini/client.ts";
 import { createLogger, envSecrets } from "./log.ts";
 import { Store } from "./store/store.ts";
 import { localRendererEnv } from "./team-templates.ts";
@@ -53,27 +51,15 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     await renderer.close();
     throw error;
   }
+  const ai = createAi({ config, env, store });
   const voiceKey = (env.ELEVENLABS_API_KEY ?? "").trim();
   const app = createApp({
     config,
     store,
     log,
     clock: systemClock,
-    claude:
-      config.ai === "gemini"
-        ? createGemini({
-            apiKey: (env.GEMINI_API_KEY ?? "").trim(),
-            settings: config.gemini,
-            design: config.design,
-            chat: config.chat,
-          })
-        : // Claude's client finds its credential in the environment itself.
-          createClaude({
-            client: new Anthropic(),
-            settings: config.claude,
-            design: config.design,
-            chat: config.chat,
-          }),
+    claude: ai.port,
+    onFallback: ai.onFallback,
     renderer,
     ...(config.archive === undefined ? {} : { archive: createS3Archive(config.archive) }),
     // Without the service's key the bot tells whoever sends a voice message that voice is not set up.

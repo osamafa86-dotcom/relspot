@@ -12,7 +12,6 @@ import type {
   UnderstandInput,
 } from "../../src/claude/prompts.ts";
 import type { ChatAnswer, DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
-import type { ClaudeStep } from "../../src/config.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
 type Texts = { platform: string; text: string }[];
@@ -23,10 +22,12 @@ interface Steps {
   design: { input: DesignInput; output: DesignOutcome };
   chat: { input: ChatInput; output: ChatAnswer };
 }
-type Answer<S extends ClaudeStep> =
+/** The steps it answers. */
+type FakeStep = keyof Steps;
+type Answer<S extends FakeStep> =
   Steps[S]["output"] | ClaudeError | ((input: Steps[S]["input"]) => Steps[S]["output"]);
 
-export type ClaudeCall = { [S in ClaudeStep]: { step: S; input: Steps[S]["input"] } }[ClaudeStep];
+export type ClaudeCall = { [S in FakeStep]: { step: S; input: Steps[S]["input"] } }[FakeStep];
 
 /** Text the built-in templates accept, so that a test needs a script only where the answer matters. */
 const USUAL_FIELDS: Record<string, FieldEntry[]> = {
@@ -43,7 +44,7 @@ const USUAL_FIELDS: Record<string, FieldEntry[]> = {
   text: [{ key: "headline", value: "افتتاح الخط الجديد" }],
 };
 
-export const usageEntry = (step: ClaudeStep): StepUsage => ({
+export const usageEntry = (step: FakeStep): StepUsage => ({
   step,
   model: "claude-opus-5-6",
   servedModel: "claude-opus-5-6",
@@ -65,38 +66,38 @@ export class FakeClaude implements ClaudePort {
   readonly calls: ClaudeCall[] = [];
   /** The signal each designer request came with, call by call. */
   readonly designSignals: (AbortSignal | undefined)[] = [];
-  #script: { [S in ClaudeStep]: Answer<S>[] } = {
+  #script: { [S in FakeStep]: Answer<S>[] } = {
     understand: [],
     edit: [],
     texts: [],
     design: [],
     chat: [],
   };
-  #gates = new Map<ClaudeStep, Promise<void>>();
-  #waiting = new Map<ClaudeStep, number>();
-  #heldWaiters = new Map<ClaudeStep, (() => void)[]>();
+  #gates = new Map<FakeStep, Promise<void>>();
+  #waiting = new Map<FakeStep, number>();
+  #heldWaiters = new Map<FakeStep, (() => void)[]>();
   /** Gates for single messages of a conversation, by the words of the message. */
   #saidGates = new Map<string, { open: Promise<void>; reached(): void }>();
 
   /** Queues answers for a step: an output, a function of the input, or a ClaudeError to throw. */
-  reply<S extends ClaudeStep>(step: S, ...answers: Answer<S>[]): void {
+  reply<S extends FakeStep>(step: S, ...answers: Answer<S>[]): void {
     (this.#script[step] as Answer<S>[]).push(...answers);
   }
 
   /** The step's next call fails with this code. */
-  fail(step: ClaudeStep, code: ClaudeErrorCode): void {
+  fail(step: FakeStep, code: ClaudeErrorCode): void {
     (this.#script[step] as ClaudeError[]).push(
       new ClaudeError(code, `scripted failure: ${code}`, [usageEntry(step)]),
     );
   }
 
   /** What the step was given, call by call. */
-  inputs<S extends ClaudeStep>(step: S): Steps[S]["input"][] {
+  inputs<S extends FakeStep>(step: S): Steps[S]["input"][] {
     return this.calls.filter((call) => call.step === step).map((call) => call.input) as Steps[S]["input"][];
   }
 
   /** Calls to this step wait until the returned gate is released. */
-  hold(step: ClaudeStep): { release(): void } {
+  hold(step: FakeStep): { release(): void } {
     let open: () => void = () => {};
     this.#gates.set(
       step,
@@ -136,7 +137,7 @@ export class FakeClaude implements ClaudePort {
   }
 
   /** Resolves once a call to this step is waiting at its gate. */
-  held(step: ClaudeStep): Promise<void> {
+  held(step: FakeStep): Promise<void> {
     if ((this.#waiting.get(step) ?? 0) > 0) return Promise.resolve();
     return new Promise((resolve) => {
       this.#heldWaiters.set(step, [...(this.#heldWaiters.get(step) ?? []), resolve]);
@@ -191,7 +192,7 @@ export class FakeClaude implements ClaudePort {
     );
   }
 
-  async #answer<S extends ClaudeStep>(
+  async #answer<S extends FakeStep>(
     step: S,
     input: Steps[S]["input"],
     usual: () => Steps[S]["output"],

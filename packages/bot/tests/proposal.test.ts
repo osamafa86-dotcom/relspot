@@ -429,7 +429,7 @@ describe("when Claude cannot help", () => {
     ]);
     expect(told.join("\n")).not.toContain("Claude");
     expect(M.claudeRefused(1, "Gemini")).toContain("Gemini");
-    expect(t.tg.to(t.admin.id).map((m) => m.text)).toEqual([M.adminClaudeAuth("Gemini")]);
+    expect(t.tg.to(t.admin.id).map((m) => m.text)).toEqual([M.adminProvider("auth", "Gemini")]);
     expect(M.editRefused(1, "Gemini")).toContain("Gemini");
     expect(M.editRefused(1)).toContain("Claude");
   });
@@ -443,7 +443,7 @@ describe("when Claude cannot help", () => {
     await t.app.settled();
     expect(t.tg.to(t.editor.id).map((m) => m.text)).toEqual([M.claudeUnavailable(1), M.claudeUnavailable(2)]);
     for (const admin of [t.admin, t.admin2]) {
-      expect(t.tg.to(admin.id).map((m) => m.text)).toEqual([M.adminClaudeAuth()]);
+      expect(t.tg.to(admin.id).map((m) => m.text)).toEqual([M.adminProvider("auth", "Claude")]);
     }
 
     await t.tg.photo(t.editor, { file: photo, caption: "خبر ٣" });

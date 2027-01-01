@@ -2,8 +2,8 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { MediaKind } from "@relspot/core";
 import Database from "better-sqlite3";
+import type { AiProvider, AiStep } from "../ai/steps.ts";
 import type { ChatDone } from "../claude/prompts.ts";
-import type { ClaudeStep } from "../config.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
 import { type Place, seatOf, type Where } from "../places.ts";
@@ -23,6 +23,8 @@ export interface JobFailure {
   detail: string;
 }
 
+export type JobKind = "post" | "montage";
+
 export interface JobRow {
   /** The request number the editor sees. */
   id: number;
@@ -32,6 +34,8 @@ export interface JobRow {
   threadId: number;
   /** In a group, the message it began with: all that is said of it is a reply to that one. */
   replyTo: number | null;
+  /** `montage`: one video is cut from all its files. */
+  kind: JobKind;
   state: JobState;
   editorText: string;
   /** What Claude proposed, as stored JSON. Null until the request is understood. */
@@ -142,9 +146,9 @@ export interface TeamTemplateRow {
  */
 export type MessageRole = "receipt" | "question" | "still" | "preview" | "status" | "final";
 
-/** What one request to Claude used. Stored with the job it was made for. */
+/** What one request to a model used. Stored with the job it was made for. */
 export interface StepUsage {
-  step: ClaudeStep;
+  step: AiStep;
   /** The model asked for. */
   model: string;
   /** The model that answered: it differs when a fallback served the request. */
@@ -154,6 +158,23 @@ export interface StepUsage {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   stopReason: string;
+  /** Who answered, and what it cost in dollars: null when the model's price is not known. */
+  provider?: AiProvider;
+  costUsd?: number | null;
+}
+
+/** Requests to the models, added up by who answered them. */
+export interface SpentRow {
+  provider: AiProvider | null;
+  model: string;
+  servedModel: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** In dollars. Null when it was not kept. */
+  costUsd: number | null;
 }
 
 export interface Awaiting {
@@ -206,6 +227,7 @@ function toJob(row: Row): JobRow {
     chatId: row.chat_id as number,
     threadId: row.thread_id as number,
     replyTo: row.reply_to as number | null,
+    kind: row.kind as JobKind,
     state: row.state as JobState,
     editorText: row.editor_text as string,
     draft: parsed(row.draft),
@@ -855,7 +877,8 @@ export class Store {
     this.#db
       .prepare(
         `INSERT INTO claude_usage (job_id, at, step, model, served_model, input_tokens, output_tokens,
-           cache_read_tokens, cache_write_tokens, stop_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           cache_read_tokens, cache_write_tokens, stop_reason, provider, cost_usd)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         jobId,
@@ -868,7 +891,44 @@ export class Store {
         u.cacheReadTokens,
         u.cacheWriteTokens,
         u.stopReason,
+        u.provider ?? null,
+        u.costUsd ?? null,
       );
+  }
+
+  /**
+   * What the models were used for since this moment, for requests and in conversations,
+   * added up by who answered. Requests whose cost was not kept stand on lines of their own.
+   */
+  usageSince(at: number): SpentRow[] {
+    const rows = this.#db
+      .prepare(
+        `WITH used AS (
+           SELECT provider, model, served_model, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, cost_usd FROM claude_usage WHERE at >= @at
+           UNION ALL
+           SELECT u.value ->> 'provider', u.value ->> 'model', u.value ->> 'servedModel',
+             u.value ->> 'inputTokens', u.value ->> 'outputTokens', u.value ->> 'cacheReadTokens',
+             u.value ->> 'cacheWriteTokens', u.value ->> 'costUsd'
+           FROM chat_turns, json_each(chat_turns.usage) AS u WHERE chat_turns.at >= @at
+         )
+         SELECT provider, model, served_model, COUNT(*) AS requests, SUM(input_tokens) AS input_tokens,
+           SUM(output_tokens) AS output_tokens, SUM(cache_read_tokens) AS cache_read_tokens,
+           SUM(cache_write_tokens) AS cache_write_tokens, SUM(cost_usd) AS cost_usd
+         FROM used GROUP BY provider, model, served_model, cost_usd IS NULL`,
+      )
+      .all({ at }) as Row[];
+    return rows.map((row) => ({
+      provider: row.provider as AiProvider | null,
+      model: row.model as string,
+      servedModel: row.served_model as string,
+      requests: row.requests as number,
+      inputTokens: row.input_tokens as number,
+      outputTokens: row.output_tokens as number,
+      cacheReadTokens: row.cache_read_tokens as number,
+      cacheWriteTokens: row.cache_write_tokens as number,
+      costUsd: row.cost_usd as number | null,
+    }));
   }
 
   usageOf(jobId: number): StepUsage[] {
@@ -876,7 +936,7 @@ export class Store {
       .prepare("SELECT * FROM claude_usage WHERE job_id = ? ORDER BY id")
       .all(jobId) as Row[];
     return rows.map((row) => ({
-      step: row.step as ClaudeStep,
+      step: row.step as AiStep,
       model: row.model as string,
       servedModel: row.served_model as string,
       inputTokens: row.input_tokens as number,
@@ -884,6 +944,8 @@ export class Store {
       cacheReadTokens: row.cache_read_tokens as number,
       cacheWriteTokens: row.cache_write_tokens as number,
       stopReason: row.stop_reason as string,
+      ...(row.provider === null ? {} : { provider: row.provider as AiProvider }),
+      ...(row.cost_usd === null ? {} : { costUsd: row.cost_usd as number }),
     }));
   }
 

@@ -1,46 +1,33 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import type { z } from "zod";
-import { type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
+import { type Ask, portOf } from "../ai/port.ts";
+import { MONTAGE_MS } from "../ai/steps.ts";
+import { type AiStep, type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { StepUsage } from "../store/store.ts";
-import {
-  type ChatInput,
-  chatRequest,
-  type DesignInput,
-  designRequest,
-  type EditInput,
-  editRequest,
-  type StepRequest,
-  type TextsInput,
-  textsRequest,
-  type UnderstandInput,
-  understandRequest,
+import type {
+  ChatInput,
+  DesignInput,
+  EditInput,
+  StepRequest,
+  TextsInput,
+  UnderstandInput,
 } from "./prompts.ts";
-import {
-  type ChatAnswer,
-  chatSchema,
-  type DesignOutcome,
-  type Draft,
-  designSchema,
-  draftSchema,
-  type EditOutcome,
-  editSchema,
-  textsSchema,
-  toDesignOutcome,
-  toEditOutcome,
-} from "./schemas.ts";
+import type { ChatAnswer, DesignOutcome, Draft, EditOutcome } from "./schemas.ts";
 
 /**
  * refused: Claude declined the request. unavailable: the API could not be reached, was
- * overloaded or limited the rate. auth: the key is missing, wrong or not allowed.
+ * overloaded or limited the rate. auth: the key is missing, wrong or not allowed. credit:
+ * the key is good and there is no money left on it.
  * bad_output: the reply was not the structured output asked for.
  */
-export type ClaudeErrorCode = "refused" | "unavailable" | "auth" | "bad_output";
+export type ClaudeErrorCode = "refused" | "unavailable" | "auth" | "credit" | "bad_output";
 
 export class ClaudeError extends Error {
   code: ClaudeErrorCode;
   /** What the requests that did get a reply used. */
   usage: StepUsage[];
+  /** Whose failure it is, by the provider's name, when several may be asked. */
+  by?: string;
   constructor(code: ClaudeErrorCode, message: string, usage: StepUsage[], cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "ClaudeError";
@@ -86,8 +73,10 @@ export async function checkClaude(
   client: Pick<Anthropic, "models">,
   settings: BotConfig["claude"],
   steps: readonly ClaudeStep[] = CLAUDE_STEPS,
+  /** More models to ask about, each with the setting that names it. */
+  more: ReadonlyMap<string, string> = new Map(),
 ): Promise<AiCheck> {
-  const named = new Map<string, string[]>();
+  const named = new Map<string, string[]>([...more].map(([model, setting]) => [model, [setting]]));
   for (const step of steps) {
     const model = settings.models[step];
     named.set(model, [...(named.get(model) ?? []), `RELSPOT_MODEL_${step.toUpperCase()}`]);
@@ -121,13 +110,19 @@ export async function checkClaude(
 }
 
 const MAX_TOKENS = 16000;
+/** What a step of a montage may write, its thinking included. */
+const LONG_TOKENS = 32000;
 /** A reply that is not the output asked for is asked for once more. */
 const ATTEMPTS = 2;
 // The first lets another model answer when the one asked for declines. The second is what
 // the SDK's own parse() sends with a structured-output request.
 const BETAS = ["server-side-fallback-2026-07-01", "structured-outputs-2025-12-15"];
 
-function failure(error: unknown, step: ClaudeStep, usage: StepUsage[]): unknown {
+function failure(error: unknown, step: AiStep, usage: StepUsage[]): unknown {
+  // Said as a bad request, though nothing is wrong with the request.
+  if (error instanceof Anthropic.BadRequestError && /credit balance/i.test(error.message)) {
+    return new ClaudeError("credit", `Claude has no credit left (${step})`, usage, error);
+  }
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
     return new ClaudeError("auth", `Claude did not accept the API key (${step})`, usage, error);
   }
@@ -143,31 +138,47 @@ function failure(error: unknown, step: ClaudeStep, usage: StepUsage[]): unknown 
   return error;
 }
 
+/** A request's blocks as Claude takes them: it reads and sees, and does not hear. */
+function blocksOf(request: StepRequest): Anthropic.Beta.BetaContentBlockParam[] {
+  return request.content.map((block) => {
+    if (block.type === "audio") throw new Error("a sound cannot be sent to Claude");
+    return block;
+  });
+}
+
 /**
  * The Claude steps over the official SDK. Claude is given no tools: each step is one request
  * whose answer must take the step's shape, and that answer is parsed here before anyone uses it.
  */
-export function createClaude(opts: {
+export function askClaude(opts: {
   client: Pick<Anthropic, "beta">;
   settings: BotConfig["claude"];
   design: Pick<BotConfig["design"], "timeoutMs" | "maxTokens">;
   chat: Pick<BotConfig["chat"], "timeoutMs">;
-}): ClaudePort {
+  /** The steps of a montage. Without it, five minutes each. */
+  montage?: Pick<BotConfig["montage"], "aiTimeoutMs">;
+}): Ask {
   const { client, settings } = opts;
 
   // create() rather than parse(): parse() throws when a text block is not the output, and
   // the reply is lost with it — its stop reason, which tells a refusal from a broken answer,
   // and its usage. After a fallback the declined model's text precedes the answer, too.
   //
-  // The designer writes whole files and thinks long: its request is streamed, so that no
-  // connection sits silent for minutes, and is cut off when its own time is up.
-  async function run<T>(
-    step: ClaudeStep,
-    request: StepRequest,
-    schema: z.ZodType<T>,
-    long?: { timeoutMs: number; maxTokens: number; signal?: AbortSignal },
-  ): Promise<StepResult<T>> {
-    const model = settings.models[step];
+  // The designer writes whole files and thinks long, and so do the steps of a montage: such a
+  // request is streamed, so that no connection sits silent for minutes, and is cut off when
+  // its own time is up.
+  const longOf = (step: ClaudeStep): { timeoutMs: number; maxTokens: number } | undefined =>
+    step === "design"
+      ? opts.design
+      : step === "footage" || step === "story" || step === "recut"
+        ? { timeoutMs: opts.montage?.aiTimeoutMs ?? MONTAGE_MS, maxTokens: LONG_TOKENS }
+        : undefined;
+
+  return async (step, request, schema, given = {}) => {
+    if (step === "listen") throw new ClaudeError("unavailable", "Claude does not hear (listen)", []);
+    const long = longOf(step);
+    const model = given.model ?? settings.models[step];
+    const content = blocksOf(request);
     const format = zodOutputFormat(schema);
     const usage: StepUsage[] = [];
     // A person waits for a conversation's answer. Its time is one time for the whole step:
@@ -184,7 +195,7 @@ export function createClaude(opts: {
         system: [
           { type: "text" as const, text: request.system, cache_control: { type: "ephemeral" as const } },
         ],
-        messages: [{ role: "user" as const, content: request.content }],
+        messages: [{ role: "user" as const, content }],
       };
       try {
         message =
@@ -210,7 +221,7 @@ export function createClaude(opts: {
                     timeout: long.timeoutMs,
                     signal: AbortSignal.any([
                       AbortSignal.timeout(long.timeoutMs),
-                      ...(long.signal === undefined ? [] : [long.signal]),
+                      ...(given.signal === undefined ? [] : [given.signal]),
                     ]),
                   },
                 )
@@ -247,25 +258,7 @@ export function createClaude(opts: {
       }
     }
     throw new ClaudeError("bad_output", `Claude did not return the structured output (${step})`, usage);
-  }
-
-  return {
-    understand: (input) => run("understand", understandRequest(input), draftSchema),
-    async edit(input) {
-      const { output, usage } = await run("edit", editRequest(input), editSchema);
-      return { output: toEditOutcome(output), usage };
-    },
-    async platformTexts(input) {
-      const { output, usage } = await run("texts", textsRequest(input), textsSchema);
-      return { output: output.texts, usage };
-    },
-    async design(input, signal) {
-      const { output, usage } = await run("design", designRequest(input), designSchema, {
-        ...opts.design,
-        ...(signal === undefined ? {} : { signal }),
-      });
-      return { output: toDesignOutcome(output), usage };
-    },
-    chat: (input) => run("chat", chatRequest(input), chatSchema),
   };
 }
+
+export const createClaude = (opts: Parameters<typeof askClaude>[0]): ClaudePort => portOf(askClaude(opts));

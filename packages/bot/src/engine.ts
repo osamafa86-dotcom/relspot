@@ -18,6 +18,7 @@ import {
   type RenderProgress,
 } from "@relspot/renderer";
 import { type Api, GrammyError, HttpError, InlineKeyboard } from "grammy";
+import type { FallbackEvent } from "./ai/router.ts";
 import type { AppDeps } from "./app.ts";
 import { ArchiveError, archiveKeys } from "./archive.ts";
 import {
@@ -33,7 +34,7 @@ import {
   templateMenu,
   withNote,
 } from "./cards.ts";
-import { ClaudeError, type StepResult } from "./claude/client.ts";
+import { ClaudeError, type ClaudeErrorCode, type StepResult } from "./claude/client.ts";
 import type {
   DesignInput,
   EditInput,
@@ -69,7 +70,7 @@ import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "
 import { B, M } from "./messages.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
-import type { JobFailure, JobMediaRow, JobRow } from "./store/store.ts";
+import type { JobFailure, JobMediaRow, JobRow, StepUsage } from "./store/store.ts";
 import {
   checkTemplateName,
   cleanTemplateName,
@@ -226,6 +227,8 @@ const MESSAGE_LIMIT = 4096;
 /** Claude is shown this many of a preview's pictures, and the designer this many of its check's. */
 const PREVIEWS_SHOWN = 4;
 const MB = 1024 * 1024;
+/** That a provider cannot be reached is told to the admins again after this long. */
+const TELL_AGAIN_MS = 6 * 3_600_000;
 /** The key under which a round records that it said a clip was held under Telegram's limit. */
 const LIMITED_NOTE = "note:limited";
 /** While a job is here, its design can still be changed in words. */
@@ -356,7 +359,8 @@ export class JobEngine {
   /** Jobs whose texts are being written again on their own. */
   #rewriting = new Set<number>();
   /** The admins were told that Claude's key is refused, and it has not worked since. */
-  #authTold = false;
+  /** What the admins were told of the providers, and when: once for each trouble. */
+  #told = new Map<string, number>();
   /**
    * Jobs left unfinished: how often each was looked at, how often its work was done again,
    * and the wait for the next look while one runs.
@@ -552,9 +556,15 @@ export class JobEngine {
     };
   }
 
-  /** The provider refused the key outside a job's own work: the admins are told, once. */
-  keyRefused(): void {
-    this.#tellAdminsOfKey();
+  /** A request made outside a job's own work failed: what the admins have to see to, they are told. */
+  askFailed(error: ClaudeError): void {
+    if (error.code === "auth" || error.code === "credit") this.#tellOfProvider(error.code, error.by);
+  }
+
+  /** A provider is out of order and another does its work: the admins are told, once. */
+  stoodIn({ from, to, code }: FallbackEvent): void {
+    const { aiNames } = this.#deps.config;
+    this.#tellOfProvider(code, aiNames[from.provider], aiNames[to.provider]);
   }
 
   /**
@@ -1845,28 +1855,43 @@ export class JobEngine {
     try {
       const { output, usage } = await request();
       for (const entry of usage) store.addUsage(jobId, entry, clock.now());
-      this.#authTold = false;
+      this.#answered(usage);
       return output;
     } catch (error) {
       if (error instanceof ClaudeError) {
         for (const entry of error.usage) store.addUsage(jobId, entry, clock.now());
-        if (error.code === "auth") this.#tellAdminsOfKey();
+        this.askFailed(error);
       }
       throw error;
     }
   }
 
-  /** Once, however many jobs run into it; again only after the key has worked in between. */
-  #tellAdminsOfKey(): void {
-    if (this.#authTold) return;
-    this.#authTold = true;
-    const { api, config, log, track } = this.#deps;
+  /** Whoever answered is in order again: of its key and its credit, the admins may be told anew. */
+  #answered(usage: StepUsage[]): void {
+    const { aiName, aiNames } = this.#deps.config;
+    for (const { provider } of usage.slice(-1)) {
+      const name = provider === undefined ? aiName : aiNames[provider];
+      this.#told.delete(`auth ${name}`);
+      this.#told.delete(`credit ${name}`);
+    }
+  }
+
+  /**
+   * Once, however many requests run into it; of a key or a credit again only after it has
+   * worked in between, and that a provider cannot be reached at most every few hours.
+   */
+  #tellOfProvider(code: ClaudeErrorCode, by?: string, instead?: string): void {
+    const { api, config, log, track, clock } = this.#deps;
+    const name = by ?? config.aiName;
+    const told = this.#told.get(`${code} ${name}`);
+    if (told !== undefined && (code !== "unavailable" || clock.now() - told < TELL_AGAIN_MS)) return;
+    this.#told.set(`${code} ${name}`, clock.now());
     for (const adminId of config.adminIds) {
       track(
         api
-          .sendMessage(adminId, M.adminClaudeAuth(config.aiName))
+          .sendMessage(adminId, M.adminProvider(code, name, instead))
           .catch((error: unknown) =>
-            log.warn("an admin could not be told of the refused key", { adminId, error }),
+            log.warn("an admin could not be told of a provider that is out of order", { adminId, error }),
           ),
       );
     }
@@ -1905,10 +1930,10 @@ export class JobEngine {
     } else if (error instanceof ClaudeError) {
       code = error.code;
       if (error.code === "refused") {
-        text = M.claudeRefused(job.id, this.#deps.config.aiName);
+        text = M.claudeRefused(job.id, error.by ?? this.#deps.config.aiName);
         retry = false;
       } else if (error.code !== "bad_output") {
-        text = M.claudeUnavailable(job.id, this.#deps.config.aiName);
+        text = M.claudeUnavailable(job.id, error.by ?? this.#deps.config.aiName);
       }
     }
     this.#deps.log.error("a job failed", { jobId: job.id, stage, code, error });
@@ -2464,12 +2489,13 @@ export class JobEngine {
     } catch (error) {
       // An edit that cannot be made leaves the design as it was: the job does not fail over it.
       const code = error instanceof ClaudeError ? error.code : "internal";
+      const by = (error instanceof ClaudeError ? error.by : undefined) ?? this.#deps.config.aiName;
       log.error("an edit failed", { jobId, origin: notes.origin, code, error });
       const text =
         code === "refused"
-          ? M.editRefused(jobId, this.#deps.config.aiName)
-          : code === "unavailable" || code === "auth"
-            ? M.claudeUnavailable(jobId, this.#deps.config.aiName)
+          ? M.editRefused(jobId, by)
+          : code === "unavailable" || code === "auth" || code === "credit"
+            ? M.claudeUnavailable(jobId, by)
             : M.failed.edit(jobId);
       revision = { kind: "note", text };
     }
@@ -2661,12 +2687,13 @@ export class JobEngine {
       } else {
         // A design that cannot be made leaves the job as it was: the job does not fail over it.
         const code = error instanceof ClaudeError ? error.code : "internal";
+        const by = (error instanceof ClaudeError ? error.by : undefined) ?? config.aiName;
         log.error("a design failed", { jobId, origin: notes.origin, code, error });
         const text =
           code === "refused"
-            ? M.editRefused(jobId, config.aiName)
-            : code === "unavailable" || code === "auth"
-              ? M.claudeUnavailable(jobId, config.aiName)
+            ? M.editRefused(jobId, by)
+            : code === "unavailable" || code === "auth" || code === "credit"
+              ? M.claudeUnavailable(jobId, by)
               : M.designFailed(jobId, notes.design?.kind ?? "change");
         ending = { kind: "note", text };
       }

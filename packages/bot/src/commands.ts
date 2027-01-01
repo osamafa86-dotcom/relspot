@@ -22,12 +22,13 @@ export const GROUP_COMMANDS: { command: string; description: string }[] = [
   ),
   { command: "link", description: M.commands.link },
 ];
-/** What the admins are offered: the editors' commands, /groups, /users and /deltemplate. */
+/** What the admins are offered: the editors' commands, /groups, /users, /deltemplate and /ai. */
 export const ADMIN_COMMANDS: { command: string; description: string }[] = [
   ...COMMANDS,
   { command: "groups", description: M.commands.groups },
   { command: "users", description: M.commands.users },
   { command: "deltemplate", description: M.commands.deltemplate },
+  { command: "ai", description: M.commands.ai },
 ];
 
 /** A job in one of these is under way. */
