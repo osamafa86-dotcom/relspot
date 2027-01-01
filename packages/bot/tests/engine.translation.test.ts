@@ -659,10 +659,12 @@ describe("a clip with what is said in it under it", () => {
       });
     }
     t.claude.reply("listen", heard(["الأول هنا"]), heard(["الثاني هنا"]));
+    // A montage of them is told first, and the wish holds for that as well. In English too it is a request of its own.
+    t.claude.reply("wish", { ...SUBTITLED, languages: ["tr", "en"] });
     t.clock.advance(t.config.albumWaitMs);
     await t.app.settled();
-    t.claude.reply("wish", SUBTITLED);
     await apart(t);
+    expect(draftOf(t, 2)).toMatchObject({ subtitles: [{ language: "en" }, { language: "en" }] });
     // What was heard for a montage of them is not listened to again.
     expect(t.claude.inputs("listen")).toHaveLength(2);
     expect(draftOf(t).subtitles?.map(({ mediaId }) => mediaId)).toEqual(["m1", "m2"]);

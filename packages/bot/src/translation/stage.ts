@@ -1,4 +1,4 @@
-import type { MediaItem, SubtitleLook, TemplateManifest } from "@relspot/core";
+import { type Cut, cutSec, type MediaItem, type SubtitleLook, type TemplateManifest } from "@relspot/core";
 import { aiRoutes } from "../ai/routes.ts";
 import { presetOf } from "../ai/service.ts";
 import type { AppDeps } from "../app.ts";
@@ -12,14 +12,15 @@ import type { Footage } from "../montage/stage.ts";
 import { Stop } from "../stop.ts";
 import type { JobRow, TermRow } from "../store/store.ts";
 import { lineProblems, problemInWords, writtenIn } from "./checks.ts";
-import { MISSING, spokenOf } from "./cues.ts";
+import { type Line, MISSING, numbered, type Spoken, spokenOf } from "./cues.ts";
+import { linesInCut, spokenInCut } from "./cut.ts";
 import { unfitTerm } from "./glossary.ts";
 import { changedLines, isInWords, type LineChange, linesSaid, numberedLines } from "./lines.ts";
 import type { LearnInput, WishMaterial } from "./prompts.ts";
 import type { ClipLines, KeptTranslation } from "./schemas.ts";
 import { termsIn, termUsed } from "./terms.ts";
 import { Translator, type Unsettled } from "./translator.ts";
-import { type Unit, unitsOf, withUnits } from "./units.ts";
+import { textsOf, type Unit, unitsOf, withUnits } from "./units.ts";
 import { type Asked, wishIn } from "./wish.ts";
 
 export type TranslationDeps = Pick<
@@ -36,6 +37,14 @@ type Asks = <T>(request: () => Promise<StepResult<T>>) => Promise<T>;
 interface Run {
   signal?: AbortSignal | undefined;
   onStep?(at: SubtitleStep): void;
+}
+
+/** What the lines under a clip are made for. */
+interface LinesRun extends Run {
+  /** The language they are to be in. */
+  to: string;
+  look: SubtitleLook;
+  about: About;
 }
 
 /** What a translation goes by, beside the texts themselves. */
@@ -64,6 +73,12 @@ export type Corrected =
 export interface TightUnit {
   id: string;
   ratio: number | undefined;
+}
+
+/** What a person is told of lines that never came. */
+function missing(lines: readonly Line[]): string[] {
+  const gaps = lines.filter(({ text }) => text === MISSING).length;
+  return gaps === 0 ? [] : [M.linesMissing(gaps)];
 }
 
 /** A little less than what fits by the letter: letters are not all as wide. */
@@ -207,13 +222,11 @@ export class TranslationStage {
     return kept?.log.files.filter(({ said = [] }) => said.length > 0) ?? [];
   }
 
-  /** Gives a request with the same files what was heard in them. */
+  /** Gives a request with the same files what was heard in them, if only as a montage that became this. */
   share(from: number, to: number): void {
     const { store, clock } = this.#deps;
-    const kept = store.footage(from);
-    if ((kept?.log as Footage | undefined)?.read === "heard") {
-      store.setFootage(to, { log: kept?.log }, clock.now());
-    }
+    const kept = store.footage(from)?.log as Footage | undefined;
+    if (kept !== undefined && kept.read !== "scouted") store.setFootage(to, { log: kept }, clock.now());
   }
 
   /** What is said in the clips, for whoever writes the texts on them. */
@@ -235,52 +248,124 @@ export class TranslationStage {
   }
 
   /** The lines under each of the clips in which somebody speaks. */
-  async lines(
+  async lines(job: JobRow, clips: readonly LogFile[], run: LinesRun): Promise<ClipLines[]> {
+    const { to } = run;
+    const made = await this.#lines(
+      job,
+      clips.map((clip) => ({ from: this.spokenLanguage(clip), spoken: spokenOf(clip.said ?? []) })),
+      run,
+    );
+    return clips.map((clip, index): ClipLines => {
+      const from = this.spokenLanguage(clip);
+      const { lines = [], doubts = [], reviewed = true } = made[index] ?? {};
+      return {
+        mediaId: clip.id,
+        from,
+        language: sameLanguage(from, to) ? from : to,
+        sec: clip.durationSec,
+        lines,
+        doubts: [...missing(lines), ...doubts],
+        reviewed,
+      };
+    });
+  }
+
+  /** The language most of what is heard in a montage is spoken in. Undefined: nobody speaks in it. */
+  spokenInMost(cut: Cut, files: readonly LogFile[]): string | undefined {
+    const count = new Map<string, number>();
+    for (const { words } of spokenInCut(cut, files)) {
+      const file = files.find(({ id }) => id === words[0]?.of?.mediaId);
+      const language = file === undefined ? "en" : this.spokenLanguage(file);
+      count.set(language, (count.get(language) ?? 0) + words.length);
+    }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  }
+
+  /**
+   * The lines under a finished montage, at its own times. `before` are those it had before it
+   * was cut anew: whatever is still heard of them stays as it is, and only the rest is asked
+   * for. Undefined: nobody speaks in it.
+   */
+  async cutLines(
     job: JobRow,
-    clips: readonly LogFile[],
-    { to, look, about, signal, onStep }: Run & { to: string; look: SubtitleLook; about: About },
-  ): Promise<ClipLines[]> {
+    cut: Cut,
+    files: readonly LogFile[],
+    { before: was, ...run }: LinesRun & { before?: ClipLines | undefined },
+  ): Promise<ClipLines | undefined> {
+    const { to } = run;
+    const before = was !== undefined && sameLanguage(was.language, to) ? was : undefined;
+    const { kept, rest } = linesInCut(cut, files, before);
+    if (kept.length + rest.length === 0) return undefined;
+    const spokenIn = new Map(files.map((file) => [file.id, this.spokenLanguage(file)]));
+    const languages = new Map<string, Spoken[]>();
+    for (const sentence of rest) {
+      const from = spokenIn.get(sentence.words[0]?.of?.mediaId ?? "") ?? "en";
+      languages.set(from, [...(languages.get(from) ?? []), sentence]);
+    }
+    const made = await this.#lines(
+      job,
+      [...languages].map(([from, spoken]) => ({ from, spoken: numbered(spoken) })),
+      run,
+    );
+    const lines = [...kept, ...made.flatMap((part) => part.lines)].sort((a, b) => a.fromSec - b.fromSec);
+    const from = this.spokenInMost(cut, files) ?? "en";
+    const stale = missing(before?.lines ?? []);
+    return {
+      mediaId: cut.id,
+      from,
+      language: sameLanguage(from, to) ? from : to,
+      sec: cutSec(cut),
+      lines,
+      ...(before?.dropped === undefined ? {} : { dropped: before.dropped }),
+      doubts: [
+        ...new Set([
+          ...missing(lines),
+          ...(kept.length === 0 ? [] : (before?.doubts ?? []).filter((doubt) => !stale.includes(doubt))),
+          ...made.flatMap(({ doubts }) => doubts),
+        ]),
+      ],
+      reviewed: (kept.length === 0 || (before?.reviewed ?? true)) && made.every(({ reviewed }) => reviewed),
+    };
+  }
+
+  /** What is said, as lines: each of these by itself, all at the same time. */
+  #lines(
+    job: JobRow,
+    all: readonly { from: string; spoken: readonly Spoken[] }[],
+    { to, look, about, signal, onStep }: LinesRun,
+  ): Promise<{ lines: Line[]; doubts: string[]; reviewed: boolean }[]> {
     const translator = this.#translator(job.id);
-    const parts = new Map(clips.map(({ id }) => [id, { done: 0, total: 1 }]));
+    const parts = all.map(() => ({ done: 0, total: 1 }));
     const tell = (): void => {
-      const all = [...parts.values()];
-      const sum = (of: (part: { done: number; total: number }) => number): number =>
-        all.reduce((total, part) => total + of(part), 0);
-      onStep?.({ step: "translating", done: sum(({ done }) => done), total: sum(({ total }) => total) });
+      const sum = (of: "done" | "total"): number => parts.reduce((total, part) => total + part[of], 0);
+      if (parts.length > 0) onStep?.({ step: "translating", done: sum("done"), total: sum("total") });
     };
     tell();
     return Promise.all(
-      clips.map(async (clip): Promise<ClipLines> => {
-        const from = this.spokenLanguage(clip);
-        const made = await translator.speech({
+      all.map(async ({ from, spoken }, index) => {
+        const { lines, doubts, problems, reviewed } = await translator.speech({
           from,
           to: sameLanguage(from, to) ? from : to,
           look,
-          spoken: spokenOf(clip.said ?? []),
+          spoken,
           terms: this.#terms(to),
           ...(about.context === undefined ? {} : { context: about.context }),
           ...(about.outlet === undefined ? {} : { outlet: about.outlet }),
           ...(signal === undefined ? {} : { signal }),
           onProgress: (done, total) => {
-            parts.set(clip.id, { done, total });
+            parts[index] = { done, total };
             tell();
           },
         });
-        const gaps = made.lines.filter(({ text }) => text === MISSING).length;
         return {
-          mediaId: clip.id,
-          from,
-          language: sameLanguage(from, to) ? from : to,
-          sec: clip.durationSec,
-          lines: made.lines,
+          lines,
           doubts: [
-            ...(gaps === 0 ? [] : [M.linesMissing(gaps)]),
-            ...made.doubts,
-            ...made.problems.flatMap(({ no, problem }) =>
-              problem.code === "empty" ? [] : [M.translationDoubt(made.lines[no - 1]?.source ?? "", problem)],
+            ...doubts,
+            ...problems.flatMap(({ no, problem }) =>
+              problem.code === "empty" ? [] : [M.translationDoubt(lines[no - 1]?.source ?? "", problem)],
             ),
           ],
-          reviewed: made.reviewed,
+          reviewed,
         };
       }),
     );
@@ -323,6 +408,14 @@ export class TranslationStage {
         source[id] = was;
         texts.set(id, now);
         first[id] = old?.first[id] ?? now;
+        continue;
+      }
+      // The same words from another place: a scene has another number once the video is cut anew.
+      const same = known.get(text.trim());
+      if (same !== undefined && (maxChars === undefined || [...same.text].length <= maxChars)) {
+        source[id] = text;
+        texts.set(id, same.text);
+        if (same.first !== undefined) first[id] = same.first;
       } else if (before !== undefined && this.#inTarget(text, { from, to, was, now })) {
         // Written by the editor themselves, or an edit of the translation's own words.
         source[id] = was ?? text;
@@ -330,11 +423,7 @@ export class TranslationStage {
         if (old?.first[id] !== undefined) first[id] = old.first[id];
       } else {
         source[id] = text;
-        const same = known.get(text.trim());
-        if (same !== undefined && (maxChars === undefined || [...same.text].length <= maxChars)) {
-          texts.set(id, same.text);
-          if (same.first !== undefined) first[id] = same.first;
-        } else anew.add(unit);
+        anew.add(unit);
       }
     }
     // Two fields that are read as one sentence are one translation.
@@ -368,14 +457,13 @@ export class TranslationStage {
 
   /** The texts of a translated draft by their units, as they stand. */
   #textsOf(draft: Draft): Map<string, string> {
-    const ids = Object.keys(draft.translation?.source ?? {});
-    const fields = new Map<string, string>([
-      ...draft.fields.map(({ key, value }) => [`field:${key}`, value] as const),
-      ...draft.slideFields.flatMap(({ mediaId, fields: own }) =>
-        own.map(({ key, value }) => [`slide:${mediaId}:${key}`, value] as const),
-      ),
-    ]);
-    return new Map(ids.flatMap((id) => (fields.has(id) ? [[id, fields.get(id) as string] as const] : [])));
+    const texts = textsOf(draft);
+    return new Map(
+      Object.keys(draft.translation?.source ?? {}).flatMap((id) => {
+        const text = texts.get(id);
+        return text === undefined ? [] : [[id, text] as const];
+      }),
+    );
   }
 
   /** Whether an edited text is in the language of the translation, and not in the original's. */

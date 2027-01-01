@@ -53,9 +53,9 @@ export function changedLines(
 ): ClipLines[] {
   const wanted = new Map(changes.map((change) => [change.no, change]));
   let no = 0;
-  return clips.map((clip) => ({
-    ...clip,
-    lines: clip.lines.flatMap((line): KeptLine[] => {
+  return clips.map((clip): ClipLines => {
+    const dropped = [...(clip.dropped ?? [])];
+    const lines = clip.lines.flatMap((line): KeptLine[] => {
       const parts = inLook([line], look).map((part) => {
         no += 1;
         return { part, change: wanted.get(no) };
@@ -65,7 +65,10 @@ export function changedLines(
         const kept: KeptLine = { ...part, ...(line.was === undefined ? {} : { was: line.was }) };
         if (change === undefined) return [kept];
         const text = change.text.replace(/\s+/g, " ").trim();
-        if (text === "") return [];
+        if (text === "") {
+          if (part.of !== undefined) dropped.push(part.of);
+          return [];
+        }
         if (text === part.text) return [kept];
         const { key: _, ...rest } = kept;
         const key = change.key?.trim() ?? "";
@@ -78,8 +81,9 @@ export function changedLines(
           },
         ];
       });
-    }),
-  }));
+    });
+    return { ...clip, lines, ...(dropped.length === 0 ? {} : { dropped }) };
+  });
 }
 
 /** The number of the line a cue of this clip shows. Undefined: there is no such cue. */

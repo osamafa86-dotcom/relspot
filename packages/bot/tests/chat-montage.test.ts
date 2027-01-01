@@ -90,7 +90,7 @@ describe("what the state says of a montage", () => {
     const t = await offeredStories({ env: ONE_SIZE });
     const { montage, can, state: where } = request(t);
     expect(where).toContain("stories");
-    expect(can).toEqual(["story", "edit", "apart", "cancel"]);
+    expect(can).toEqual(["story", "edit", "apart", "subtitles", "cancel"]);
     expect(montage?.stories).toMatchObject([{ no: 1 }, { no: 2 }]);
     expect(montage?.stories[0]).toMatchObject({
       title: expect.stringMatching(/./),
@@ -104,7 +104,10 @@ describe("what the state says of a montage", () => {
   it("names the story its video is made from and its scenes, each with its time, its shot and its text", async () => {
     const t = await previewedMontage({ env: ONE_SIZE });
     const { montage, can } = request(t);
-    expect(can).toEqual(["approve", "edit", "template", "style", "stories", "story", "cancel"]);
+    expect(can).toEqual([
+      ...["approve", "edit", "template", "style", "stories", "story"],
+      ...["languages", "subtitles", "cancel"],
+    ]);
     expect(montage?.story).toBe(1);
     expect(montage?.scenes?.map((scene) => [scene.no, scene.shot])).toEqual([
       [1, 1],

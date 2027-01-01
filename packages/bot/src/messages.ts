@@ -570,12 +570,13 @@ export const M = {
   },
   /**
    * What a montage's preview shows, scene by scene, by the numbers a change can name them by.
-   * `words`: how much of what is seen and written in each is told, in characters.
+   * `words`: how much of what is seen and written in each is told, in characters. `source`:
+   * what its text was translated from.
    */
   scenes: (
     title: string,
     seconds: number,
-    scenes: { no: number; atSec: number; shot: number; seen?: string; text?: string }[],
+    scenes: { no: number; atSec: number; shot: number; seen?: string; text?: string; source?: string }[],
     words = 70,
   ): string =>
     [
@@ -586,7 +587,11 @@ export const M = {
           playerTime(scene.atSec),
           `لقطة ${scene.shot}`,
           ...(scene.seen === undefined || words === 0 ? [] : [short(scene.seen, words)]),
-          ...(scene.text === undefined || words === 0 ? [] : [`«${short(scene.text, Math.min(60, words))}»`]),
+          ...(words === 0
+            ? []
+            : [scene.source, scene.text].flatMap((text) =>
+                text === undefined ? [] : [`«${short(text, Math.min(60, words))}»`],
+              )),
         ].join(" · "),
       ),
     ].join("\n"),
@@ -604,6 +609,18 @@ export const M = {
   /** To a clip that came with nothing but the wish for subtitles. */
   noSpeech: (jobId: number): string =>
     `الطلب #${jobId}: لا أسمع كلاماً في المقطع لأكتبه سبتايتل. أرسله مع نص الخبر لأصمّمه.`,
+  /** Under the stories of a montage: what becomes of the one that is chosen. */
+  storiesBecome: ({ languages = [], subtitles }: { languages?: string[]; subtitles: boolean }): string => {
+    const names = languages.map(languageName).join(" و");
+    if (names === "") return "سيُكتب على القصة التي تختارها سبتايتل لما يُقال فيها.";
+    return `القصة التي تختارها تُترجم إلى ${names}${subtitles ? "، ومعها سبتايتل لما يُقال فيها" : ""}.`;
+  },
+  storyWorking: (jobId: number, story: number): string => `المونتاج #${jobId} · أجهّز القصة ${story}…`,
+  noSpeechInMaterial: (jobId: number): string =>
+    `المونتاج #${jobId}: لا أسمع كلاماً في المادة، فأجهّزه بلا سبتايتل.`,
+  noSpeechInVideo: "لا أحد يتكلم في المشاهد التي بقيت في الفيديو، فهو بلا سبتايتل.",
+  unheardInVideo: (names: string[]): string =>
+    `لم يُكتب ما يُقال في: ${nameList(names)}. لا سبتايتل على كلامها.`,
   noSpeechGoesOn: "لا أسمع كلاماً في المقطع، فجهّزته بلا سبتايتل.",
   noEars: (jobId: number): string =>
     `الطلب #${jobId}: كتابة الكلام المنطوق غير مفعّلة على السيرفر. تحتاج مفتاح Gemini أو ElevenLabs، وإضافته عند المسؤول.`,

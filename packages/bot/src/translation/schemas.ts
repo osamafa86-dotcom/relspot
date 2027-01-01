@@ -127,6 +127,9 @@ export type RawLearned = z.output<typeof learnedSchema>;
 
 // ----- as a draft keeps them
 
+/** Where in a file the words of a line are. */
+const origin = z.strictObject({ mediaId: z.string(), fromSec: z.number(), toSec: z.number() });
+
 const keptLine = z.strictObject({
   fromSec: z.number(),
   toSec: z.number(),
@@ -136,6 +139,8 @@ const keptLine = z.strictObject({
   speaker: z.string().optional(),
   /** What the translator wrote there, where a person wrote something else. */
   was: z.string().optional(),
+  /** Of the lines of a montage: by this they find their words again when it is cut anew. */
+  of: origin.optional(),
 });
 export type KeptLine = z.output<typeof keptLine>;
 
@@ -149,6 +154,8 @@ export const clipLinesSchema = z.strictObject({
   /** How long the clip lasts. */
   sec: z.number(),
   lines: z.array(keptLine),
+  /** Of a montage: what had a line that a person took out. It gets none when it is cut anew. */
+  dropped: z.array(origin).optional(),
   /** What a person should check, in the words they read. */
   doubts: z.array(z.string()),
   reviewed: z.boolean(),

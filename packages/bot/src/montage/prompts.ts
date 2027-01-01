@@ -4,12 +4,14 @@ import {
   asideOf,
   catalogue,
   image,
+  languageIn,
   outletRules,
   type Picture,
   RULES,
   refused,
   type StepRequest,
   sealed,
+  translatedLater,
 } from "../claude/prompts.ts";
 import type { RawStory } from "./schemas.ts";
 
@@ -36,6 +38,8 @@ export interface StoryRules {
   pinnedTemplateId?: string;
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
+  /** What is said in the video is written under it. */
+  subtitled?: boolean;
 }
 
 export interface StoryInput extends StoryRules {
@@ -47,6 +51,8 @@ export interface StoryInput extends StoryRules {
   exchange?: { question: string; answer: string };
   /** What the editor wrote when they were asked which outlet it is for, where they said more than its name. */
   aside?: string;
+  /** The program has the texts of the chosen story translated into this language. */
+  translatedTo?: string;
   problems?: string[];
 }
 
@@ -60,6 +66,12 @@ export interface RecutInput extends StoryRules {
   timeline: string;
   /** Stills of the preview the editor saw. */
   previews: Picture[];
+  /** What a translator made of the texts of the present video. `scene`: its place, from one. */
+  translated?: {
+    language: string;
+    fields: RawStory["fields"];
+    scenes: { scene: number; text: string; detail?: string }[];
+  };
   instruction: string;
   problems?: string[];
 }
@@ -189,6 +201,20 @@ const limits = (input: StoryRules): string =>
       : [`The template is "${input.pinnedTemplateId}". Use it, unless the editor asks for another one.`]),
   ].join("\n");
 
+/** Said where what people say stands under the video. */
+const subtitles = (subtitled: boolean | undefined): string[] =>
+  subtitled === true
+    ? [
+        'What is said in the video stands under it as subtitles, which the program writes and draws. They are no part of a story: put no caption of what is being said into the text of a scene, and do nothing about the words that ask for subtitles. Only what is heard in full gets them: a scene whose words matter has `sound` "full".',
+      ]
+    : [];
+
+/** The texts of a video as people see them, and what to give back for each. */
+function inTranslation({ language, fields, scenes }: NonNullable<RecutInput["translated"]>): string {
+  const name = languageIn(language);
+  return `The texts of the video above are in the language they were written in, which the editor reads. In the video they stand in ${name}, as a translator wrote them:\n${sealed("translation", JSON.stringify({ fields, scenes }, null, 2))}\nGive every text back in the language it was written in. One that comes back as it was keeps its translation; one you change, and one that is new, is translated after you. There is one exception: when the editor gives the ${name} words themselves, or asks for another wording of the ${name}, give that one text back in ${name}, whole, as it is to stand in the video. \`language\` stays as it is.`;
+}
+
 /** What is said in a stretch of a sound. */
 export const listenRequest = (input: ListenInput): StepRequest => ({
   system: `${RULES}\n\n${LISTEN_TASK}`,
@@ -228,6 +254,8 @@ export const storyRequest = (input: StoryInput): StepRequest => ({
             ]
           : []),
         ...asideOf(input.aside),
+        ...translatedLater(input.translatedTo),
+        ...subtitles(input.subtitled),
         ...refused(input.problems, "your previous stories"),
         ...material(input),
       ].join("\n\n"),
@@ -246,6 +274,8 @@ export const recutRequest = (input: RecutInput): StepRequest => ({
         input.previews.length > 0 ? "Above: pictures of the preview the editor saw." : "",
         shotLog(input.material),
         `## The video as it is\n\n${JSON.stringify(input.current, null, 2)}\n\n${input.timeline}`,
+        ...(input.translated === undefined ? [] : [inTranslation(input.translated)]),
+        ...subtitles(input.subtitled),
         limits(input),
         ...outletRules(input.outlet),
         ...refused(input.problems, "your previous answer"),

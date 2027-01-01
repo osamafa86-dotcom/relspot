@@ -28,8 +28,6 @@ export interface CutRules {
   maxSec?: number;
   /** The length the editor asked for; 0 or nothing when they named none. */
   askedSec?: number;
-  /** What is written in, where that is not the language of the story. */
-  language?: string | null;
   /** Everything the team wrote: the request's text, and what was asked for since. */
   editorText: string;
 }
@@ -430,7 +428,6 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   };
   const built = buildJobSpec(draft, standIns(log), rules.catalog, {
     sizes: rules.defaultSizes,
-    language: rules.language ?? null,
   });
   if (!built.ok) return { ok: false, problems: [...problems, ...built.problems] };
   const made = storyOf(story, cut, log, fields);

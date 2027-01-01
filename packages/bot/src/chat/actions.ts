@@ -20,7 +20,7 @@ import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
 import { askDeleteTemplate } from "../template-actions.ts";
 import { proposeTerm, sendTerms, TERM_MAX, termSaid, unfitTerm } from "../translation/glossary.ts";
 import { languageOf, sameLanguage } from "../translation/stage.ts";
-import { languageTag } from "../translation/wish.ts";
+import { languageTag, speaksOfLanguages } from "../translation/wish.ts";
 import { pieces } from "./pieces.ts";
 import { groupTitle, phraseOf } from "./state.ts";
 
@@ -438,6 +438,12 @@ async function carryOut(
     case "montage": {
       const outlets = outletsNamed();
       if (!Array.isArray(outlets)) return outlets;
+      if (action.languages.length > 0 && !speaksOfLanguages(text)) {
+        return no(
+          "Nothing was opened. The program reads the language a montage is wanted in from `text`: put it there in the person's own words, and leave `languages` empty.",
+          null,
+        );
+      }
       const opened = await ops.openMontage(where, {
         ...(text === "" ? {} : { words: text }),
         ...(inGroup && turn.messageId !== undefined ? { messageId: turn.messageId } : {}),
@@ -877,7 +883,7 @@ async function carryOut(
         default:
           return no(
             job.kind === "montage"
-              ? `Montage #${job.id} cannot be made in another language from here. Nothing was made.`
+              ? `Montage #${job.id} has no video yet that could be made in another language: one of its stories is chosen first. ${stands(job.id)}`
               : `Request #${job.id} has no texts yet that could be translated. ${stands(job.id)}`,
           );
       }
@@ -924,6 +930,16 @@ async function carryOut(
           );
         case "no_clips":
           return no(`Request #${job.id} has no clip: there is nobody whose words could be written.`);
+        case "no_speech":
+          return no(`Nobody speaks in the video of request #${job.id}: there is nothing to write under it.`);
+        case "unheard":
+          return no(
+            `What is said in the material of request #${job.id} could not be written out when it was read, so there are no words for subtitles. Nothing was changed.`,
+          );
+        case "no_place":
+          return no(
+            `The template of request #${job.id} has no place for subtitles. Nothing was changed: it can be given another template first, one that has.`,
+          );
         default:
           return no(`Subtitles cannot be added to request #${job.id} now. ${stands(job.id)}`);
       }

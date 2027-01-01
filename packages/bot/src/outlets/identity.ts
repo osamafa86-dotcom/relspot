@@ -28,9 +28,9 @@ export interface Identity {
   ): TemplateManifest[];
   /**
    * What it holds to, as the model is told it for this. Nothing to tell of one that sets nothing.
-   * `translated`: the texts are written in the editor's language, and the program sees to its own.
+   * Its language is none of it: texts are written in the editor's, and the program sees to its own.
    */
-  rules(task: OutletTask, translated?: boolean): { outlet?: string };
+  rules(task: OutletTask): { outlet?: string };
 }
 
 export function identityOf(
@@ -59,8 +59,8 @@ export function identityOf(
       );
       return own.length > 0 ? own : all;
     },
-    rules: (task, translated) => {
-      const words = outletInWords(profile, task, translated);
+    rules: (task) => {
+      const words = outletInWords(profile, task);
       return words === "" ? {} : { outlet: words };
     },
   };

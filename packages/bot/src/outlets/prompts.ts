@@ -45,22 +45,13 @@ export const languageName = (tag: string): string =>
 
 /**
  * What an outlet holds to, as a model is told it. Empty for an outlet that sets nothing of
- * this. What the program sees to itself (the logo, the sizes, the signature) is not asked for,
- * nor is its language where the program has the texts `translated`.
+ * this. What the program sees to itself is not asked for: the logo, the sizes, the signature,
+ * and the language, which a translator puts the texts in once they are written.
  */
-export function outletInWords(profile: OutletProfile, task: OutletTask, translated = false): string {
-  const { name, language, headlineMax, sourceRequired, banned, templates, notes, style } = profile;
+export function outletInWords(profile: OutletProfile, task: OutletTask): string {
+  const { name, headlineMax, sourceRequired, banned, templates, notes, style } = profile;
   const design = task === "design";
   const rules: string[] = [];
-  if (language !== null && !translated) {
-    rules.push(
-      `Language: every text is written in ${languageName(language)} (${language}), whatever language the editor writes in. A text in another language is translated faithfully: nothing is added and no fact is left out.${
-        design
-          ? " `language` in your answer still names the language of the editor's own text. What you say to the editor stays in the editor's language."
-          : ""
-      }`,
-    );
-  }
   if (design && headlineMax !== null) {
     rules.push(
       `Headline: at most ${headlineMax} characters, counted together with the field that continues it.`,

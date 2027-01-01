@@ -1,5 +1,6 @@
 import type { TemplateManifest } from "@relspot/core";
 import type { Draft, FieldEntry } from "../claude/schemas.ts";
+import { writtenIn } from "./checks.ts";
 
 /** One text of a post that is translated by itself, and goes back to where it was. */
 export interface Unit {
@@ -63,6 +64,23 @@ export function unitsOf(draft: Draft, manifest: TemplateManifest): Unit[] {
   ];
 }
 
+/** Every text of a draft by the unit it is, whatever its template makes of it. */
+export const textsOf = ({ fields, slideFields, cut }: Draft): Map<string, string> =>
+  new Map([
+    ...fields.map(({ key, value }) => [fieldId(key), value] as const),
+    ...slideFields.flatMap(({ mediaId, fields: own }) =>
+      own.map(({ key, value }) => [slideId(mediaId, key), value] as const),
+    ),
+    ...(cut?.scenes ?? []).flatMap(({ id, text }) =>
+      text === undefined
+        ? []
+        : [
+            [sceneId(id, "text"), text.text] as const,
+            ...(text.detail === undefined ? [] : [[sceneId(id, "detail"), text.detail] as const]),
+          ],
+    ),
+  ]);
+
 /**
  * A translated draft in the words it was translated from, and any other as it is: what an
  * editor can read, and what another translation is made of. The lines under its clips are left out.
@@ -72,6 +90,25 @@ export function asWritten(draft: Draft): Draft {
   return translation === undefined
     ? own
     : { ...withUnits(own, new Map(Object.entries(translation.source))), language: translation.from };
+}
+
+/**
+ * What is against a draft whose texts came in the language they are yet to be translated into,
+ * where the editor did not write in it.
+ */
+export function translatedAlready(
+  draft: Draft,
+  manifest: TemplateManifest,
+  editorText: string,
+  to: string,
+): string[] {
+  const words = unitsOf(draft, manifest)
+    .map(({ text }) => text)
+    .join(" ");
+  if (writtenIn(editorText, to) !== false || writtenIn(words, to) !== true) return [];
+  return [
+    `the texts are in ${to}. Write them in the language of the editor's own text, in its words, and \`language\` with them: the translator does the rest`,
+  ];
 }
 
 /** The draft with these texts in the places of those they stand for. */

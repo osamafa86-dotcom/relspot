@@ -170,20 +170,35 @@ export function cutSummaryCard(
   scenes: { shot: number; seen?: string }[],
   about: About = {},
 ): Card {
-  const { cut, story } = draft;
-  const { text } = summaryCard(jobId, draft, spec, manifest, about);
-  if (cut === undefined) return { text };
+  const { cut, story, translation } = draft;
+  if (cut === undefined) return summaryCard(jobId, draft, spec, manifest, about);
   const starts = sceneStarts(cut);
-  const listed = cut.scenes.map((scene, index) => ({
-    no: index + 1,
-    atSec: starts[index] ?? 0,
-    ...(scenes[index] ?? { shot: 0 }),
-    ...(scene.text === undefined ? {} : { text: scene.text.text }),
-  }));
-  const forms = SCENE_WORDS.map(
-    (words) => `${text}\n\n${M.scenes(story?.title ?? "", cutSec(cut), listed, words)}`,
-  );
-  return { text: forms.find((form) => form.length <= MESSAGE_LIMIT) ?? fitted(forms.at(-1) ?? text) };
+  const listed = cut.scenes.map(({ id, text }, index) => {
+    const source = translation?.source[`scene:${id}:text`];
+    return {
+      no: index + 1,
+      atSec: starts[index] ?? 0,
+      ...(scenes[index] ?? { shot: 0 }),
+      ...(text === undefined ? {} : { text: text.text }),
+      ...(text === undefined || source === undefined || source === text.text ? {} : { source }),
+    };
+  });
+  const shown = design(jobId, draft, spec, manifest, about);
+  const inWords =
+    (words: number) =>
+    (one: Design): string =>
+      `${M.summary(one)}\n\n${M.scenes(story?.title ?? "", cutSec(cut), listed, words)}`;
+  const fits = (one: Design) => (words: number) => inWords(words)(one).length <= MESSAGE_LIMIT;
+  const whole = SCENE_WORDS.find(fits(shown));
+  if (whole !== undefined) return { text: inWords(whole)(shown) };
+  // Every scene stands there, since changes name them. Of the lines there are as many as have room beside them.
+  const { subtitles } = shown;
+  const bare =
+    subtitles === undefined
+      ? shown
+      : { ...shown, subtitles: { ...subtitles, lines: [], more: subtitles.lines.length } };
+  const { text, left } = told(shown, inWords(SCENE_WORDS.slice(1).find(fits(bare)) ?? 0));
+  return { text: fitted(text), ...(left === undefined ? {} : { left }) };
 }
 
 /** The material of a montage is being read. `apart`: its clips could as well be a video each. */

@@ -520,7 +520,7 @@ describe("a montage for more than one page", () => {
     expect(t.claude.inputs("story")).toHaveLength(1);
   });
 
-  it("is told anew for a page that writes in another language", async () => {
+  it("keeps its video for a page that writes in another language, with its texts translated", async () => {
     const t = await previewedMontage({
       env: ONE_SIZE,
       text: "مونتاج للشمال",
@@ -529,11 +529,12 @@ describe("a montage for more than one page", () => {
         app.claude.reply("outlets", { outlets: [NORTH] });
       },
     });
+    const cut = (job(t)?.draft as Draft | undefined)?.cut;
     await t.app.engine.chooseOutlets(1, [SOUTH], t.editor.id);
     await t.app.settled();
-    expect(job(t)).toMatchObject({ state: "proposed", outletId: SOUTH });
-    expect(t.claude.inputs("story")).toHaveLength(2);
-    expect(t.claude.inputs("story")[1]?.outlet).toContain("(tr)");
+    expect(job(t)).toMatchObject({ state: "preview_ready", outletId: SOUTH, draft: { language: "tr", cut } });
+    expect(t.claude.inputs("translate")).toHaveLength(1);
+    expect(t.claude.inputs("story")).toHaveLength(1);
     expect(t.claude.inputs("footage")).toHaveLength(1);
   });
 

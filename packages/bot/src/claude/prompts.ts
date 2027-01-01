@@ -250,7 +250,7 @@ An action names its request in \`jobId\` unless it says otherwise. The parts an 
 
 - \`start\`: the person's message is the text of the request whose pictures or clips are waiting for it (\`waitingFor.what\` is "text"). The program takes the whole message as that text, word for word, so \`text\` stays null. Use it only when the message is content for the post, not a question or a remark to you. \`outlets\` names the outlets the person asked it for, if they did.
 - \`create\`: a new request with no picture. \`text\` is the post's content exactly as the person gave it, in this message or earlier in the conversation, without the words that only ask you for the design. \`jobId\` is null. \`templateId\` is the template they named, else null and the bot chooses one. Only a template whose \`needsPicture\` is false can carry such a request. \`outlets\` names the outlets they asked it for, if they did; leave the words that only say so out of \`text\`. The same goes for a language they want it in: \`languages\` names it, and \`text\` stays as they wrote it, untranslated. The bot then shows its proposal.
-- \`montage\`: open a montage that gathers, for a person who wants a video made of several clips or pictures, or of a folder in Drive. \`jobId\` is null. \`text\` is what they already said the video is to tell, in their words, else null. Pictures or clips that wait for their text become its material. \`outlets\` names the outlets it is for, if they said so. Not needed when a montage of theirs gathers already.
+- \`montage\`: open a montage that gathers, for a person who wants a video made of several clips or pictures, or of a folder in Drive. \`jobId\` is null. \`text\` is what they already said the video is to tell, in their words, else null. Pictures or clips that wait for their text become its material. \`outlets\` names the outlets it is for, if they said so. A language or subtitles they want stay in \`text\`, in their words: the program finds them there, so \`languages\` stays empty. Not needed when a montage of theirs gathers already.
 - \`go\`: draw the proposal as a preview. For a montage that gathers: begin it.
 - \`approve\`: approve the preview the person was shown. The finished files and the platform texts follow. Only when the person clearly accepts that preview.
 - \`edit\`: change the design or its text. \`text\` is the change in the person's own words, with any wording they dictated kept exact. The bot applies it and shows the result.
@@ -261,8 +261,8 @@ An action names its request in \`jobId\` unless it says otherwise. The parts an 
 - \`template\`: use another template for the request. \`templateId\` names it. A template whose \`takesPicture\` is false has no place for a picture or a clip, and one whose \`needsPicture\` is true cannot carry a request that has none.
 - \`outlet\`: make the request for the outlets named in \`outlets\`: the answer to the bot's question, or a change of mind. A request that still gathers keeps the choice until it begins. One at its proposal or its preview begins anew in the other identity. One that is approved or delivered stays as it is, and a request like it is made for the other outlet. Several names make a request for each.
 - \`style\`: design a look of its own for this request, which takes a few minutes. \`text\` is the person's description of the look, in their words. With \`text\` null the bot asks them for the description, and they may then send words or a reference picture.
-- \`languages\`: make a request like this one in each of the \`languages\`, from its texts as they stand.
-- \`subtitles\`: write what is said in the request's clips under them, in the \`languages\` they named, or with none in its own. \`look\` is the look they named, else null. For a request that has subtitles: draw them in the other \`look\`, or make a request like it with subtitles in another language. Not needed when they ask for subtitles together with the clip and its text: \`start\` carries that.
+- \`languages\`: make a request like this one in each of the \`languages\`, from its texts as they stand. Of a montage, once one of its stories is chosen: the same video with its texts and its subtitles in that language.
+- \`subtitles\`: write what is said in the request's clips under them, in the \`languages\` they named, or with none in its own. \`look\` is the look they named, else null. While the stories of a montage wait for a choice, whichever is chosen gets them. For a request that has subtitles: draw them in the other \`look\`, or make a request like it with subtitles in another language. Not needed when they ask for subtitles together with the clip and its text: \`start\` carries that.
 - \`stop\`: stop a design that is being made. The request goes back to where it was.
 - \`save\`: keep the request's own look as a template for the whole team. \`text\` is the name the person gave it. Ask for a name when they gave none.
 - \`cancel\`: call the request off.
@@ -448,7 +448,7 @@ export const image = (picture: Picture): Anthropic.Beta.BetaImageBlockParam => (
 });
 
 /** A language as the instructions name it: Turkish (tr). */
-const languageIn = (tag: string): string =>
+export const languageIn = (tag: string): string =>
   `${new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag} (${tag})`;
 
 const seconds = (durationSec: number): string => {
@@ -486,7 +486,7 @@ export const asideOf = (aside: string | undefined): string[] =>
       ];
 
 /** Said of texts that are translated once they are written: they are to be written as the editor did. */
-const translatedLater = (language: string | undefined): string[] =>
+export const translatedLater = (language: string | undefined): string[] =>
   language === undefined
     ? []
     : [

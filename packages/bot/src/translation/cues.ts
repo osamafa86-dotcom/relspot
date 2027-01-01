@@ -4,12 +4,20 @@ import { oneSpelling } from "../outlets/names.ts";
 import { LINE_MAX } from "./prompts.ts";
 import type { RawSpan, RawSpeech } from "./schemas.ts";
 
+/** Where in a file something is said, for what is cut from files. */
+export interface Origin {
+  mediaId: string;
+  fromSec: number;
+  toSec: number;
+}
+
 interface SpokenWord {
   /** Its number through the whole clip, from 1. */
   no: number;
   text: string;
   fromSec: number;
   toSec: number;
+  of?: Origin;
 }
 
 /** A sentence as it is said, with the time of each of its words. */
@@ -18,6 +26,8 @@ export interface Spoken {
   speaker: string;
   fromSec: number;
   toSec: number;
+  /** Which of the stretches of a cut it is heard in. */
+  stretch?: number;
   words: SpokenWord[];
 }
 
@@ -29,10 +39,25 @@ export interface Line {
   text: string;
   key?: string | undefined;
   speaker?: string | undefined;
+  /** Where its words are in the file they come from, where a cut may yet move them. */
+  of?: Origin | undefined;
 }
 
 const round = (value: number): number => Math.round(value * 1000) / 1000;
 const wordsOf = (text: string): string[] => text.split(/\s+/).filter((word) => word !== "");
+
+/** Sentences with their words counted through, from 1. */
+export function numbered(sentences: readonly Omit<Spoken, "no">[]): Spoken[] {
+  let no = 0;
+  return sentences.map((sentence, index) => ({
+    ...sentence,
+    no: index + 1,
+    words: sentence.words.map((word) => {
+      no += 1;
+      return { ...word, no };
+    }),
+  }));
+}
 
 /** What was heard, with its words numbered and timed. Times nobody measured are shared out by letters. */
 export function spokenOf(said: readonly Said[]): Spoken[] {
@@ -202,10 +227,10 @@ export function linesFrom(
   language: string,
 ): Line[] {
   let turn = { speaker: "", fromSec: 0 };
-  const words = spoken.flatMap(({ speaker, fromSec, words: own }) => {
+  const words = spoken.flatMap(({ speaker, fromSec, stretch, words: own }) => {
     if (speaker !== turn.speaker) turn = { speaker, fromSec };
     const { fromSec: turnSec } = turn;
-    return own.map((word) => ({ ...word, speaker, turnSec }));
+    return own.map((word) => ({ ...word, speaker, turnSec, stretch }));
   });
   const comma = /^(?:ar|fa|ur)\b/.test(language) ? "، " : ", ";
   return spans.flatMap(({ from, to, text: raw, key }) => {
@@ -218,6 +243,7 @@ export function linesFrom(
     const label = [name, role].filter((part) => part !== "").join(comma);
     const says = oneSpelling(text).includes(oneSpelling(name || role));
     const shown = label !== "" && !says && first.fromSec - first.turnSec < NAMED_SEC;
+    const together = own.every(({ stretch }) => stretch === first.stretch);
     return [
       {
         fromSec: first.fromSec,
@@ -226,6 +252,9 @@ export function linesFrom(
         text,
         ...(key.trim() === "" ? {} : { key: key.trim() }),
         ...(shown ? { speaker: label } : {}),
+        ...(together && first.of !== undefined && last.of !== undefined
+          ? { of: { ...first.of, toSec: last.of.toSec } }
+          : {}),
       },
     ];
   });
@@ -256,22 +285,32 @@ function pieces(text: string, max: number): string[] {
   return [words.slice(0, at), words.slice(at)].flatMap((half) => pieces(half.join(" "), max));
 }
 
-/** A line in these parts of its text, each in its share of the time. What is said stays with the first. */
-function parted<T extends Line>({ key, ...line }: T, texts: readonly string[], look: SubtitleLook): Line[] {
-  const max = LINE_MAX[look];
+/** A stretch of time in these texts' shares of it. */
+function shares<T extends { fromSec: number; toSec: number }>(time: T, texts: readonly string[]): T[] {
   const letters = texts.reduce((sum, text) => sum + text.length, 0);
-  let at = line.fromSec;
-  return texts.map((text, index): Line => {
+  let at = time.fromSec;
+  return texts.map((text, index) => {
     const fromSec = at;
     at =
       index === texts.length - 1
-        ? line.toSec
-        : round(at + ((line.toSec - line.fromSec) * text.length) / letters);
+        ? time.toSec
+        : round(at + ((time.toSec - time.fromSec) * text.length) / letters);
+    return { ...time, fromSec, toSec: at };
+  });
+}
+
+/** A line in these parts of its text, each in its share of the time. What is said stays with the first. */
+function parted<T extends Line>({ key, ...line }: T, texts: readonly string[], look: SubtitleLook): Line[] {
+  const max = LINE_MAX[look];
+  const times = shares(line, texts);
+  const origins = line.of === undefined ? [] : shares(line.of, texts);
+  return texts.map((text, index): Line => {
+    const of = origins[index];
     const fits = key !== undefined && endsWith(text, key) && countGraphemes(key) <= (max.key ?? 0);
     return {
       ...line,
-      fromSec,
-      toSec: at,
+      ...times[index],
+      ...(of === undefined ? {} : { of }),
       source: index === 0 ? line.source : "",
       text,
       ...(max.key === undefined ? {} : { key: fits ? key : endOf(text, max.key) }),

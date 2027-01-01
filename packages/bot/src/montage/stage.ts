@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { cutSec, type MediaItem, type SizeId, type TemplateManifest } from "@relspot/core";
+import { type Cut, cutSec, type MediaItem, type SizeId, type TemplateManifest } from "@relspot/core";
 import type { SheetCell } from "@relspot/renderer";
 import { aiRoutes } from "../ai/routes.ts";
 import { presetOf } from "../ai/service.ts";
@@ -21,6 +21,8 @@ import { Stop } from "../stop.ts";
 import { CUT_BYTES_PER_SECOND } from "../storage.ts";
 import type { DocumentRow, JobMediaRow, JobRow } from "../store/store.ts";
 import { DownloadError, type TelegramFiles } from "../telegram-files.ts";
+import { heardFiles } from "../translation/cut.ts";
+import { asWritten, translatedAlready } from "../translation/units.ts";
 import { hearAll } from "./listen.ts";
 import { addLooks, buildLog, describeLog, type LogShot, markRepeats, type ShotLog, saidIn } from "./log.ts";
 import type { RawStory } from "./schemas.ts";
@@ -568,11 +570,15 @@ export class MontageStage {
       /** What was said beside the name of its outlet. */
       aside?: string;
       words?: string;
+      /** The chosen story is translated into this language once it is told. */
+      translatedTo?: string;
+      /** What is said in the video is written under it. */
+      subtitled?: boolean;
       signal?: AbortSignal;
     },
   ): Promise<Told> {
     const { claude, log, ask } = this.#deps;
-    const { pinnedTemplateId, signal } = opts;
+    const { pinnedTemplateId, translatedTo, signal } = opts;
     const { sizes, maxSec, profile, rules: rulesFor } = identityOf(job, this.#deps);
     const exchange =
       opts.words === undefined
@@ -586,8 +592,17 @@ export class MontageStage {
     const rules = {
       catalog,
       ...limit,
-      language: profile.language,
       editorText: this.#written(job, kept, [exchange?.answer, opts.aside]),
+    };
+    /** What a story has against it that it can be told anew without. */
+    const against = (draft: Draft): string[] => {
+      const manifest = catalog.get(draft.templateId ?? "");
+      return [
+        ...lacks(profile, draft, catalog),
+        ...(manifest === undefined || translatedTo === undefined
+          ? []
+          : translatedAlready(draft, manifest, rules.editorText, translatedTo)),
+      ];
     };
     const input = {
       ...limit,
@@ -599,6 +614,8 @@ export class MontageStage {
       templates,
       ...(exchange === undefined ? {} : { exchange }),
       ...(opts.aside === undefined ? {} : { aside: opts.aside }),
+      ...(translatedTo === undefined ? {} : { translatedTo }),
+      ...(opts.subtitled === true ? { subtitled: true } : {}),
     };
     let best: Draft[] = [];
     let problems: string[] = [];
@@ -624,7 +641,7 @@ export class MontageStage {
         made.length === 0
           ? ["there is no story in the answer"]
           : made.flatMap((one, index) =>
-              [...one.problems, ...(one.ok ? lacks(profile, one.draft, catalog) : [])].map(
+              [...one.problems, ...(one.ok ? against(one.draft) : [])].map(
                 (problem) => `story ${index + 1}: ${problem}`,
               ),
             );
@@ -674,14 +691,18 @@ export class MontageStage {
   }
 
   /**
-   * Applies a change in words to the video as it is, and once more with what was wrong.
-   * `own`: the words are the program's and not a person's, so nothing in them is material.
+   * Applies a change in words to the video as it is, and once more with what was wrong. What
+   * comes of it is in the words of the editor, whatever language the video is shown in. `own`: the words are the program's and not a person's, so nothing in them is material.
    */
   async recut(
     job: JobRow,
     opts: {
+      /** The video as people see it. */
+      draft: Draft;
       templates: TemplateManifest[];
       pinnedTemplateId?: string;
+      /** What is said in it stands under it. */
+      subtitled?: boolean;
       instruction: string;
       own: boolean;
       previews: Picture[];
@@ -691,7 +712,8 @@ export class MontageStage {
     const { claude, log, ask } = this.#deps;
     const { instruction, previews, pinnedTemplateId, signal } = opts;
     const { sizes, maxSec, profile, rules: rulesFor } = identityOf(job, this.#deps);
-    const draft = keptDraftSchema.parse(job.draft);
+    const { draft: shown } = opts;
+    const draft = asWritten(shown);
     const { cut, story } = draft;
     if (cut === undefined || story === undefined) throw new Error("the job has no video to change");
     const kept = await this.read(job, signal === undefined ? {} : { signal });
@@ -701,6 +723,22 @@ export class MontageStage {
       templateId: draft.templateId ?? story.templateId,
       sizes: draft.sizes,
       fields: draft.fields,
+    };
+    const { translation } = shown;
+    const translated = translation && {
+      language: translation.to,
+      fields: shown.fields,
+      scenes: (shown.cut?.scenes ?? []).flatMap(({ text }, index) =>
+        text === undefined
+          ? []
+          : [
+              {
+                scene: index + 1,
+                text: text.text,
+                ...(text.detail === undefined ? {} : { detail: text.detail }),
+              },
+            ],
+      ),
     };
     const templates = opts.templates.filter(
       ({ id }) => pinnedTemplateId === undefined || id === pinnedTemplateId,
@@ -712,7 +750,6 @@ export class MontageStage {
     const rules = {
       catalog,
       ...limit,
-      language: profile.language,
       editorText: this.#written(job, kept, opts.own ? [] : [instruction]),
     };
     const input = {
@@ -726,6 +763,8 @@ export class MontageStage {
       current,
       timeline: describeCut(cut, kept.log),
       previews,
+      ...(translated === undefined ? {} : { translated }),
+      ...(opts.subtitled === true ? { subtitled: true } : {}),
       instruction,
     };
     let problems: string[] = [];
@@ -850,15 +889,28 @@ export class MontageStage {
     };
   }
 
+  /**
+   * The files that are heard in a video though nobody wrote out what is said in them, by their
+   * names. Those that were heard `before` the video was changed are known, and left out.
+   */
+  unheardIn(job: JobRow, cut: Cut, before?: Cut): string[] {
+    const unheard = this.footage(job.id)?.unheard ?? [];
+    const heard = heardFiles(cut);
+    const known = before === undefined ? new Set<string>() : heardFiles(before);
+    const names = fileNames(this.#deps.store.listMedia(job.id));
+    return unheard.filter((id) => heard.has(id) && !known.has(id)).map((id) => names.get(id) ?? id);
+  }
+
   /** The shot each scene of the video is from, and what is seen in it. */
   scenes(jobId: number, draft: Draft): { shot: number; seen?: string }[] {
     const kept = this.footage(jobId);
     return kept === undefined || draft.cut === undefined ? [] : scenesOf(draft.cut, kept.log);
   }
 
-  /** What the video says and is about: what its posts are written from. */
+  /** What the video says and is about, in the words it was written in: what its posts are made from. */
   words(job: JobRow): string {
-    const draft = keptDraftSchema.safeParse(job.draft).data;
+    const shown = keptDraftSchema.safeParse(job.draft).data;
+    const draft = shown && asWritten(shown);
     const kept = this.footage(job.id);
     const files = new Map((kept?.log.files ?? []).map((file) => [file.id, file]));
     const scenes = draft?.cut?.scenes ?? [];
