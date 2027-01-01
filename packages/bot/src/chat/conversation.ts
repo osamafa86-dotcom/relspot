@@ -9,6 +9,7 @@ import { M } from "../messages.ts";
 import { type Address, addressOf, isGroup, threadAlone, threadOf, type Where, whereOf } from "../places.ts";
 import type { StepUsage } from "../store/store.ts";
 import { type ActionOps, runAction, type Seen, STOPPED, seenBy, type TurnContext } from "./actions.ts";
+import { pieces } from "./pieces.ts";
 import { chatState } from "./state.ts";
 
 /** What is known of a message that arrived earlier than it is taken. */
@@ -43,8 +44,6 @@ export interface ConversationOps extends ActionOps {
 const MAX_ACTIONS = 8;
 /** A person's messages beyond this many are not kept waiting for their turn. */
 const MAX_WAITING = 5;
-/** The longest text Telegram takes in one message. */
-const TELEGRAM_TEXT = 4096;
 /** Telegram shows "typing" for about five seconds: it is shown again before that ends. */
 const TYPING_EVERY_MS = 4000;
 /** After `create` or `montage`, an action of these that names no request means the one just made. */
@@ -64,6 +63,8 @@ const ON_A_REQUEST: ReadonlySet<ChatDo> = new Set<ChatDo>([
   "retry",
   "reopen",
   "outlet",
+  "languages",
+  "subtitles",
 ]);
 
 interface Waiting {
@@ -117,23 +118,6 @@ function quotedIn(ctx: Context): { by: string; text: string } | undefined {
         ? channel.title
         : [from?.first_name, from?.last_name].filter(Boolean).join(" ");
   return { by: name === undefined || name === "" ? M.someone : name, text };
-}
-
-/** A long text as the messages Telegram takes: cut at a line or a word where one is near. */
-export function pieces(text: string, most = TELEGRAM_TEXT): string[] {
-  const out: string[] = [];
-  let rest = text.trim();
-  while (rest.length > most) {
-    let at = rest.lastIndexOf("\n", most);
-    if (at < most / 2) at = rest.lastIndexOf(" ", most);
-    if (at < most / 2) at = most;
-    // Never between the two halves of one character.
-    if (/[\uD800-\uDBFF]/.test(rest.charAt(at - 1))) at -= 1;
-    out.push(rest.slice(0, at));
-    rest = rest.slice(at).trimStart();
-  }
-  if (rest !== "") out.push(rest);
-  return out;
 }
 
 /**
@@ -228,6 +212,7 @@ export function createConversation(
       rawLength: item.rawLength,
       ...item.seen,
       hurry,
+      spent: (used) => void usage.push(...used),
       ...(item.repliedTo === undefined ? {} : { repliedTo: item.repliedTo }),
     };
     const keep = (reply: string): void => {

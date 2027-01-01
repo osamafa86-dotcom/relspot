@@ -407,6 +407,7 @@ describe("the command menu", () => {
       "templates",
       "status",
       "history",
+      "terms",
       "cancel",
     ]);
     expect(ADMIN_COMMANDS.map((c) => c.command)).toEqual([
@@ -424,6 +425,7 @@ describe("the command menu", () => {
       "templates",
       "status",
       "history",
+      "terms",
       "cancel",
       "link",
     ]);

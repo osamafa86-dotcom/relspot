@@ -60,6 +60,9 @@ export const B = {
   approveOutlet: "اعتماد المنصة",
   laterOutlet: "أكملها لاحقاً",
   cancelOutlet: "إلغاء المنصة",
+  // ----- the glossary
+  approveTerm: "اعتماد الكلمة",
+  refuseTerm: "رفض الكلمة",
 } as const;
 
 const TEAM_TEMPLATE = "قالب الفريق";
@@ -207,6 +210,7 @@ const fileCount = (n: number): string =>
 /** A number of things, as Arabic counts them: one, two, a few, many. */
 const count = (n: number, [one, two, few, many]: readonly [string, string, string, string]): string =>
   n === 1 ? one : n === 2 ? two : n % 100 >= 3 && n % 100 <= 10 ? `${n} ${few}` : `${n} ${many}`;
+const WORDS = ["كلمة واحدة", "كلمتان", "كلمات", "كلمة"] as const;
 const CLIPS = ["مقطع واحد", "مقطعان", "مقاطع", "مقطعاً"] as const;
 const PICTURES = ["صورة واحدة", "صورتان", "صور", "صورة"] as const;
 const SOUNDS = ["ملف صوتي", "ملفان صوتيان", "ملفات صوتية", "ملفاً صوتياً"] as const;
@@ -607,6 +611,49 @@ export const M = {
     `الطلب #${jobId}: تعذّر سماع ما يُقال في المقطع كاملاً. حاول مرة أخرى.`,
   badTranslation: (jobId: number): string => `الطلب #${jobId}: تعذّرت ترجمة النص. حاول مرة أخرى.`,
   notReviewed: "لم يراجع أحد هذه الترجمة على أصلها. اقرأها قبل الاعتماد.",
+  /** The same of words that were translated by themselves. */
+  textNotReviewed: "لم يراجع أحد هذه الترجمة على أصلها. اقرأها قبل النشر.",
+  /** Below words that were translated by themselves: what a person should look at. */
+  textChecks: (language: string, doubts: string[]): string =>
+    [`عن الترجمة ${inLanguage(language)}`, ...toCheck(doubts)].join("\n"),
+  // ----- the glossary
+  noTerms: "القاموس فارغ. لإضافة كلمة اكتب مثلاً: أضف للقاموس بالتركية: الاسم = مقابله.",
+  /** The approved words, language by language, in as many messages as they need. */
+  termsList: (terms: { source: string; target: string; language: string }[]): string[] => {
+    const languages = [...new Set(terms.map(({ language }) => language))];
+    const all = languages.map((language) =>
+      [
+        `القاموس · ${languageName(language)}`,
+        ...terms
+          .filter((term) => term.language === language)
+          .map(({ source, target }) => `${source} = ${target}`),
+      ].join("\n"),
+    );
+    return cutIn(all.join("\n\n"), MESSAGE_PART);
+  },
+  termsWaiting: (waiting: number, shown: number): string =>
+    `ينتظر قرارك ${count(waiting, WORDS)}. هذه أول ${shown}، وتظهر البقية حين تكتب /terms مرة أخرى.`,
+  /** To an admin: a word somebody gave, or one that a correction of a request taught. `instead`: what it would replace. */
+  termAsked: (term: {
+    source: string;
+    target: string;
+    language: string;
+    by?: string;
+    jobId?: number;
+    instead?: string;
+  }): string =>
+    [
+      `كلمة للقاموس · ${languageName(term.language)}`,
+      `«${term.source}» = «${term.target}»`,
+      term.jobId === undefined ? `اقترحها: ${short(term.by ?? "")}` : `من تصحيح ترجمة الطلب #${term.jobId}`,
+      ...(term.instead === undefined ? [] : [`تحل محل: «${term.instead}»`]),
+    ].join("\n"),
+  termApproved: (term: { source: string; target: string; language: string }): string =>
+    `في القاموس · ${languageName(term.language)}\n«${term.source}» = «${term.target}»`,
+  termRefused: (term: { source: string; target: string; language: string }): string =>
+    `رُفضت · ${languageName(term.language)}\n«${term.source}» = «${term.target}»`,
+  /** In place of a question another admin has answered. */
+  termGone: "لم تعد هذه الكلمة تنتظر قراراً.",
   linesMissing: (lines: number): string =>
     `بلا ترجمة: ${count(lines, LINES)}، مكانها «…». اكتب ما يقابلها برقم السطر.`,
   /** What the program has against a translation, for whoever approves it. `source`: the original. */
@@ -647,6 +694,8 @@ export const M = {
     }
     return messages;
   },
+  /** The same for a request with subtitles, beside one that was approved without. */
+  noRoomForSubtitles: "لا تتوفر الآن مساحة على الخادم لنسخة بالسبتايتل. اطلبها بعد انتهاء الطلبات الجارية.",
   /** A request for one more language could not be made. */
   noRoomForLanguage: (language: string): string =>
     `لا تتوفر الآن مساحة على الخادم لنسخة من هذا الطلب ${inLanguage(language)}. اطلبها بعد انتهاء الطلبات الجارية.`,
@@ -866,6 +915,7 @@ export const M = {
     ai: "من يشغّل الذكاء وكلفته",
     deltemplate: "حذف قالب من قوالب الفريق",
     outlets: "المنصات وهوياتها",
+    terms: "قاموس الترجمة",
   },
   /**
    * Under a template's picture. Telegram takes a caption of 1024 characters. A template
@@ -1284,8 +1334,8 @@ export const M = {
     "اكتب لي كما تكتب لزميل وسأفهم وأنفّذ: «اعتمد»، «غيّر العنوان إلى…»، «اعمل من هذا النص اقتباساً ونفّذه»، أو اسألني عن طلباتك والقوالب.",
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل شبكة.",
-    "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
+    "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• ترجمة: اكتب «بالتركي» أو «بالإنجليزي» مع المادة ونصها العربي، أو اكتب «ترجم للتركية:» ثم النص لتصلك الترجمة وحدها.\n• سبتايتل: أرسل المقطع ومعه «سبتايتل تركي» (أو عربي أو إنجليزي). لتصحيح سطر ردّ برقمه: «السطر 3: …».\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
+    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/terms — قاموس الترجمة\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
   ].join("\n\n"),
   /** Under the help, for a team with more than one page. */
   helpOutlets: (names: string[]): string =>
@@ -1354,7 +1404,7 @@ export const M = {
     [
       `${placeOutlet(at.outlet)}النمط هنا: «${at.style}».`,
       M.groupUse(at.username),
-      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير المنصة أو النمط، أو إلغاء الربط (لمشرفي البوت)",
+      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/terms — قاموس الترجمة\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير المنصة أو النمط، أو إلغاء الربط (لمشرفي البوت)",
     ].join("\n\n"),
   groupMakeAdmin:
     "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",

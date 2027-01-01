@@ -120,6 +120,7 @@ import {
 import { DownloadError, type TelegramFiles, transferLimits } from "./telegram-files.ts";
 import { writtenIn } from "./translation/checks.ts";
 import { cuesOf, inLook } from "./translation/cues.ts";
+import { proposeTerm } from "./translation/glossary.ts";
 import { type ClipLines, dividedLines, lineOfCue, linesAsFile, numberedLines } from "./translation/lines.ts";
 import {
   type About,
@@ -303,6 +304,14 @@ export interface JobView {
   unsavedStyle: boolean;
   /** What a montage offers, and the video made of it. */
   montage?: MontageView;
+  /** The language its texts are in, once it has a design. */
+  language?: string;
+  /** The lines under its clips: what they are in, how they are drawn, and how many they are. */
+  subtitles?: { language: string; look: SubtitleLook; lines: number };
+  /** A request like it can be made in another language. */
+  translatable: boolean;
+  /** What is said in its clips can be put under them, or is there already. */
+  subtitlable: boolean;
   /** The outlets it is for: one, or several while it still gathers. */
   outlets: string[];
   /** It waits for its editor to say which outlet it is for. */
@@ -343,6 +352,8 @@ const TELL_AGAIN_MS = 6 * 3_600_000;
 const LIMITED_NOTE = "note:limited";
 /** How the log of a job calls the choice of a template by its editor. */
 const ANOTHER_TEMPLATE = "another template";
+/** What its event is noted as when the corrections of a request were gone through for the glossary. */
+const LEARNED = "corrections learned from";
 /** And the choice of its outlets. */
 const FOR_OUTLETS = "for an outlet";
 /** And of the word that its posts have words the outlet never uses. */
@@ -364,6 +375,15 @@ const AS_IT_IS: Wish = { language: null, subtitles: false, look: null, bare: fal
 /** Here a request can be taken to another outlet. */
 const RETARGETABLE: JobState[] = ["asking", "proposed", "preview_ready"];
 /** Here it is settled what it is: another outlet gets a request of its own beside it. */
+/** In one of these a request has a design people were shown. */
+const SHOWN: JobState[] = [
+  "proposed",
+  "preview_ready",
+  "final_queued",
+  "rendering_final",
+  "delivering",
+  "delivered",
+];
 const SETTLED: JobState[] = ["final_queued", "rendering_final", "delivering", "delivered"];
 const EDITABLE: JobState[] = ["proposed", "preview_queued", "previewing", "preview_ready"];
 
@@ -560,7 +580,8 @@ export class JobEngine {
    * the job's number, or why none was made: "empty" for no text, "no_template" for a
    * template that does not exist, "needs_picture" for one that cannot do without a
    * picture, "no_room" while the disk has none. In a group the template is the one it is
-   * linked to unless another is named, and `replyTo` is the message that asked.
+   * linked to unless another is named, and `replyTo` is the message that asked. `languages`
+   * are those it was asked for in, where its words do not say so themselves.
    */
   async fromText(
     by: number,
@@ -569,6 +590,7 @@ export class JobEngine {
     named?: string,
     replyTo?: number,
     outletIds: readonly number[] = [],
+    languages: readonly string[] = [],
   ): Promise<number | "no_room" | "no_template" | "needs_picture" | "empty"> {
     const { store, clock, admit } = this.#deps;
     const words = text.trim();
@@ -589,14 +611,21 @@ export class JobEngine {
       ...(replyTo === undefined ? {} : { replyTo }),
       now: clock.now(),
     });
-    store.patchJob(job.id, { editorText: words }, clock.now());
+    const [language, ...alsoIn] = languages;
+    const wish = language === undefined ? {} : { wish: { ...AS_IT_IS, language } };
+    store.patchJob(job.id, { editorText: words, ...wish }, clock.now());
     if (outletIds.length > 0) await this.chooseOutlets(job.id, outletIds, by);
     store.moveJob(
       job.id,
       "collecting",
       "understanding",
       { actor: `user:${by}`, now: clock.now(), note: "text alone" },
-      { pending: templateId === undefined ? null : { pinnedTemplateId: templateId } },
+      {
+        pending: orNone({
+          ...(templateId === undefined ? {} : { pinnedTemplateId: templateId }),
+          ...(alsoIn.length === 0 ? {} : { alsoIn }),
+        }),
+      },
     );
     await this.accept(job.id);
     return job.id;
@@ -680,6 +709,9 @@ export class JobEngine {
     } = notesOf(job);
     const clips = design === undefined ? new Set<string>() : clipIds(design.spec);
     const pieces = design?.spec.pieces ?? [];
+    const draft = design?.draft;
+    const lines = draft?.subtitles ?? [];
+    const open = job.kind !== "montage" && draft !== undefined && SHOWN.includes(job.state);
     return {
       ...(design === undefined ? {} : { template: { id: design.manifest.id, name: design.manifest.name } }),
       sizes: pieces[0]?.sizes ?? [],
@@ -701,6 +733,18 @@ export class JobEngine {
       reopenable: this.reopenable(job),
       unsavedStyle: job.state === "delivered" && this.#unsavedStyle(job) !== undefined,
       ...(job.kind === "montage" ? { montage: this.#montageView(job) } : {}),
+      ...(draft === undefined ? {} : { language: draft.language }),
+      ...(lines[0] === undefined
+        ? {}
+        : {
+            subtitles: {
+              language: lines[0].language,
+              look: this.#look(job),
+              lines: lines.reduce((sum, clip) => sum + clip.lines.length, 0),
+            },
+          }),
+      translatable: open,
+      subtitlable: open && this.#kinds(job).includes("video"),
       outlets: (job.outletId === null ? this.#outletsAsked(job) : [job.outletId]).flatMap(
         (id) => this.#deps.store.outlet(id)?.profile.name ?? [],
       ),
@@ -1050,16 +1094,28 @@ export class JobEngine {
    */
   async #copyFor(
     job: JobRow,
-    { outlet, language, notes = {} }: { outlet?: OutletRow; language?: string; notes?: Notes },
+    {
+      outlet,
+      language,
+      wish = language === undefined ? job.wish : { ...(job.wish ?? AS_IT_IS), language },
+      notes = {},
+    }: { outlet?: OutletRow; language?: string; wish?: Wish | null; notes?: Notes },
   ): Promise<void> {
     const { store, clock, admit, track, config, log } = this.#deps;
     if (admit !== undefined && (await admit(0)) !== "ok") {
       if (outlet !== undefined) await this.#tell(job, M.noRoomForOutlet(outlet.profile.name));
       else if (language !== undefined) await this.#tell(job, M.noRoomForLanguage(language));
+      else await this.#tell(job, M.noRoomForSubtitles);
       return;
     }
     const outletId = outlet?.id ?? job.outletId;
-    const note = `like #${job.id}, ${language === undefined ? "for another outlet" : `in ${language}`}`;
+    const what =
+      language !== undefined
+        ? `in ${language}`
+        : outlet !== undefined
+          ? "for another outlet"
+          : "with subtitles";
+    const note = `like #${job.id}, ${what}`;
     const there = store
       .listJobs({ ownerId: job.ownerId, chatId: job.chatId, states: UNFINISHED })
       .some((one) => one.outletId === outletId && store.events(one.id).some((event) => event.note === note));
@@ -1081,7 +1137,7 @@ export class JobEngine {
         ...(base === undefined ? {} : { base }),
         ...(lines === undefined ? {} : { lines }),
       }),
-      wish: language === undefined ? job.wish : { ...(job.wish ?? AS_IT_IS), language },
+      wish,
       ...(base?.templateId === OWN_TEMPLATE_ID && ownTemplate !== undefined ? { ownTemplate } : {}),
     });
     const from = jobDir(config.dataDir, job.id);
@@ -1499,6 +1555,112 @@ export class JobEngine {
     return "done";
   }
 
+  /**
+   * Puts what is said in a request's clips under them, in the first of these languages (none:
+   * its page's, or its own), and makes a request like it in each of the others. Its texts stay
+   * as they are. One that was approved already stays too, and a request like it gets the lines.
+   */
+  async addSubtitles(
+    jobId: number,
+    { languages = [], look }: { languages?: readonly string[]; look?: SubtitleLook | undefined },
+    by: number,
+  ): Promise<"done" | "no_clips" | "stale"> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    const design = job === undefined ? undefined : this.#design(job);
+    if (job === undefined || design === undefined || job.kind === "montage" || subtitled(job)) return "stale";
+    const kinds = this.#kinds(job);
+    if (!kinds.includes("video")) return "no_clips";
+    const [language = job.wish?.language ?? null, ...alsoIn] = languages;
+    const wish: Wish = {
+      ...(job.wish ?? AS_IT_IS),
+      language,
+      subtitles: true,
+      look: look ?? job.wish?.look ?? null,
+    };
+    // A template that has no place for lines gives way to one that has.
+    const fits = misfit(design.manifest, kinds, true) === undefined;
+    const notes: Notes = {
+      ...(fits ? { base: asWritten(design.draft) } : {}),
+      ...(alsoIn.length === 0 ? {} : { alsoIn }),
+    };
+    if (SETTLED.includes(job.state)) {
+      await this.#copyFor(job, { wish, notes });
+      return "done";
+    }
+    const moved = store.moveJob(
+      jobId,
+      ["proposed", "preview_ready"],
+      "understanding",
+      { actor: `user:${by}`, now: clock.now(), note: "with subtitles", data: { languages, look } },
+      { wish, pending: orNone(notes), designBefore: null },
+    );
+    if (!moved) return "stale";
+    await this.#movedOn(jobId);
+    await this.#disarmPreviews(jobId);
+    await this.#show(jobId, { text: M.receiptWorking(jobId) });
+    this.#deps.track(this.begin(jobId));
+    return "done";
+  }
+
+  /**
+   * Words by themselves in another language: no request is made of them. They hold to the
+   * glossary, and to the page they are for. `spent` is told what the model used. Undefined:
+   * the model gave nothing of use. Throws the ClaudeError of a model that cannot be asked.
+   */
+  async translateWords(
+    text: string,
+    to: string,
+    { outlet, spent }: { outlet?: OutletRow | undefined; spent(usage: StepUsage[]): void },
+  ): Promise<{ text: string; doubts: string[] } | undefined> {
+    const of = { outletId: outlet?.id ?? null, outletVersion: outlet?.version ?? null };
+    const { profile, rules } = identityOf(of, this.#deps);
+    return this.#translation.alone(text, {
+      to,
+      about: { ...rules("posts", true), banned: profile.banned },
+      ask: async (request) => {
+        try {
+          const { output, usage } = await request();
+          spent(usage);
+          this.#answered(usage);
+          return output;
+        } catch (error) {
+          if (error instanceof ClaudeError) {
+            spent(error.usage);
+            this.askFailed(error);
+          }
+          throw error;
+        }
+      },
+    });
+  }
+
+  /**
+   * What people corrected in the translation of an approved request may settle a name or a term
+   * for good: the admins are asked about each. The same corrections are gone through once.
+   */
+  async #learn(job: JobRow): Promise<void> {
+    const { store, clock, log } = this.#deps;
+    const draft = keptDraftSchema.safeParse(job.draft).data;
+    const input = draft === undefined ? undefined : this.#translation.corrections(draft);
+    if (input === undefined) return;
+    const hash = createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 16);
+    const before = store.events(job.id).filter((event) => event.note === LEARNED);
+    if (before.some((event) => (event.data as { hash?: string } | null)?.hash === hash)) return;
+    try {
+      const terms = await this.#translation.learned(job.id, input);
+      const data = { hash, terms: terms.length };
+      store.noteJob(job.id, { actor: "bot", now: clock.now(), note: LEARNED, data });
+      for (const term of terms) {
+        const from = { language: input.to, byId: job.ownerId, jobId: job.id };
+        await proposeTerm(this.#deps, { ...term, ...from });
+      }
+    } catch (error) {
+      // The request goes on without it, and the next approval looks again.
+      log.warn("nothing could be learned from the corrections of a request", { jobId: job.id, error });
+    }
+  }
+
   /** Every line in a file, where the card had no room for all: once for the lines as they are. */
   async #linesFile(job: JobRow, draft: Draft, card: Pick<Card, "left"> | undefined): Promise<void> {
     const { store, clock, api, log } = this.#deps;
@@ -1755,6 +1917,7 @@ export class JobEngine {
     await this.#disarmPreviews(jobId);
     // The texts are written while the files render.
     this.#writeTexts(job);
+    this.#deps.track(this.#learn(job));
     await this.#enqueued(jobId, "final");
     return "queued";
   }

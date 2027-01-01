@@ -18,7 +18,15 @@ const CHAT = { ...ONE_SIZE, RELSPOT_CHAT: "on" };
 /** What the model answers: a reply, and the actions it asks for. */
 const say = (reply: string, ...actions: (Partial<ChatAction> & { do: ChatDo })[]): ChatAnswer => ({
   reply,
-  actions: actions.map((action) => ({ jobId: null, text: null, templateId: null, outlets: [], ...action })),
+  actions: actions.map((action) => ({
+    jobId: null,
+    text: null,
+    templateId: null,
+    outlets: [],
+    languages: [],
+    look: null,
+    ...action,
+  })),
 });
 /** An answer for each message, whatever the order the model is asked in. */
 const byWords =

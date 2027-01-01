@@ -32,6 +32,10 @@ export interface RequestState {
   sounds?: number;
   documents?: number;
   template?: JobView["template"];
+  /** The language of its texts. */
+  language?: string;
+  /** The lines under its clips, how they are drawn, and how many they are. */
+  subtitles?: NonNullable<JobView["subtitles"]>;
   sizes?: string[];
   /** How many slides the design has, when it has more than one. */
   slides?: number;
@@ -110,6 +114,8 @@ export interface ChatState {
   team?: { id: number; owner: string; in?: string; state: string; can: ChatDo[] }[];
   /** The pages the team publishes on. */
   outlets: OutletState[];
+  /** How many words every translation holds to. */
+  glossary: number;
   /** For an admin in their own chat: the page they are adding or changing. */
   workshop?: WorkshopState;
   templates: {
@@ -210,12 +216,16 @@ function doableMontage(store: AppDeps["store"], job: JobRow, view: MontageView):
 /** What the engine would accept for a job now, whoever asks. */
 function doable(store: AppDeps["store"], job: JobRow, view: JobView): ChatDo[] {
   const can = doableApart(store, job, view).filter((act) => !(view.asksOutlet && act === "answer"));
-  if (!view.outletable) return can;
+  const more: ChatDo[] = [
+    ...(view.translatable ? (["languages"] as const) : []),
+    ...(view.subtitlable ? (["subtitles"] as const) : []),
+    ...(view.outletable ? (["outlet"] as const) : []),
+  ];
   const end = can.indexOf("cancel");
-  return can.toSpliced(end === -1 ? can.length : end, 0, "outlet");
+  return can.toSpliced(end === -1 ? can.length : end, 0, ...more);
 }
 
-/** The same but for the choice of its outlet. */
+/** The same but for its languages, its subtitles and the choice of its outlet. */
 function doableApart(store: AppDeps["store"], job: JobRow, view: JobView): ChatDo[] {
   const montage = view.montage === undefined ? undefined : doableMontage(store, job, view.montage);
   if (montage !== undefined) return montage;
@@ -433,6 +443,8 @@ export function chatState(
       ...(sounds > 0 ? { sounds } : {}),
       ...(documents > 0 ? { documents } : {}),
       ...(view.template === undefined ? {} : { template: view.template }),
+      ...(view.language === undefined ? {} : { language: view.language }),
+      ...(view.subtitles === undefined ? {} : { subtitles: view.subtitles }),
       ...(view.sizes.length > 0 ? { sizes: view.sizes } : {}),
       ...(view.slides > 1 ? { slides: view.slides } : {}),
       ...(view.fields.length > 0
@@ -534,6 +546,7 @@ export function chatState(
     requests,
     ...(team === undefined ? {} : { team }),
     outlets: outlets.map(({ profile }) => outletState(profile)),
+    glossary: store.terms({ status: "approved" }).length,
     ...(workshop === undefined ? {} : { workshop }),
     templates: renderer.templates().map((template) => ({
       id: template.manifest.id,

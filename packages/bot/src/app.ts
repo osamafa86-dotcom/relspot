@@ -33,6 +33,7 @@ import type { Store } from "./store/store.ts";
 import { layOutTeamTemplates } from "./team-templates.ts";
 import { createTelegramFiles } from "./telegram-files.ts";
 import { registerTemplateActions } from "./template-actions.ts";
+import { registerGlossary } from "./translation/glossary.ts";
 import { VERSION } from "./version.ts";
 import { createListener, type Transcriber } from "./voice.ts";
 
@@ -330,6 +331,7 @@ export function createApp(deps: AppDeps): App {
     apart: (jobId) => intake.apart(jobId),
   });
   registerTemplateActions(bot, deps);
+  registerGlossary(bot, deps);
   registerAi(bot, deps);
   const workshop = createWorkshop({
     ...deps,

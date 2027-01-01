@@ -62,16 +62,16 @@ describe("what can be done with a request", () => {
   const CAN: [JobState, string[]][] = [
     ["understanding", ["cancel"]],
     ["asking", ["answer", "cancel"]],
-    ["proposed", ["go", "edit", "template", "style", "cancel"]],
+    ["proposed", ["go", "edit", "template", "style", "languages", "cancel"]],
     ["preview_queued", ["edit", "style", "cancel"]],
     ["previewing", ["edit", "style", "cancel"]],
-    ["preview_ready", ["approve", "edit", "template", "style", "cancel"]],
+    ["preview_ready", ["approve", "edit", "template", "style", "languages", "cancel"]],
     ["editing", ["cancel"]],
     ["designing", ["stop", "cancel"]],
-    ["final_queued", ["cancel"]],
-    ["rendering_final", ["cancel"]],
-    ["delivering", []],
-    ["delivered", ["reopen"]],
+    ["final_queued", ["languages", "cancel"]],
+    ["rendering_final", ["languages", "cancel"]],
+    ["delivering", ["languages"]],
+    ["delivered", ["reopen", "languages"]],
     ["cancelled", ["reopen"]],
   ];
   for (const [to, can] of CAN) {
@@ -115,14 +115,22 @@ describe("what can be done with a request", () => {
     await t.app.settled();
     await t.tg.press(t.editor, last(t), B.approve);
     await t.app.settled();
-    expect(request(t)).toMatchObject({ state: "delivered", can: ["reopen", "save"] });
+    expect(request(t)).toMatchObject({ state: "delivered", can: ["reopen", "save", "languages"] });
   });
 
   it("is taking back what the chat is asked for it", async () => {
     const t = await previewed({ env: ONE_SIZE });
     await t.tg.press(t.editor, t.preview, B.edit);
     expect(state(t).waitingFor).toEqual({ what: "edit", jobId: 1 });
-    expect(request(t).can).toEqual(["approve", "edit", "template", "style", "cancel", "withdraw"]);
+    expect(request(t).can).toEqual([
+      "approve",
+      "edit",
+      "template",
+      "style",
+      "languages",
+      "cancel",
+      "withdraw",
+    ]);
   });
 });
 
@@ -132,11 +140,12 @@ describe("what the state says of a request", () => {
     expect(request(t)).toEqual({
       id: 1,
       state: "proposal shown: it waits for the person",
-      can: ["go", "edit", "template", "style", "cancel"],
+      can: ["go", "edit", "template", "style", "languages", "cancel"],
       created: "2027-01-15 08:00",
       text: "نص الخبر",
       pictures: 1,
       template: { id: "news", name: "خبر" },
+      language: "ar",
       sizes: ["1:1"],
       fields: [
         { label: "العنوان", value: "افتتاح الخط الجديد" },

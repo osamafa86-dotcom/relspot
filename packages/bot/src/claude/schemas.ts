@@ -1,4 +1,13 @@
-import { type Cut, cutSchema, MEDIA_FITS, type MediaFit, SIZE_IDS, type SizeId } from "@relspot/core";
+import {
+  type Cut,
+  cutSchema,
+  MEDIA_FITS,
+  type MediaFit,
+  SIZE_IDS,
+  type SizeId,
+  SUBTITLE_LOOKS,
+  type SubtitleLook,
+} from "@relspot/core";
 import { z } from "zod";
 import type { DesignChange, DesignFile } from "../design-files.ts";
 
@@ -254,6 +263,12 @@ export const CHAT_ACTIONS = [
   "outlet_approve",
   "outlet_later",
   "outlet_cancel",
+  "translate",
+  "languages",
+  "subtitles",
+  "term",
+  "remove_term",
+  "terms",
 ] as const;
 export type ChatDo = (typeof CHAT_ACTIONS)[number];
 
@@ -265,6 +280,10 @@ export interface ChatAction {
   templateId: string | null;
   /** The names of the outlets it is for. Empty: the person named none. */
   outlets: string[];
+  /** The tags of the languages it is wanted in. Empty: the person named none. */
+  languages: string[];
+  /** How subtitles are to be drawn. */
+  look: SubtitleLook | null;
 }
 
 /** A conversation's answer: what the person reads, and what the bot does first. */
@@ -302,6 +321,15 @@ export const chatSchema: z.ZodType<ChatAnswer> = z.strictObject({
           .describe(
             "The names of the outlets the person named for this, as the state lists them; empty when they named none.",
           ),
+        languages: z
+          .array(z.string())
+          .describe(
+            'The languages the person asked for, as BCP-47 tags such as "tr" or "en"; empty when they named none.',
+          ),
+        look: z
+          .enum(SUBTITLE_LOOKS)
+          .nullable()
+          .describe("The look of subtitles the person named; null when they named none."),
       }),
     )
     .describe("What the bot does now, in this order. Empty when there is only something to say."),

@@ -176,6 +176,7 @@ describe("the other commands in a group", () => {
       "templates",
       "status",
       "history",
+      "terms",
       "cancel",
       "link",
     ]);

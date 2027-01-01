@@ -1,5 +1,6 @@
 import type { Api } from "grammy";
 import type { AppDeps } from "../app.ts";
+import { ClaudeError } from "../claude/client.ts";
 import type { ChatDone } from "../claude/prompts.ts";
 import type { ChatAction } from "../claude/schemas.ts";
 import { sendTemplates } from "../commands.ts";
@@ -8,14 +9,19 @@ import type { JobEngine, Said } from "../engine.ts";
 import { isShared, memberName } from "../groups.ts";
 import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
+import { M } from "../messages.ts";
 import { gatheringNotes } from "../montage/gather.ts";
 import { oneSpelling } from "../outlets/names.ts";
 import { outletCalled } from "../outlets/which.ts";
 import type { Workshop } from "../outlets/workshop.ts";
-import { addressOf, isGroup, type Place, whereOf } from "../places.ts";
-import type { JobRow } from "../store/store.ts";
+import { addressOf, isGroup, type Place, threadAlone, whereOf } from "../places.ts";
+import type { JobRow, OutletRow, StepUsage } from "../store/store.ts";
 import { TEMPLATE_NAME_MAX } from "../team-templates.ts";
 import { askDeleteTemplate } from "../template-actions.ts";
+import { proposeTerm, sendTerms, TERM_MAX, termSaid, unfitTerm } from "../translation/glossary.ts";
+import { languageOf, sameLanguage } from "../translation/stage.ts";
+import { languageTag } from "../translation/wish.ts";
+import { pieces } from "./pieces.ts";
 import { groupTitle, phraseOf } from "./state.ts";
 
 /** What an action is carried out with: the operations the buttons and the commands use. */
@@ -59,6 +65,8 @@ export interface TurnContext extends Seen {
   repliedTo?: number;
   /** Fires when the chat's next message arrives: a wait ends. */
   hurry: AbortSignal;
+  /** Told what the model used for an action that belongs to no request. */
+  spent?(usage: StepUsage[]): void;
 }
 
 type Deps = Pick<AppDeps, "config" | "store" | "clock" | "renderer" | "log">;
@@ -289,6 +297,28 @@ async function carryOut(
     return [...ids];
   };
 
+  /** The languages an action names, as the program keeps them. Empty: it names none. */
+  const languagesNamed = (): string[] | ChatDone => {
+    const tags = new Set<string>();
+    for (const named of action.languages) {
+      const tag = languageTag(named);
+      if (tag === undefined) return no(`"${named}" is the tag of no language. Nothing was done.`);
+      tags.add(tag);
+    }
+    return [...tags];
+  };
+  /** The page that words without a request are for: the one that was named, the group's, or the only one. */
+  const pageOf = (named: readonly number[]): OutletRow | undefined => {
+    const all = store.outlets();
+    if (named.length > 0) return named.length === 1 ? all.find(({ id }) => id === named[0]) : undefined;
+    return (
+      (inGroup ? store.outletOf({ chatId: turn.chatId, threadId }) : undefined) ??
+      (all.length === 1 ? all[0] : undefined)
+    );
+  };
+  /** Where what answers the person's message goes. */
+  const address = addressOf({ chatId: turn.chatId, threadId, replyTo: turn.messageId ?? null });
+
   /** What an admin's page in the making needs to be worked on, or why this speaker cannot. */
   const workshopOf = (): Workshop | ChatDone => {
     if (!admin) {
@@ -366,6 +396,8 @@ async function carryOut(
     case "create": {
       const outlets = outletsNamed();
       if (!Array.isArray(outlets)) return outlets;
+      const languages = languagesNamed();
+      if (!Array.isArray(languages)) return languages;
       const made = await engine.fromText(
         turn.by,
         where,
@@ -373,6 +405,7 @@ async function carryOut(
         templateId === "" ? undefined : templateId,
         inGroup ? turn.messageId : undefined,
         outlets,
+        languages,
       );
       // Nobody named a template: the one that does not do is the group's.
       const groups = inGroup && templateId === "";
@@ -763,18 +796,206 @@ async function carryOut(
     }
 
     case "templates": {
-      const count = await sendTemplates(
-        ops.api,
-        turn.chatId,
-        renderer,
-        addressOf({ chatId: turn.chatId, threadId, replyTo: turn.messageId ?? null }),
-      );
+      const count = await sendTemplates(ops.api, turn.chatId, renderer, address);
       return count > 0
         ? yes(
             `The bot sent the sample pictures of ${count} templates, each with its name and what it is for.`,
             null,
           )
         : no("There are no templates to show; the bot said so.", null);
+    }
+
+    case "translate": {
+      if (text === "") return no("`text` must hold the words to translate, as the person gave them.", null);
+      const named = outletsNamed();
+      if (!Array.isArray(named)) return named;
+      const asked = languagesNamed();
+      if (!Array.isArray(asked)) return asked;
+      const outlet = pageOf(named);
+      const usual = outlet?.profile.language ?? undefined;
+      const languages = asked.length === 0 && usual !== undefined ? [usual] : asked;
+      if (languages.length === 0) {
+        return no("No language was named. Nothing was translated: ask which language they want.", null);
+      }
+      const from = languageOf(text);
+      const wanted = languages.filter((language) => from === undefined || !sameLanguage(language, from));
+      if (wanted.length === 0) return no("The words are in that language already. Nothing was sent.", null);
+      const spent = (usage: StepUsage[]): void => turn.spent?.(usage);
+      const made = await Promise.all(
+        wanted.map(async (language) => {
+          try {
+            return { language, found: await engine.translateWords(text, language, { outlet, spent }) };
+          } catch (error) {
+            if (!(error instanceof ClaudeError)) throw error;
+            deps.log.warn("words could not be translated", { language, code: error.code });
+            return { language, found: undefined };
+          }
+        }),
+      );
+      let here = address;
+      const send = async (words: string): Promise<void> => {
+        await ops.api.sendMessage(turn.chatId, words, here);
+        here = threadAlone(address);
+      };
+      // The translation stands alone in its message: it is copied from there.
+      for (const { found } of made) for (const part of pieces(found?.text ?? "")) await send(part);
+      for (const { language, found } of made) {
+        if (found !== undefined && found.doubts.length > 0) await send(M.textChecks(language, found.doubts));
+      }
+      const list = (ok: boolean): string =>
+        made
+          .filter(({ found }) => (found !== undefined) === ok)
+          .map(({ language }) => language)
+          .join(", ");
+      if (list(false) === "") {
+        return yes(
+          `The bot sent the translation (${list(true)}), each in a message of its own, ready to copy, and below it whatever a person should check. Do not repeat it.`,
+          null,
+        );
+      }
+      return no(
+        `${list(true) === "" ? "" : `Sent in: ${list(true)}. `}The model gave no translation just now, so it was not sent in: ${list(false)}. It can be asked for again in a while.`,
+        null,
+      );
+    }
+
+    case "languages": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const languages = languagesNamed();
+      if (!Array.isArray(languages)) return languages;
+      if (languages.length === 0) return no("`languages` must name the languages it is wanted in.");
+      const ready = APPROVED.includes(job.state) ? job : await settled(job);
+      if (isRefusal(ready)) return ready;
+      switch (await engine.inLanguages(job.id, languages, turn.by)) {
+        case "done":
+          return yes(
+            `A request like #${job.id} is being made in each of these languages: ${languages.join(", ")}. The bot posts the ${comes(job)} of each; request #${job.id} stays as it is.`,
+          );
+        case "same":
+          return no(`Request #${job.id} is in that language already. Nothing was made.`);
+        default:
+          return no(
+            job.kind === "montage"
+              ? `Montage #${job.id} cannot be made in another language from here. Nothing was made.`
+              : `Request #${job.id} has no texts yet that could be translated. ${stands(job.id)}`,
+          );
+      }
+    }
+
+    case "subtitles": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const languages = languagesNamed();
+      if (!Array.isArray(languages)) return languages;
+      const ready = APPROVED.includes(job.state) ? job : await settled(job);
+      if (isRefusal(ready)) return ready;
+      const { look } = action;
+      const there = engine.view(ready).subtitles;
+      if (ready.wish?.subtitles === true && there !== undefined) {
+        const more = languages.filter((language) => !sameLanguage(language, there.language));
+        if (more.length === 0 && (look === null || look === there.look)) {
+          return no(`Request #${job.id} has these subtitles already. Nothing was changed.`);
+        }
+        const done: string[] = [];
+        if (look !== null && look !== there.look) {
+          if ((await engine.setLook(job.id, look, turn.by)) !== "done") {
+            return no(
+              `The subtitles of request #${job.id} cannot be drawn in another look now. ${stands(job.id)}`,
+            );
+          }
+          done.push(`The subtitles of request #${job.id} are being drawn in the look "${look}".`);
+        }
+        if (more.length > 0) {
+          if ((await engine.inLanguages(job.id, more, turn.by)) !== "done") {
+            return no(`No request like #${job.id} could be made in another language. ${stands(job.id)}`);
+          }
+          done.push(`A request like it is being made with subtitles in: ${more.join(", ")}.`);
+        }
+        return yes(`${done.join(" ")} The bot posts what becomes of it.`);
+      }
+      const given = { languages, ...(look === null ? {} : { look }) };
+      switch (await engine.addSubtitles(job.id, given, turn.by)) {
+        case "done":
+          return yes(
+            APPROVED.includes(ready.state) || ready.state === "delivered"
+              ? `Request #${job.id} was approved and stays as it is; a request like it is being made with subtitles. The bot posts its ${comes(job)}.`
+              : `What is said in the clips of request #${job.id} is being written out for its subtitles, which takes a while. The bot posts its ${comes(job)} with them.`,
+          );
+        case "no_clips":
+          return no(`Request #${job.id} has no clip: there is nobody whose words could be written.`);
+        default:
+          return no(`Subtitles cannot be added to request #${job.id} now. ${stands(job.id)}`);
+      }
+    }
+
+    case "term": {
+      const words = termSaid(text);
+      if (words === undefined) {
+        return no("`text` must hold the word and what stands for it, as `word = translation`.", null);
+      }
+      const languages = languagesNamed();
+      if (!Array.isArray(languages)) return languages;
+      if (languages.length === 0) {
+        return no("`languages` must name the language of the translation. Ask which it is.", null);
+      }
+      for (const language of languages) {
+        const wrong = unfitTerm(words, language);
+        if (wrong === "long") {
+          return no(
+            `Each side of a glossary entry has at most ${TERM_MAX} characters. Nothing was added.`,
+            null,
+          );
+        }
+        if (wrong === "letters") {
+          return no(
+            `"${words.target}" is not written in the letters of "${language}". The original stands before the sign and its translation after it. Nothing was added.`,
+            null,
+          );
+        }
+      }
+      if (admin) {
+        for (const language of languages) {
+          const entry = { ...words, language, status: "approved" as const, byId: turn.by, jobId: null };
+          store.addTerm(entry, clock.now());
+        }
+        return yes("It is in the glossary, and every translation from now on holds to it.", null);
+      }
+      const asked = [];
+      for (const language of languages) {
+        const entry = { ...words, language, byId: turn.by, jobId: null };
+        asked.push(await proposeTerm({ ...deps, api: ops.api }, entry));
+      }
+      if (asked.every((one) => one === "known")) return yes("The glossary has it already, just so.", null);
+      return yes(
+        "An admin has to approve it first. The bot put it before the admins; it is used once one of them approves it.",
+        null,
+      );
+    }
+
+    case "remove_term": {
+      if (!admin) {
+        return no("Only an admin takes a word out of the glossary. Nothing was changed.", null);
+      }
+      const languages = languagesNamed();
+      if (!Array.isArray(languages)) return languages;
+      const spelled = oneSpelling(termSaid(text)?.source ?? text);
+      const found = store
+        .terms()
+        .filter(
+          (term) =>
+            oneSpelling(term.source) === spelled &&
+            (languages.length === 0 || languages.some((one) => sameLanguage(one, term.language))),
+        );
+      if (found.length === 0) return no("The glossary has no such word. `terms` shows what is in it.", null);
+      for (const { id } of found) store.removeTerm(id);
+      const gone = found.map(({ source, target, language }) => `${source} = ${target} (${language})`);
+      return yes(`Taken out of the glossary: ${gone.join("; ")}.`, null);
+    }
+
+    case "terms": {
+      await sendTerms({ ...deps, api: ops.api }, { chatId: turn.chatId, by: turn.by, address });
+      return yes("The bot sent the glossary.", null);
     }
 
     case "delete_template": {

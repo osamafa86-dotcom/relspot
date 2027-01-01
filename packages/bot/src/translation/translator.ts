@@ -11,8 +11,8 @@ import type { Unit } from "./units.ts";
 
 /** The texts of one post, and what their translation has to hold to. */
 export interface TextsToTranslate {
-  /** The language of the original. */
-  from: string;
+  /** The language of the original. Undefined: nobody can tell. */
+  from: string | undefined;
   to: string;
   units: readonly Unit[];
   /** What the editor wrote, for the translator to know what it is about. */

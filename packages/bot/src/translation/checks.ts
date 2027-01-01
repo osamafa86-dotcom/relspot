@@ -125,8 +125,8 @@ export function writtenIn(text: string, language: string): boolean | undefined {
   return (text.match(/\p{L}/gu) ?? []).every((letter) => own.test(letter) || letter === "ـ");
 }
 
-function leftIn(text: string, from: string, to: string): string | undefined {
-  const script = scriptOf(from);
+function leftIn(text: string, from: string | undefined, to: string): string | undefined {
+  const script = from === undefined ? undefined : scriptOf(from);
   if (script === undefined || script === scriptOf(to)) return undefined;
   return SCRIPTS[script]?.exec(text.replace(/[\u060c\u061b\u061f\u0640\u0660-\u066c]/g, ""))?.[0];
 }
@@ -168,7 +168,8 @@ export function lineProblems(
 }
 
 export interface TextRules {
-  from: string;
+  /** Undefined: nobody can tell. */
+  from: string | undefined;
   to: string;
   terms: readonly Pick<TermRow, "id" | "source" | "target">[];
   banned: readonly string[];

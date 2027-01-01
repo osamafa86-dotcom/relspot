@@ -30,6 +30,8 @@ const act = (name: ChatAnswer["actions"][number]["do"], jobId: number | null) =>
   text: null,
   templateId: null,
   outlets: [],
+  languages: [],
+  look: null,
 });
 
 describe("the live check of the conversation", () => {

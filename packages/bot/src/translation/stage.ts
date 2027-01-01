@@ -13,9 +13,11 @@ import { Stop } from "../stop.ts";
 import type { JobRow, TermRow } from "../store/store.ts";
 import { lineProblems, problemInWords, writtenIn } from "./checks.ts";
 import { MISSING, spokenOf } from "./cues.ts";
+import { unfitTerm } from "./glossary.ts";
 import { changedLines, isInWords, type LineChange, linesSaid, numberedLines } from "./lines.ts";
-import type { WishMaterial } from "./prompts.ts";
+import type { LearnInput, WishMaterial } from "./prompts.ts";
 import type { ClipLines, KeptTranslation } from "./schemas.ts";
+import { termsIn, termUsed } from "./terms.ts";
 import { Translator, type Unsettled } from "./translator.ts";
 import { type Unit, unitsOf, withUnits } from "./units.ts";
 import { type Asked, wishIn } from "./wish.ts";
@@ -27,6 +29,9 @@ export type TranslationDeps = Pick<
   /** One request to the model: what it used is recorded, and what the admins have to see to they are told. */
   ask<T>(jobId: number, request: () => Promise<StepResult<T>>): Promise<T>;
 };
+
+/** One request to the model, in whatever way what it used is recorded. */
+type Asks = <T>(request: () => Promise<StepResult<T>>) => Promise<T>;
 
 interface Run {
   signal?: AbortSignal | undefined;
@@ -90,11 +95,15 @@ export class TranslationStage {
   }
 
   #translator(jobId: number): Translator {
-    const { claude, ask, log } = this.#deps;
+    return this.#translatorBy((request) => this.#deps.ask(jobId, request));
+  }
+
+  #translatorBy(ask: Asks): Translator {
+    const { claude, log } = this.#deps;
     return new Translator({
-      translate: (input, signal) => ask(jobId, () => claude.translate(input, signal)),
-      speech: (input, signal) => ask(jobId, () => claude.translateSpeech(input, signal)),
-      review: (input, signal) => ask(jobId, () => claude.review(input, signal)),
+      translate: (input, signal) => ask(() => claude.translate(input, signal)),
+      speech: (input, signal) => ask(() => claude.translateSpeech(input, signal)),
+      review: (input, signal) => ask(() => claude.review(input, signal)),
       log,
     });
   }
@@ -567,6 +576,82 @@ export class TranslationStage {
       return rest === "" ? { kind: "lines", clips, rest: "" } : { kind: "none" };
     }
     return { kind: "lines", clips: changedLines(clips, look, changes), rest };
+  }
+
+  // ----- words without a request
+
+  /**
+   * A text by itself in this language, compared with its original and held to the glossary.
+   * Undefined: it could not be had.
+   */
+  async alone(
+    text: string,
+    { to, about, ask }: { to: string; about: About; ask: Asks },
+  ): Promise<{ text: string; doubts: string[] } | undefined> {
+    const made = await this.#translatorBy(ask).texts({
+      from: languageOf(text),
+      to,
+      units: [{ id: "text", what: "a text of its own, as it stands", text }],
+      terms: this.#terms(to),
+      banned: about.banned,
+      ...(about.outlet === undefined ? {} : { outlet: about.outlet }),
+    });
+    const written = made.texts.get("text") ?? "";
+    if (written.trim() === "") return undefined;
+    return {
+      text: written,
+      doubts: [
+        ...made.doubts,
+        ...this.#inWords(made.problems),
+        ...(made.reviewed ? [] : [M.textNotReviewed]),
+      ],
+    };
+  }
+
+  // ----- what corrections teach
+
+  /** What people wrote in place of the translator's words, in a draft as it stands. */
+  corrections(draft: Draft): LearnInput | undefined {
+    const { translation, subtitles = [] } = draft;
+    const clips = subtitles.filter(({ from, language }) => !sameLanguage(from, language));
+    const [clip] = clips;
+    const to = translation?.to ?? clip?.language;
+    if (to === undefined) return undefined;
+    const stood = translation === undefined ? new Map<string, string>() : this.#textsOf(draft);
+    const corrections = [
+      ...[...stood].map(([id, now]) => ({
+        source: translation?.source[id] ?? "",
+        was: translation?.first[id] ?? now,
+        now,
+      })),
+      ...clips.flatMap(({ lines }) =>
+        lines.map(({ source, text, was = text }) => ({ source, was, now: text })),
+      ),
+    ].filter(({ source, was, now }) => was !== now && now.trim() !== "" && source.trim() !== "");
+    const from = translation?.from ?? clip?.from;
+    return corrections.length === 0
+      ? undefined
+      : { ...(from === undefined ? {} : { from }), to, corrections };
+  }
+
+  /** The names and terms these corrections settle: only what stands in one, on both of its sides. */
+  async learned(jobId: number, input: LearnInput): Promise<{ source: string; target: string }[]> {
+    const { claude, ask } = this.#deps;
+    const { terms } = await ask(jobId, () => claude.learn(input));
+    return terms
+      .map(({ source, target }) => ({ source: source.trim(), target: target.trim() }))
+      .filter(
+        (term) =>
+          term.source !== "" &&
+          term.target !== "" &&
+          unfitTerm(term, input.to) === undefined &&
+          input.corrections.some(
+            ({ source, was, now }) =>
+              termsIn(source, [{ id: 1, source: term.source }]).length > 0 &&
+              termUsed(now, term.target) &&
+              !termUsed(was, term.target),
+          ),
+      );
   }
 
   // ----- the posts
