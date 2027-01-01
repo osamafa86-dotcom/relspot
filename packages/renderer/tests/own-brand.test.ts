@@ -191,6 +191,58 @@ describe("a job's own brand", () => {
     expect(await bright(dir)).toBeGreaterThan((await bright(plain)) * 1.1);
   });
 
+  // Most Arabic typefaces ask for lines of 1.5 to 1.9 times their size, and this is one of them.
+  it("sets a typeface made for high lines on the lines the templates were drawn with", async () => {
+    const word = "الانتخابات";
+    const spec: JobSpec = {
+      version: 1,
+      media: [{ id: "m1", kind: "image", file: "m1.jpg" }],
+      pieces: [
+        { id: "p1", templateId: "text", fields: { headline: word }, media: {}, sizes: ["1:1"] },
+        {
+          id: "p2",
+          templateId: "news",
+          fields: {
+            category: "محليات",
+            headline: "افتتاح خط القطار الجديد بين المركز والمطار",
+            highlight: word,
+          },
+          media: { main: [{ mediaId: "m1" }] },
+          sizes: ["4:5", "16:9"],
+        },
+        {
+          id: "p3",
+          templateId: "quote",
+          fields: { quote: "افتتاح خط القطار الجديد بين المركز والمطار", speaker: word },
+          media: {},
+          sizes: ["9:16"],
+        },
+      ],
+    };
+    const own = await makeJob(spec);
+    const face = { file: "title.woff2", weight: 700 };
+    await giveBrand(own, { name: "Kuzey", fonts: { heading: face, body: face } }, (to) =>
+      copyFile(path.join(repoBrand, "fonts", "ibm-plex-sans-arabic-700.woff2"), path.join(to, face.file)),
+    );
+    const plain = await makeJob(spec);
+    const [drawn, builtin] = await Promise.all([
+      renderJob(deps, own, { quality: "preview" }),
+      renderJob(deps, plain, { quality: "preview" }),
+    ]);
+    expect(builtin.failures).toEqual([]);
+    expect(drawn.failures).toEqual([]);
+    // The built-in brand draws Arabic with the same file, so the word stands where it stood.
+    const [here, there] = await Promise.all(
+      [own, plain].map((dir) => sharp(path.join(dir, out)).greyscale().raw().toBuffer()),
+    );
+    if (here === undefined || there === undefined) throw new Error("no picture");
+    const apart = here.reduce(
+      (count, value, at) => count + (Math.abs(value - (there[at] ?? 0)) > 60 ? 1 : 0),
+      0,
+    );
+    expect(apart / here.length).toBeLessThan(0.002);
+  });
+
   it("fails every piece by name when it cannot be used", async () => {
     const dir = await makeJob(text({ sizes: ["1:1", "9:16"] }));
     await giveBrand(dir, { name: "Kuzey", logo: { file: "gone.png" } });
