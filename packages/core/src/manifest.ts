@@ -128,7 +128,9 @@ const manifestSchema = z.strictObject({
       detailMaxChars: z.number().int().positive(),
     })
     .optional(),
-  subtitles: z.strictObject({ raisedUntilSec: z.number().min(0).optional() }).optional(),
+  subtitles: z
+    .strictObject({ raisedUntilSec: z.number().min(0).optional(), only: z.literal(true).optional() })
+    .optional(),
   example: z.strictObject({
     fields: z.record(z.string(), fieldValueSchema),
     cue: z

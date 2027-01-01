@@ -35,7 +35,7 @@
     }
   ],
   "motion": { "inSec": 1.9, "outSec": 4.1, "tailSec": 3.6 },
-  "subtitles": {},
+  "subtitles": { "only": true },
   "example": {
     "fields": {
       "category": "Şehir merkezi",

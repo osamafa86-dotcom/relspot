@@ -118,15 +118,25 @@ function describe(issue: PieceIssue, piece: Piece, manifest: TemplateManifest): 
   }
 }
 
+/** Why a template cannot carry a request. */
+export type Misfit =
+  "needs_picture" | "no_place_for_picture" | "no_place_for_clip" | "needs_subtitles" | "no_subtitles";
+
+/** The templates that can show what a request with subtitles has, or are of use to one without. */
+export const forSubtitles = (manifests: TemplateManifest[], subtitled: boolean): TemplateManifest[] =>
+  manifests.filter(({ subtitles }) => (subtitled ? subtitles !== undefined : subtitles?.only !== true));
+
 /**
  * Why a template cannot carry a request with these files, or undefined when it can: text
- * alone needs a template that does without a picture, and every picture and clip needs a
- * place that takes its kind.
+ * alone needs a template that does without a picture, every picture and clip needs a place
+ * that takes its kind, and subtitles a template that shows them.
  */
 export function misfit(
   manifest: TemplateManifest,
   kinds: readonly MediaItem["kind"][],
-): "needs_picture" | "no_place_for_picture" | "no_place_for_clip" | undefined {
+  subtitled = false,
+): Misfit | undefined {
+  if (forSubtitles([manifest], subtitled).length === 0) return subtitled ? "no_subtitles" : "needs_subtitles";
   if (kinds.length === 0) return manifest.media.some((slot) => slot.min > 0) ? "needs_picture" : undefined;
   const homeless = kinds.find((kind) => !manifest.media.some((slot) => takes(slot, kind)));
   if (homeless === undefined) return undefined;

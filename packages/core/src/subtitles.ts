@@ -29,6 +29,8 @@ export interface Subtitles {
 export interface SubtitleRules {
   /** Until this second something of the template's own stands where they go, and they stand above it. */
   raisedUntilSec?: number | undefined;
+  /** It is made for clips with subtitles: it is not offered for anything else. */
+  only?: true | undefined;
 }
 
 const words = z.string().trim().min(1, "must hold a word");

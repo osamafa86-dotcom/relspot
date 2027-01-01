@@ -17,7 +17,7 @@
     }
   ],
   "motion": { "inSec": 0, "outSec": 0 },
-  "subtitles": {},
+  "subtitles": { "only": true },
   "example": {
     "fields": {},
     "cue": { "text": "Bu sabah erkenden geldiler", "key": "erkenden geldiler" }

@@ -586,7 +586,16 @@ async function carryOut(
         chosen.manifest,
         // All that came for a montage is one video by now.
         job.kind === "montage" ? ["video"] : store.listMedia(job.id).map((item) => item.kind),
+        job.wish?.subtitles === true,
       );
+      if (wrong === "needs_subtitles") {
+        return no(
+          `The template "${templateId}" is for clips with subtitles, and request #${job.id} asks for none.`,
+        );
+      }
+      if (wrong === "no_subtitles") {
+        return no(`The template "${templateId}" shows no subtitles, and request #${job.id} has them.`);
+      }
       if (wrong === "needs_picture") {
         return no(
           `Request #${job.id} has no picture, and the template "${templateId}" cannot do without one.`,

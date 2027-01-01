@@ -21,7 +21,11 @@ export interface Identity {
   /** The longest a video may be: the shorter of the outlet's limit and the settings'. */
   maxSec: number | undefined;
   /** The outlet's among these templates; all of them when none of its can carry such files. */
-  templates(all: TemplateManifest[], kinds: readonly MediaItem["kind"][]): TemplateManifest[];
+  templates(
+    all: TemplateManifest[],
+    kinds: readonly MediaItem["kind"][],
+    subtitled?: boolean,
+  ): TemplateManifest[];
   /** What it holds to, as the model is told it for this. Nothing to tell of one that sets nothing. */
   rules(task: OutletTask): { outlet?: string };
 }
@@ -45,9 +49,10 @@ export function identityOf(
     networks:
       profile.networks.length > 0 ? profile.networks.flatMap((id) => PLATFORMS[id] ?? []) : config.platforms,
     maxSec: limits.length === 0 ? undefined : Math.min(...limits),
-    templates: (all, kinds) => {
+    templates: (all, kinds, subtitled) => {
       const own = all.filter(
-        (manifest) => profile.templates.includes(manifest.id) && misfit(manifest, kinds) === undefined,
+        (manifest) =>
+          profile.templates.includes(manifest.id) && misfit(manifest, kinds, subtitled) === undefined,
       );
       return own.length > 0 ? own : all;
     },

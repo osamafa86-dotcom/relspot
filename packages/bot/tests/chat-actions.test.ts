@@ -782,9 +782,9 @@ describe("templates", () => {
       do: "templates",
       jobId: null,
       done: true,
-      result: expect.stringMatching(/4 templates/),
+      result: expect.stringMatching(/6 templates/),
     });
-    expect(t.tg.to(t.editor.id)).toHaveLength(4);
+    expect(t.tg.to(t.editor.id)).toHaveLength(6);
   });
 
   it("is a refusal, not a throw, when Telegram will not take the message", async () => {

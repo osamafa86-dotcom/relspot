@@ -279,6 +279,8 @@ describe("the rest of the state", () => {
       ["frame", true, false],
       ["news", true, false],
       ["quote", false, false],
+      ["speech", true, false],
+      ["subtitles", true, false],
       ["text", false, false],
     ]);
     // Only the template for text alone has no place for a picture or a clip.

@@ -107,7 +107,11 @@ describe("a request", () => {
             snapshot: { mediaType: "image/jpeg", base64: readFileSync(tiny).toString("base64") },
           },
         ],
-        templates: t.renderer.templates().map((info) => info.manifest),
+        // Those for clips with subtitles are not offered to a request that asks for none.
+        templates: t.renderer
+          .templates()
+          .map((info) => info.manifest)
+          .filter((manifest) => manifest.subtitles?.only !== true),
         defaultSizes: ["9:16", "1:1"],
       },
     ]);

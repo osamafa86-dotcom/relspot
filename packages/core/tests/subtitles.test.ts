@@ -109,6 +109,7 @@ describe("a template that shows subtitles", () => {
     expect(parseManifest(manifest({ subtitles: { raisedUntilSec: 6.5 } })).subtitles).toEqual({
       raisedUntilSec: 6.5,
     });
+    expect(parseManifest(manifest({ subtitles: { only: true } })).subtitles).toEqual({ only: true });
     expect(() => parseManifest(manifest({ subtitles: { raisedUntilSec: -1 } }))).toThrow(ManifestError);
   });
 

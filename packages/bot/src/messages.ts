@@ -1,6 +1,7 @@
 import type { SubtitleLook } from "@relspot/core";
 import type { AiPreset } from "./ai/routes.ts";
 import type { AiStep } from "./ai/steps.ts";
+import type { Misfit } from "./draft.ts";
 import type { JobState } from "./job-states.ts";
 import type { CutFault } from "./montage/story.ts";
 import type { KitNotice, Lack } from "./outlets/answer.ts";
@@ -169,6 +170,15 @@ const whatCame = (g: Gathered): string[] => [
   ...(g.documents > 0 ? [count(g.documents, DOCUMENTS)] : []),
   ...(g.text ? ["النص"] : []),
 ];
+
+/** What a template has against a request, said of the template. */
+const MISFITS: Record<Misfit, string> = {
+  needs_picture: "يحتاج صورة أو مقطع فيديو مع النص",
+  no_place_for_picture: "لا يأخذ صوراً",
+  no_place_for_clip: "لا يأخذ مقاطع الفيديو",
+  needs_subtitles: "مخصّص لمقاطع عليها ترجمة أو سبتايتل",
+  no_subtitles: "لا يعرض السبتايتل",
+};
 
 /** The two looks of the subtitles, as the team knows them. */
 export const LOOK_NAMES: Record<SubtitleLook, string> = { line: "شرطة الشعار", headline: "المانشيت" };
@@ -1230,18 +1240,8 @@ export const M = {
         : [`وأُلغي معه ما لم يكتمل من الطلبات: ${at.cancelled.map((id) => `#${id}`).join("، ")}.`]),
     ].join("\n"),
   /** The material does not fit the style the group is linked to. */
-  groupStyleMisfit: (
-    jobId: number,
-    style: string,
-    why: "needs_picture" | "no_place_for_picture" | "no_place_for_clip",
-  ): string =>
-    `الطلب #${jobId}: نمط هذا الجروب «${style}» ${
-      why === "needs_picture"
-        ? "يحتاج صورة أو مقطع فيديو مع النص"
-        : why === "no_place_for_clip"
-          ? "لا يأخذ مقاطع الفيديو"
-          : "لا يأخذ صوراً"
-    }، فلم أصمّم الطلب. أرسلوه حيث النمط المناسب، أو يغيّر أحد مشرفي البوت نمط الجروب بـ /link.`,
+  groupStyleMisfit: (jobId: number, style: string, why: Misfit): string =>
+    `الطلب #${jobId}: نمط هذا الجروب «${style}» ${MISFITS[why]}، فلم أصمّم الطلب. أرسلوه حيث النمط المناسب، أو يغيّر أحد مشرفي البوت نمط الجروب بـ /link.`,
   groupStyleGone: (jobId: number): string =>
     `الطلب #${jobId}: حُذف القالب الذي رُبط به هذا الجروب. يختار أحد مشرفي البوت نمطاً آخر بـ /link، ثم اضغطوا إعادة المحاولة.`,
   /** To a press of a button in a group that is not linked, or no longer. */

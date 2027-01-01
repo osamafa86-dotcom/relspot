@@ -17,7 +17,7 @@ export function repositoryTemplates(): TemplateInfo[] {
     });
 }
 
-/** The four built-in manifests, in the order the tests name them. */
+/** The built-in manifests of requests without subtitles, in the order the tests name them. */
 export function builtinManifests(): TemplateManifest[] {
   const all = new Map(repositoryTemplates().map((t) => [t.manifest.id, t.manifest]));
   return ["news", "quote", "frame", "text"].map((id) => {

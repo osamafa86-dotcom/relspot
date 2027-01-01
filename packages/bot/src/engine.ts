@@ -82,7 +82,7 @@ import {
   STYLE_OF_REFERENCE,
   storedManifest,
 } from "./designing.ts";
-import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
+import { buildJobSpec, completeDraft, forSubtitles, misfit, shownFields } from "./draft.ts";
 import { DriveError } from "./drive.ts";
 import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
 import { folderBytes, inputName, jobDir, removeJobMedia, shareFile, writeJobSpec } from "./job-files.ts";
@@ -365,6 +365,9 @@ const TAKE_UP_LONGEST_MS = 30 * 60_000;
 const TAKE_UP_WORK_LIMIT = 5;
 /** The states a restart may find a job in and has to look at. A job still gathering is the intake's. */
 const UNFINISHED = JOB_STATES.filter((state) => state !== "collecting" && !FINISHED.includes(state));
+
+/** Whether what is said in its clips is written under them. */
+const subtitled = (job: Pick<JobRow, "wish">): boolean => job.wish?.subtitles === true;
 
 /** Only the engine writes these notes, so they are read back as they were written. */
 const notesOf = (job: JobRow): Notes =>
@@ -1128,8 +1131,8 @@ export class JobEngine {
   }
 
   /** Whether the template can carry the request: what `misfit` finds nothing against. */
-  #suits(job: Pick<JobRow, "id" | "kind">, manifest: TemplateManifest): boolean {
-    return misfit(manifest, this.#kinds(job)) === undefined;
+  #suits(job: Pick<JobRow, "id" | "kind" | "wish">, manifest: TemplateManifest): boolean {
+    return misfit(manifest, this.#kinds(job), subtitled(job)) === undefined;
   }
 
   /** The editor chose the template: Claude fills that one. The video of a montage is put into it as it is. */
@@ -2304,7 +2307,7 @@ export class JobEngine {
         const aside = this.#aside(job.id);
         return await this.#montage.tell(job, footage, {
           ...(aside === undefined ? {} : { aside }),
-          templates: this.#offered(job, this.#videoTemplates(), ["video"], pinned),
+          templates: this.#offered(job, this.#videoTemplates(job, false), ["video"], pinned),
           ...(pinned === undefined ? {} : { pinnedTemplateId: pinned }),
           ...(exchange === undefined ? {} : { exchange }),
           signal,
@@ -2330,12 +2333,15 @@ export class JobEngine {
     kinds: MediaItem["kind"][],
     pinned: string | undefined,
   ): TemplateManifest[] {
-    return pinned === undefined ? this.#identity(job).templates(all, kinds) : all;
+    const offered = forSubtitles(all, subtitled(job));
+    return pinned === undefined ? this.#identity(job).templates(offered, kinds, subtitled(job)) : offered;
   }
 
-  /** The templates the video of a montage can be put into; with a job, its own too, when it has one. */
-  #videoTemplates(job?: JobRow): TemplateManifest[] {
-    return this.#manifests(job).filter((manifest) => misfit(manifest, ["video"]) === undefined);
+  /** The templates the video of a montage can be put into: its own too, when it has one, or the team's alone. */
+  #videoTemplates(job: JobRow, withOwn = true): TemplateManifest[] {
+    return this.#manifests(withOwn ? job : undefined).filter(
+      (manifest) => misfit(manifest, ["video"], subtitled(job)) === undefined,
+    );
   }
 
   /** The template a request has to be made in: the one that was chosen for it, or its group's. */
@@ -2370,7 +2376,7 @@ export class JobEngine {
         "understanding",
       );
     }
-    const wrong = misfit(style, this.#kinds(job));
+    const wrong = misfit(style, this.#kinds(job), subtitled(job));
     if (wrong !== undefined) {
       throw new Stop(
         "style_misfit",
@@ -3307,7 +3313,7 @@ export class JobEngine {
     const media = await this.#download(job);
     const briefs = await this.#inspect(job, media);
     // The job's own template is one of those its text can be put into.
-    const templates = this.#manifests(job);
+    const templates = forSubtitles(this.#manifests(job), subtitled(job));
     const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
     const input: EditInput = {
       editorText: job.editorText,
@@ -3383,7 +3389,7 @@ export class JobEngine {
     if (unchosen) {
       const footage = await this.#montage.read(job, { signal });
       const told = await this.#montage.tell(job, footage, {
-        templates: this.#offered(job, this.#videoTemplates(), ["video"], pinnedTemplateId),
+        templates: this.#offered(job, this.#videoTemplates(job, false), ["video"], pinnedTemplateId),
         ...pinned,
         words: instruction,
         signal,

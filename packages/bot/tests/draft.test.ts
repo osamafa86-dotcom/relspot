@@ -1,8 +1,8 @@
 import { type MediaItem, parseManifest, type SizeId } from "@relspot/core";
 import { describe, expect, it } from "vitest";
 import type { Draft } from "../src/claude/schemas.ts";
-import { buildJobSpec, completeDraft, shownFields } from "../src/draft.ts";
-import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
+import { buildJobSpec, completeDraft, forSubtitles, misfit, shownFields } from "../src/draft.ts";
+import { builtinManifests, catalogOf, repositoryTemplates } from "./helpers/catalog.ts";
 
 const catalog = catalogOf(builtinManifests());
 const defaults = { sizes: ["9:16", "1:1"] as SizeId[] };
@@ -55,6 +55,24 @@ const typed = parseManifest({
   media: [{ slot: "main", accepts: ["image"], min: 1, max: 1, fits: ["cover"], defaultFit: "cover" }],
   example: { fields: { headline: "عنوان" } },
 });
+describe("templates and subtitles", () => {
+  const all = repositoryTemplates().map(({ manifest }) => manifest);
+  const ids = (subtitled: boolean) => forSubtitles(all, subtitled).map(({ id }) => id);
+
+  it("offers the templates for subtitled clips to those alone, and to them no other that shows none", () => {
+    expect(ids(false).sort()).toEqual(["frame", "news", "quote", "text"]);
+    expect(ids(true).sort()).toEqual(["news", "speech", "subtitles"]);
+  });
+
+  it("says why one cannot carry the other", () => {
+    const of = (id: string) => all.find((manifest) => manifest.id === id) as (typeof all)[number];
+    expect(misfit(of("speech"), ["video"])).toBe("needs_subtitles");
+    expect(misfit(of("speech"), ["video"], true)).toBeUndefined();
+    expect(misfit(of("frame"), ["video"], true)).toBe("no_subtitles");
+    expect(misfit(of("speech"), ["image"], true)).toBe("no_place_for_picture");
+  });
+});
+
 const withTyped = catalogOf([...builtinManifests(), typed]);
 const headlineOnly = [{ key: "headline", value: "عنوان" }];
 
