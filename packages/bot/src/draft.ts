@@ -11,6 +11,7 @@ import {
   type SizeId,
   splitPhrase,
   type TemplateManifest,
+  takes,
   validatePiece,
 } from "@relspot/core";
 import type { Draft, FieldEntry } from "./claude/schemas.ts";
@@ -126,7 +127,7 @@ export function misfit(
   kinds: readonly MediaItem["kind"][],
 ): "needs_picture" | "no_place_for_picture" | "no_place_for_clip" | undefined {
   if (kinds.length === 0) return manifest.media.some((slot) => slot.min > 0) ? "needs_picture" : undefined;
-  const homeless = kinds.find((kind) => !manifest.media.some((slot) => slot.accepts.includes(kind)));
+  const homeless = kinds.find((kind) => !manifest.media.some((slot) => takes(slot, kind)));
   if (homeless === undefined) return undefined;
   return homeless === "image" ? "no_place_for_picture" : "no_place_for_clip";
 }
@@ -207,7 +208,7 @@ export function buildJobSpec(
     labels.set(id, where);
     const placed: Piece["media"] = {};
     if (item) {
-      const slot = manifest.media.find((s) => s.accepts.includes(item.kind));
+      const slot = manifest.media.find((s) => takes(s, item.kind));
       if (!slot) {
         unplaced.add(id);
         const picturesOnly = item.kind === "video" && manifest.media.some((s) => s.accepts.includes("image"));

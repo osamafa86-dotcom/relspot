@@ -1,3 +1,25 @@
+export {
+  type Cut,
+  cutFrames,
+  cutIssues,
+  cutMedia,
+  cutSchema,
+  cutSec,
+  type Focus,
+  readingSec,
+  SCENE_TEXT_KINDS,
+  type Scene,
+  type SceneText,
+  type SceneTextKind,
+  type SceneTextRules,
+  type SceneTextTime,
+  sceneFrames,
+  sceneSec,
+  sceneStarts,
+  sceneTextSchema,
+  sceneTextTimes,
+  type Tone,
+} from "./cut.ts";
 export { countGraphemes, type FieldDef, type FieldValue } from "./fields.ts";
 export {
   type JobSpec,
@@ -8,9 +30,12 @@ export {
   type PieceIssue,
   type PieceIssueCode,
   parseJobSpec,
+  pieceMedia,
   validatePiece,
 } from "./job.ts";
 export {
+  FILE_KINDS,
+  type FileKind,
   formatZodIssues,
   ManifestError,
   MEDIA_FITS,
@@ -21,6 +46,7 @@ export {
   OWN_TEMPLATE_ID,
   parseManifest,
   type TemplateManifest,
+  takes,
 } from "./manifest.ts";
 export { type Motion, type MotionForm, motionForm, playedSec } from "./motion.ts";
 export { SIZE_IDS, SIZES, type SizeId } from "./sizes.ts";

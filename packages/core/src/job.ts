@@ -1,23 +1,26 @@
 import { z } from "zod";
+import { type Cut, cutIssues, cutMedia, cutSchema } from "./cut.ts";
 import { checkFields, type FieldIssueCode, type FieldValue } from "./fields.ts";
 import {
+  FILE_KINDS,
+  type FileKind,
   fieldValueSchema,
   formatZodIssues,
   MEDIA_FITS,
-  MEDIA_KINDS,
   type MediaFit,
-  type MediaKind,
   type TemplateManifest,
+  takes,
 } from "./manifest.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
 
 /** One input file of a job. `file` is relative to `<jobDir>/input`. */
 export interface MediaItem {
   id: string;
-  kind: MediaKind;
+  kind: FileKind;
   file: string;
 }
 
+/** A file in a slot, or a cut where the slot takes a clip. */
 export interface MediaPlacement {
   mediaId: string;
   fit?: MediaFit | undefined;
@@ -47,6 +50,8 @@ export interface JobSpec {
   version: 1;
   media: MediaItem[];
   pieces: Piece[];
+  /** Videos cut from the files. A piece places one by its id, as it would a clip. */
+  cuts?: Cut[] | undefined;
 }
 
 export class JobSpecError extends Error {
@@ -80,8 +85,9 @@ const pieceSchema = z.strictObject({
 });
 const jobSchema = z.strictObject({
   version: z.literal(1),
-  media: z.array(z.strictObject({ id, kind: z.enum(MEDIA_KINDS), file: z.string().min(1) })),
+  media: z.array(z.strictObject({ id, kind: z.enum(FILE_KINDS), file: z.string().min(1) })),
   pieces: z.array(pieceSchema).min(1),
+  cuts: z.array(cutSchema).max(20).optional(),
 });
 
 /** Parses a job.json. Throws JobSpecError listing every problem. */
@@ -102,6 +108,12 @@ export function parseJobSpec(json: unknown): JobSpec {
     "media",
     "id",
   );
+  const taken = new Set(job.media.map((m) => m.id));
+  job.cuts?.forEach((cut, i) => {
+    if (taken.has(cut.id)) issues.push(`cuts.${i}.id: duplicate id "${cut.id}"`);
+    taken.add(cut.id);
+    for (const issue of cutIssues(cut, job.media)) issues.push(`cuts.${i}: ${issue}`);
+  });
   dupes(
     job.pieces.map((p) => p.id),
     "pieces",
@@ -130,8 +142,27 @@ export interface PieceIssue {
   message: string;
 }
 
+/** The files a piece is made from: those it places, and those its cuts are made from. */
+export function pieceMedia(spec: Pick<JobSpec, "media" | "cuts">, piece: Piece): MediaItem[] {
+  const cuts = new Map((spec.cuts ?? []).map((cut) => [cut.id, cut]));
+  const needed = new Set(
+    Object.values(piece.media)
+      .flat()
+      .flatMap(({ mediaId }) => {
+        const cut = cuts.get(mediaId);
+        return cut === undefined ? [mediaId] : cutMedia(cut);
+      }),
+  );
+  return spec.media.filter((item) => needed.has(item.id));
+}
+
 /** Checks one piece against its template and the job's media. Returns every problem found. */
-export function validatePiece(piece: Piece, manifest: TemplateManifest, media: MediaItem[]): PieceIssue[] {
+export function validatePiece(
+  piece: Piece,
+  manifest: TemplateManifest,
+  media: readonly MediaItem[],
+  cuts: readonly Cut[] = [],
+): PieceIssue[] {
   const issues: PieceIssue[] = [];
   if (piece.identityOnly === true) {
     const carried = Object.keys(piece.fields);
@@ -169,7 +200,10 @@ export function validatePiece(piece: Piece, manifest: TemplateManifest, media: M
       });
     }
   }
-  const byId = new Map(media.map((item) => [item.id, item]));
+  const kindOf = new Map<string, FileKind>([
+    ...media.map((item) => [item.id, item.kind] as const),
+    ...cuts.map((cut) => [cut.id, "video"] as const),
+  ]);
   for (const slot of manifest.media) {
     const placements = piece.media[slot.slot] ?? [];
     if (placements.length < slot.min || placements.length > slot.max) {
@@ -182,13 +216,13 @@ export function validatePiece(piece: Piece, manifest: TemplateManifest, media: M
     }
     placements.forEach((placement, index) => {
       const path = `media.${slot.slot}[${index}]`;
-      const item = byId.get(placement.mediaId);
-      if (!item) {
+      const kind = kindOf.get(placement.mediaId);
+      if (kind === undefined) {
         issues.push({ code: "unknown_media", path, message: `no media with id ${placement.mediaId}` });
         return;
       }
-      if (!slot.accepts.includes(item.kind)) {
-        issues.push({ code: "media_kind", path, message: `${slot.slot} does not take ${item.kind} media` });
+      if (!takes(slot, kind)) {
+        issues.push({ code: "media_kind", path, message: `${slot.slot} does not take ${kind} media` });
       }
       if (placement.fit !== undefined && !slot.fits.includes(placement.fit)) {
         issues.push({ code: "bad_fit", path, message: `${slot.slot} does not support fit ${placement.fit}` });

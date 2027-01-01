@@ -8,6 +8,7 @@ import {
   OWN_TEMPLATE_ID,
   type SizeId,
   type TemplateManifest,
+  takes,
 } from "@relspot/core";
 import {
   JobCancelledError,
@@ -1782,7 +1783,12 @@ export class JobEngine {
         const { code } = found;
         // Another file is needed for these; for the others another try may do.
         if (code === "corrupt" || code === "unsupported" || code === "too_large") {
-          throw new Stop(code, found.message, M.mediaProblem(code, index + 1, item.kind), false);
+          throw new Stop(
+            code,
+            found.message,
+            M.mediaProblem(code, index + 1, item.kind === "image" ? "image" : "video"),
+            false,
+          );
         }
         throw new Stop(code, found.message, M.failed.download(job.id), true);
       }
@@ -2828,7 +2834,7 @@ export class JobEngine {
     // A way of fitting a picture that the design's slot does not offer is left to the design.
     const placements = about.current.placements.map((placement) => {
       const item = about.items.find((candidate) => candidate.id === placement.mediaId);
-      const slot = item === undefined ? undefined : manifest.media.find((s) => s.accepts.includes(item.kind));
+      const slot = item === undefined ? undefined : manifest.media.find((s) => takes(s, item.kind));
       const offered = placement.fit == null || slot === undefined || slot.fits.includes(placement.fit);
       return offered ? placement : { ...placement, fit: null };
     });

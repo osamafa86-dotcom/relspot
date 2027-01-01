@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { MediaKind } from "@relspot/core";
+import type { FileKind } from "@relspot/core";
 import Database from "better-sqlite3";
 import type { AiProvider, AiStep } from "../ai/steps.ts";
 import type { ChatDone } from "../claude/prompts.ts";
@@ -65,7 +65,7 @@ export interface JobMediaRow {
   jobId: number;
   /** m1, m2… in message order. Stable once the job has left `collecting`. */
   mediaId: string;
-  kind: MediaKind;
+  kind: FileKind;
   fileId: string;
   messageId: number;
   /** Name of the downloaded file inside the job's input folder. Null until downloaded. */
@@ -827,7 +827,7 @@ export class Store {
     return rows.map((row, index) => ({
       jobId: row.job_id as number,
       mediaId: `m${index + 1}`,
-      kind: row.kind as MediaKind,
+      kind: row.kind as FileKind,
       fileId: row.file_id as string,
       messageId: row.message_id as number,
       file: row.file as string | null,

@@ -1,10 +1,15 @@
 import { z } from "zod";
+import { SCENE_TEXT_KINDS, type SceneTextRules } from "./cut.ts";
 import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
 import type { Motion } from "./motion.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
 
 export const MEDIA_KINDS = ["image", "video"] as const;
+/** What a template shows in its slots. */
 export type MediaKind = (typeof MEDIA_KINDS)[number];
+/** What a job's files may be: a sound is heard in a cut, and has no slot. */
+export const FILE_KINDS = [...MEDIA_KINDS, "audio"] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
 export const MEDIA_FITS = ["cover", "contain", "contain-blur"] as const;
 export type MediaFit = (typeof MEDIA_FITS)[number];
 
@@ -17,6 +22,10 @@ export interface MediaSlotDef {
   defaultFit: MediaFit;
 }
 
+/** Whether a slot takes a file of this kind. */
+export const takes = (slot: Pick<MediaSlotDef, "accepts">, kind: FileKind): boolean =>
+  (slot.accepts as readonly FileKind[]).includes(kind);
+
 export interface TemplateManifest {
   id: string;
   name: string;
@@ -27,6 +36,8 @@ export interface TemplateManifest {
   fields: FieldDef[];
   media: MediaSlotDef[];
   motion?: Motion | undefined;
+  /** The template shows the texts of a cut's scenes, in this time. Without it they are not shown. */
+  sceneTexts?: SceneTextRules | undefined;
   example: { fields: Record<string, FieldValue> };
 }
 
@@ -102,6 +113,15 @@ const manifestSchema = z.strictObject({
       outSec: z.number().min(0),
       fullSec: z.number().min(0).optional(),
       tailSec: z.number().min(0).optional(),
+    })
+    .optional(),
+  sceneTexts: z
+    .strictObject({
+      kinds: z.array(z.enum(SCENE_TEXT_KINDS)).min(1),
+      fromSec: z.number().min(0),
+      untilSec: z.number().min(0),
+      maxChars: z.number().int().positive(),
+      detailMaxChars: z.number().int().positive(),
     })
     .optional(),
   example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
