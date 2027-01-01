@@ -57,65 +57,70 @@ export function registerOutletActions(bot: Bot, deps: AppDeps, workshop: Worksho
     await ctx.reply(text, { reply_markup: keyboard });
   });
 
-  bot.callbackQuery(/^o:(new|list|show|edit|del|delok|prepare|ok|cancel|resume)(?::(\d+))?$/, async (ctx) => {
-    const say = (text?: string): Promise<true> =>
-      ctx.answerCallbackQuery(text === undefined ? undefined : { text });
-    const userId = ctx.from.id;
-    if (!isAdmin(userId)) return say(M.adminsOnly);
-    const [, action, given] = ctx.match;
-    const id = given === undefined ? undefined : Number(given);
+  bot.callbackQuery(
+    /^o:(new|list|show|edit|del|delok|prepare|ok|later|cancel|resume)(?::(\d+))?$/,
+    async (ctx) => {
+      const say = (text?: string): Promise<true> =>
+        ctx.answerCallbackQuery(text === undefined ? undefined : { text });
+      const userId = ctx.from.id;
+      if (!isAdmin(userId)) return say(M.adminsOnly);
+      const [, action, given] = ctx.match;
+      const id = given === undefined ? undefined : Number(given);
 
-    switch (action) {
-      case "list":
-        await show(ctx, listView(userId));
-        return say();
-      case "resume":
-        return say((await workshop.resume(userId)) ? undefined : M.stale);
-      case "prepare":
-        if (store.outletSession(userId) === undefined) return say(M.stale);
-        return say(workshop.prepare(userId) ? undefined : M.outletEmpty);
-      case "ok":
-        return say((await workshop.approve(userId, id)) === "stale" ? M.stale : undefined);
-      case "cancel":
-        return say((await workshop.cancel(userId)) ? undefined : M.stale);
-      case "new": {
-        if ((await workshop.open(userId)) === "unfinished") await unfinished(ctx, userId);
-        return say();
+      switch (action) {
+        case "list":
+          await show(ctx, listView(userId));
+          return say();
+        case "resume":
+          return say((await workshop.resume(userId)) ? undefined : M.stale);
+        case "prepare":
+          if (store.outletSession(userId) === undefined) return say(M.stale);
+          return say(workshop.prepare(userId) ? undefined : M.outletEmpty);
+        case "ok":
+          return say((await workshop.approve(userId, id)) === "stale" ? M.stale : undefined);
+        case "later":
+          return say((await workshop.later(userId)) ? undefined : M.stale);
+        case "cancel":
+          return say((await workshop.cancel(userId)) ? undefined : M.stale);
+        case "new": {
+          if ((await workshop.open(userId)) === "unfinished") await unfinished(ctx, userId);
+          return say();
+        }
       }
-    }
 
-    const outlet = id === undefined ? undefined : store.outlet(id);
-    if (outlet?.deletedAt !== null) return say(M.outletGone);
-    const { name } = outlet.profile;
-    switch (action) {
-      case "show":
-        await show(ctx, {
-          text: M.outletDetails(outlet.profile, names()),
-          keyboard: new InlineKeyboard()
-            .text(B.editOutlet, `o:edit:${outlet.id}`)
-            .row()
-            .text(B.deleteTemplate, `o:del:${outlet.id}`)
-            .text(B.back, "o:list"),
-        });
-        return say();
-      case "edit":
-        if ((await workshop.open(userId, outlet.id)) === "unfinished") await unfinished(ctx, userId);
-        return say();
-      case "del": {
-        const groups = store.groups().filter(({ outletId }) => outletId === outlet.id).length;
-        await show(ctx, {
-          text: M.confirmDeleteOutlet(name, groups),
-          keyboard: new InlineKeyboard()
-            .text(B.deleteTemplate, `o:delok:${outlet.id}`)
-            .text(B.back, `o:show:${outlet.id}`),
-        });
-        return say();
+      const outlet = id === undefined ? undefined : store.outlet(id);
+      if (outlet?.deletedAt !== null) return say(M.outletGone);
+      const { name } = outlet.profile;
+      switch (action) {
+        case "show":
+          await show(ctx, {
+            text: M.outletDetails(outlet.profile, names()),
+            keyboard: new InlineKeyboard()
+              .text(B.editOutlet, `o:edit:${outlet.id}`)
+              .row()
+              .text(B.deleteTemplate, `o:del:${outlet.id}`)
+              .text(B.back, "o:list"),
+          });
+          return say();
+        case "edit":
+          if ((await workshop.open(userId, outlet.id)) === "unfinished") await unfinished(ctx, userId);
+          return say();
+        case "del": {
+          const groups = store.groups().filter(({ outletId }) => outletId === outlet.id).length;
+          await show(ctx, {
+            text: M.confirmDeleteOutlet(name, groups),
+            keyboard: new InlineKeyboard()
+              .text(B.deleteTemplate, `o:delok:${outlet.id}`)
+              .text(B.back, `o:show:${outlet.id}`),
+          });
+          return say();
+        }
+        case "delok":
+          if (!store.deleteOutlet(outlet.id, clock.now())) return say(M.lastOutlet);
+          log.info("a page was deleted", { id: outlet.id, name, by: userId });
+          await show(ctx, { text: M.outletDeleted(name), keyboard: new InlineKeyboard() });
+          return say();
       }
-      case "delok":
-        if (!store.deleteOutlet(outlet.id, clock.now())) return say(M.lastOutlet);
-        log.info("a page was deleted", { id: outlet.id, name, by: userId });
-        await show(ctx, { text: M.outletDeleted(name), keyboard: new InlineKeyboard() });
-        return say();
-    }
-  });
+    },
+  );
 }

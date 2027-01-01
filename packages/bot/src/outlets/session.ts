@@ -59,6 +59,8 @@ export interface OutletSession {
   card: { id: number; stays: boolean } | null;
   /** When the admin last did something with it. */
   updatedAt: number;
+  /** The admin put it aside: nothing is for it until they take it up again. */
+  aside?: boolean;
 }
 
 export const newSession = (now: number): OutletSession => ({

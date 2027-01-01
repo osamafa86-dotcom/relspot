@@ -7,17 +7,17 @@ import { FakeClaude } from "./helpers/fake-claude.ts";
 import { addsAPage, knowsWhichPage, speaksOfPages } from "./helpers/live-outlets.ts";
 import { identityAnswer } from "./helpers/outlets.ts";
 
-/** Right for the ten sentences: what stands before the news, or says where to put it. */
+/** Right for every sentence: what stands before the news, or says where to put it. */
 const sorted = ({ text }: OutletsInput): { outlets: number[] } => {
   if (text.startsWith("لكل الصفحات")) return { outlets: [1, 2, 3] };
   if (text.startsWith("للشمال والجنوب")) return { outlets: [3, 2] };
-  if (/^للشمال|صفحة الشمال/.test(text)) return { outlets: [2] };
+  if (/^للشمال|صفحة الشمال|^الشمال بوست:/.test(text)) return { outlets: [2] };
   return { outlets: /صفحة الجنوب|South Post/.test(text) ? [3] : [] };
 };
 const named = (outlets: number[], times: number, answer: typeof sorted): (typeof sorted)[] => {
   let left = times;
   return Array.from(
-    { length: 10 },
+    { length: 14 },
     () => (input: OutletsInput) => (left-- > 0 ? { outlets } : answer(input)),
   );
 };
@@ -44,16 +44,24 @@ const whole: Partial<OutletAnswer> = {
 describe("the live checks of the pages", () => {
   it("pass a provider that tells a request for a page from news that speaks of one", async () => {
     const provider = new FakeClaude();
-    provider.reply("outlets", ...Array.from({ length: 10 }, () => sorted));
-    expect(await knowsWhichPage(provider)).toContain("10 of 10 right");
+    provider.reply("outlets", ...Array.from({ length: 14 }, () => sorted));
+    expect(await knowsWhichPage(provider)).toContain("14 of 14 right");
   });
 
-  it("let one of ten go by, and fail at two", async () => {
+  it("let one request go by, and fail at two", async () => {
     const provider = new FakeClaude();
     provider.reply("outlets", ...named([1], 1, sorted));
-    expect(await knowsWhichPage(provider)).toContain("9 of 10 right");
+    expect(await knowsWhichPage(provider)).toContain("13 of 14 right");
     provider.reply("outlets", ...named([1], 2, sorted));
-    await expect(knowsWhichPage(provider)).rejects.toThrow("2 of 10 are wrong");
+    await expect(knowsWhichPage(provider)).rejects.toThrow("2 of 14 are wrong");
+  });
+
+  it("fail for a provider that takes the place a story comes from for a page", async () => {
+    const provider = new FakeClaude();
+    const answer = (input: OutletsInput) =>
+      input.text.startsWith("الجنوب:") ? { outlets: [3] } : sorted(input);
+    provider.reply("outlets", ...Array.from({ length: 14 }, () => answer));
+    await expect(knowsWhichPage(provider)).rejects.toThrow("1 of 14 are wrong");
   });
 
   it("pass a conversation that makes a post for a page, and adds one", async () => {

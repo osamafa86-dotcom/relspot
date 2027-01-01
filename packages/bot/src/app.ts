@@ -241,9 +241,16 @@ export function createApp(deps: AppDeps): App {
   registerGroups(bot, deps, { moved, unserved: (chatId) => engine.unserved(chatId) });
   registerAccess(bot, deps);
 
-  bot.command(["start", "help"], (ctx) =>
-    ctx.reply(config.chat.enabled ? `${M.helpTalk}\n\n${M.help}` : M.help),
-  );
+  bot.command(["start", "help"], (ctx) => {
+    const outlets = store.outlets();
+    return ctx.reply(
+      [
+        ...(config.chat.enabled ? [M.helpTalk] : []),
+        M.help,
+        ...(outlets.length > 1 ? [M.helpOutlets(outlets.map(({ profile }) => profile.name))] : []),
+      ].join("\n\n"),
+    );
+  });
 
   const files = createTelegramFiles({
     api: bot.api,
@@ -317,7 +324,7 @@ export function createApp(deps: AppDeps): App {
   }
 
   const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice, admit });
-  registerCommands(bot, deps, engine);
+  registerCommands(bot, deps, engine, () => workshop);
   registerJobActions(bot, deps, engine, {
     begin: (jobId, by) => intake.begin(jobId, by),
     apart: (jobId) => intake.apart(jobId),

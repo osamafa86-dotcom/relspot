@@ -32,9 +32,10 @@ export function brandOf({ name, language, colors, fonts, logo }: OutletProfile):
 }
 
 /**
- * Lays an outlet's brand out in a request's folder, in one move: a render that begins beside it
- * finds the old one whole or the new one. Without an outlet, or with one that changes nothing
- * of how designs look, the folder holds none.
+ * Lays an outlet's brand out in a request's folder: a whole one or none, never a part of one.
+ * It has to be there before the request's render begins, since a render that finds none draws
+ * in the bot's own look. Without an outlet, or with one that changes nothing of how designs
+ * look, the folder holds none.
  */
 export async function layOutBrand(
   jobFolder: string,

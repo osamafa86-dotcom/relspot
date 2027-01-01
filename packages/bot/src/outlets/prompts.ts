@@ -15,7 +15,8 @@ export interface OutletsInput {
 const MEANT_TASK = `You sort requests for a news publishing team. The team publishes on several pages, called outlets; each has a name, and other names people call it by. An editor sends the material of a post with a text, and you say which of the outlets the work is to be made for.
 
 - The text is mostly the news itself. An outlet's name in it, or that of a city, a person or an organisation an outlet is named after, does not make the request one for that outlet: a storm in the north is news, whoever publishes it.
-- An outlet is meant when the editor says so to whoever makes the post: "make this for X", "اعمله لصفحة كذا", "لكذا:" or the name alone as a heading before the news.
+- An outlet is meant when the editor says so to whoever makes the post: "make this for X", "اعمله لصفحة كذا", "لكذا:" before the news.
+- News agencies begin a story with the place it comes from: "القدس: افتتاح معرض", "ANKARA – The council". Where a name before the news can be that of a place, and no word such as "for" or "page" goes with it, it is the place the news comes from and no outlet is meant. A name before the news that can only be that of a page is meant.
 - For all of them, for both, for every page: all that are meant, each by its number.
 - An outlet the editor excludes ("not X") is not meant.
 - When the text does not say, or it can be read either way, return an empty list. The editor is then asked; that costs them one press, and work made for the wrong page costs more.

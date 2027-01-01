@@ -964,6 +964,7 @@ export class JobEngine {
   /**
    * Makes a request like this one for another outlet: with its files, with what was seen and
    * heard in those of a montage, and with its design where that can be drawn for it as it is.
+   * One that is under way for that outlet already is not made again: a button is pressed twice.
    */
   async #copyFor(job: JobRow, outlet: OutletRow, pinned?: string): Promise<void> {
     const { store, clock, admit, track, config, log } = this.#deps;
@@ -971,9 +972,14 @@ export class JobEngine {
       await this.#tell(job, M.noRoomForOutlet(outlet.profile.name));
       return;
     }
+    const note = `like #${job.id}, for another outlet`;
+    const there = store
+      .listJobs({ ownerId: job.ownerId, chatId: job.chatId, states: UNFINISHED })
+      .some((one) => one.outletId === outlet.id && store.events(one.id).some((event) => event.note === note));
+    if (there) return;
     // Nothing is awaited before it is on its way: as `collecting` it would be open to more files.
     const { id } = store.copyRequest(job.id, clock.now());
-    const event = { actor: "bot", now: clock.now(), note: `like #${job.id}, for another outlet` };
+    const event = { actor: "bot", now: clock.now(), note };
     store.moveJob(id, "collecting", "understanding", event, {
       outletId: outlet.id,
       outletVersion: outlet.version,
@@ -1037,11 +1043,11 @@ export class JobEngine {
     const { store, clock } = this.#deps;
     const { alsoFor = [], ...notes } = notesOf(job);
     if (alsoFor.length === 0) return job;
-    // Taken off the job first: cut off here, it is not made twice.
-    const pending = Object.keys(notes).length === 0 ? null : notes;
-    store.patchJob(job.id, { pending }, clock.now());
     const outlets = store.outlets().filter(({ id }) => alsoFor.includes(id));
     for (const outlet of outlets) await this.#copyFor(job, outlet, notes.pinnedTemplateId);
+    // Cut off before this, a start makes those that are not there yet, and none a second time.
+    const pending = Object.keys(notes).length === 0 ? null : notes;
+    store.patchJob(job.id, { pending }, clock.now());
     return { ...job, pending };
   }
 

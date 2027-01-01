@@ -118,6 +118,57 @@ describe("a request that says which page it is for", () => {
   });
 });
 
+describe("the request for the other page", () => {
+  it("is still owed until it is there: a bot that stops in between makes it after its start", async () => {
+    const owed: unknown[] = [];
+    const t = await sent("اعمله للمنصتين: افتتاح الخط الجديد", {
+      setup: ({ claude, store }) => {
+        claude.reply("outlets", { outlets: [NORTH, SOUTH] });
+        const copy = store.copyRequest.bind(store);
+        store.copyRequest = (id, at) => {
+          owed.push(store.getJob(id)?.pending);
+          return copy(id, at);
+        };
+      },
+    });
+    expect(owed).toEqual([{ alsoFor: [NORTH] }]);
+    expect(job(t)?.pending).toBeNull();
+    // Cut off after it was made, and before that was noted.
+    t.store.moveJob(
+      1,
+      "proposed",
+      "understanding",
+      { actor: "test", now: t.clock.now() },
+      {
+        pending: { alsoFor: [NORTH] },
+      },
+    );
+    const next = await restarted(t);
+    await next.app.settled();
+    expect(job(next)).toMatchObject({ state: "proposed", outletId: SOUTH, pending: null });
+    expect(next.store.listJobs({})).toHaveLength(2);
+  });
+
+  it("is made once, however often it is asked for while it is under way", async () => {
+    const t = await sent("للشمال: افتتاح الخط الجديد");
+    await press(t, t.card, B.go);
+    await press(t, last(t), B.approve);
+    const { engine } = t.app;
+    const twice = [
+      engine.chooseOutlets(1, [SOUTH], t.editor.id),
+      engine.chooseOutlets(1, [SOUTH], t.editor.id),
+    ];
+    expect(await Promise.all(twice)).toEqual(["done", "done"]);
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(2);
+    // One that was called off may be asked for anew.
+    await engine.cancel(2, t.editor.id);
+    await engine.chooseOutlets(1, [SOUTH], t.editor.id);
+    await t.app.settled();
+    expect(job(t, 3)).toMatchObject({ state: "proposed", outletId: SOUTH });
+  });
+});
+
 describe("the question which page a request is for", () => {
   it("is answered by a button, and the request goes on", async () => {
     const t = await sent("افتتاح الخط الجديد");

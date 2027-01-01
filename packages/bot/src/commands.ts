@@ -6,7 +6,8 @@ import type { JobEngine } from "./engine.ts";
 import { memberName, placeName } from "./groups.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED } from "./job-states.ts";
 import type { Logger } from "./log.ts";
-import { M } from "./messages.ts";
+import { B, M } from "./messages.ts";
+import type { Workshop } from "./outlets/workshop.ts";
 import { type Address, addressOf, answerIn, isGroup, type Place, threadAlone, threadOf } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
 import type { JobRow } from "./store/store.ts";
@@ -117,7 +118,13 @@ export async function sendTemplates(
 }
 
 /** The editors' commands. Registered after the gate, so only the allowed reach them. */
-export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): void {
+/** `pages` is where an admin adds a page to the team's: /cancel gives that up as well. */
+export function registerCommands(
+  bot: Bot,
+  deps: AppDeps,
+  engine: JobEngine,
+  pages: () => Pick<Workshop, "live" | "cancel">,
+): void {
   const { store, config, renderer } = deps;
   const isAdmin = (id: number): boolean => config.adminIds.includes(id);
   const day = new Intl.DateTimeFormat("en-GB", {
@@ -225,13 +232,16 @@ export function registerCommands(bot: Bot, deps: AppDeps, engine: JobEngine): vo
       .listJobs({ ownerId: by, states: STOPPABLE, ...(place === undefined ? {} : { place }) })
       .sort((a, b) => a.id - b.id);
     const [only] = mine;
+    // A page an admin is adding can be meant as well.
+    const page = place === undefined && pages().live(by) !== undefined;
     if (only === undefined) {
-      await answerIn(ctx, M.nothingToCancel);
+      if (!page || !(await pages().cancel(by))) await answerIn(ctx, M.nothingToCancel);
       return;
     }
-    if (mine.length > 1) {
+    if (mine.length > 1 || page) {
       const keyboard = new InlineKeyboard();
       for (const job of mine) keyboard.text(M.cancelButton(job.id), `j:${job.id}:cancel`).row();
+      if (page) keyboard.text(B.cancelOutlet, "o:cancel");
       await answerIn(ctx, M.chooseCancel, { reply_markup: keyboard });
       return;
     }

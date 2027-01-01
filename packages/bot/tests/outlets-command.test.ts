@@ -22,6 +22,16 @@ describe("/outlets", () => {
     expect(M.help).toContain("/outlets");
   });
 
+  it("/help tells an editor how to name a page, once there is more than one", async () => {
+    const t = await makeApp();
+    await t.tg.text(t.editor, "/help");
+    expect(last(t).text).not.toContain("لأكثر من منصة");
+    addNorth(t.store);
+    await t.tg.text(t.editor, "/help");
+    expect(last(t).text).toContain("لأكثر من منصة");
+    expect(last(t).text).toContain("«الشمال بوست»");
+  });
+
   it("is refused to an editor, and so is every button of it", async () => {
     const t = await makeApp();
     const north = addNorth(t.store);

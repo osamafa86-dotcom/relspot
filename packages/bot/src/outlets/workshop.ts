@@ -58,6 +58,8 @@ export interface Workshop {
   prepare(userId: number): boolean;
   /** Adds the page as its sample shows it. `rev`: the card whose button was pressed. */
   approve(userId: number, rev?: number): Promise<"done" | "stale" | "lacks" | "gone" | "again">;
+  /** Puts the session aside with what it has: what comes next is no part of it. False: there is none. */
+  later(userId: number): Promise<boolean>;
   /** Gives the session up. False: there is none. */
   cancel(userId: number): Promise<boolean>;
   /** Takes up what a restart cut off. */
@@ -66,7 +68,10 @@ export interface Workshop {
 }
 
 /** What an admin sends this long after they last did something with a page is not for it any more. */
-export const SESSION_IDLE_MS = 2 * 3_600_000;
+export const SESSION_IDLE_MS = 30 * 60_000;
+/** A few words on a picture that say it is the page's: a better logo, say. In the spelling of `oneSpelling`. */
+const ON_THE_PAGE = /شعار|لوغو|لوجو|logo|هوي/;
+const FEW_WORDS = 60;
 const MAX_FILES = 30;
 const MB = 1024 * 1024;
 /** A logo, a typeface or a picture of a post: one far larger than any of them is not fetched. */
@@ -140,6 +145,8 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
   const limit = Math.min(MAX_BYTES, transferLimits(config.telegram.apiRoot).downloadBytes);
   /** Who waits for the rest of what is being sent. */
   const waits = new Map<number, () => void>();
+  /** The last album of each admin, and whether it is the page's: its pictures are not told apart. */
+  const albums = new Map<number, { group: string; mine: boolean }>();
   /** The samples in the making, by who asked for them. */
   const runs = new Map<number, AbortController>();
   /** One message after the other for each admin: each takes the place of the one before. */
@@ -208,6 +215,9 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
     });
 
   const cancelButton = (): InlineKeyboard => new InlineKeyboard().text(B.cancel, "o:cancel");
+  /** The ways out of a session that waits for the admin. */
+  const waysOut = (keyboard = new InlineKeyboard()): InlineKeyboard =>
+    keyboard.text(B.laterOutlet, "o:later").text(B.cancel, "o:cancel");
 
   async function showGathered(userId: number, session: OutletSession): Promise<void> {
     const sent = session.files.filter(({ sha }) => sha === undefined);
@@ -219,7 +229,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
         documents: session.words.filter((one) => "fileId" in one).length,
         words: session.words.some((one) => "text" in one),
       }),
-      new InlineKeyboard().text(B.prepareOutlet, "o:prepare").row().text(B.cancel, "o:cancel"),
+      waysOut(new InlineKeyboard().text(B.prepareOutlet, "o:prepare").row()),
     );
   }
 
@@ -249,7 +259,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
         },
         names(shown.families),
       ),
-      keyboard.text(B.cancel, "o:cancel"),
+      waysOut(keyboard),
       true,
     );
   }
@@ -259,7 +269,9 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
   function live(userId: number, replyTo?: number): OutletSession | undefined {
     if (stopped || !isAdmin(userId)) return undefined;
     const session = store.outletSession(userId);
-    if (session === undefined || clock.now() - session.updatedAt > SESSION_IDLE_MS) return undefined;
+    if (session === undefined || session.aside === true) return undefined;
+    if (replyTo !== undefined && replyTo === session.card?.id) return session;
+    if (clock.now() - session.updatedAt > SESSION_IDLE_MS) return undefined;
     // What they turned to after it has their next message.
     const gathers = store.findCollecting(userId);
     if (gathers !== undefined && gathers.updatedAt > session.updatedAt) return undefined;
@@ -277,6 +289,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
       session.unanswered = true;
       session.rev += 1;
       session.updatedAt = clock.now();
+      session.aside = false;
     });
     waitForMore(userId);
   }
@@ -302,11 +315,44 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
     await showGathered(userId, session);
   }
 
+  /**
+   * Whether a file is the page's or the material of a post: an admin is an editor as well, and
+   * news does not wait for a page to be finished. While the page is gathered what comes is for
+   * it. Once its sample is there a picture with its text is a post, and so is a clip, unless it
+   * answers the page's messages or says that it is the logo.
+   */
+  function isOfThePage(session: OutletSession, msg: Message, incoming: Incoming): boolean {
+    const caption = oneSpelling(msg.caption ?? "");
+    return (
+      session.state === "gathering" ||
+      msg.reply_to_message !== undefined ||
+      (incoming !== undefined &&
+        (incoming.kind !== "picture" ||
+          incoming.ext === "svg" ||
+          caption === "" ||
+          (caption.length <= FEW_WORDS && ON_THE_PAGE.test(caption))))
+    );
+  }
+
+  /** The session a file is for. */
+  function sessionFor(msg: Message, incoming: Incoming): OutletSession | undefined {
+    const userId = msg.chat.id;
+    // Nothing else is made of a typeface.
+    if (incoming?.kind === "font" && isAdmin(userId)) return store.outletSession(userId);
+    const group = msg.media_group_id;
+    const known = albums.get(userId);
+    const session = live(userId, msg.reply_to_message?.message_id);
+    if (group !== undefined && known?.group === group) return known.mine ? session : undefined;
+    const mine = session !== undefined && isOfThePage(session, msg, incoming);
+    if (group !== undefined) albums.set(userId, { group, mine });
+    return mine ? session : undefined;
+  }
+
   async function takeFile(msg: Message): Promise<boolean> {
     const userId = msg.chat.id;
-    const session = live(userId, msg.reply_to_message?.message_id);
-    if (session === undefined) return false;
     const incoming = incomingOf(msg);
+    const session = sessionFor(msg, incoming);
+    if (session === undefined) return false;
     const caption = msg.caption?.trim() ?? "";
     if (incoming === undefined) {
       await say(userId, M.outletFileUnknown);
@@ -387,6 +433,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
     runs.set(userId, run);
     update(userId, (now) => {
       now.state = "preparing";
+      now.aside = false;
       now.wanted = true;
       now.unanswered = false;
       now.rev += 1;
@@ -685,6 +732,22 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
     return "done";
   }
 
+  async function later(userId: number): Promise<boolean> {
+    const session = update(userId, (now) => {
+      now.aside = true;
+      now.unanswered = false;
+    });
+    if (session === undefined) return false;
+    waits.get(userId)?.();
+    waits.delete(userId);
+    await show(
+      userId,
+      M.outletAside,
+      new InlineKeyboard().text(B.resumeOutlet, "o:resume").text(B.cancel, "o:cancel"),
+    );
+    return true;
+  }
+
   async function cancel(userId: number): Promise<boolean> {
     const session = store.outletSession(userId);
     if (session === undefined) return false;
@@ -722,12 +785,13 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
         session.present = answerOf(outlet.profile, (file) => ids.get(file) ?? "");
       }
       store.saveOutletSession(userId, session);
-      await show(userId, M.outletOpened(outlet?.profile.name), cancelButton(), true);
+      await show(userId, M.outletOpened(outlet?.profile.name), waysOut(), true);
       return "open";
     },
     async resume(userId) {
       const session = update(userId, (now) => {
         now.updatedAt = clock.now();
+        now.aside = false;
       });
       if (session === undefined) return false;
       if (session.state === "preparing") {
@@ -736,7 +800,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
       } else if (session.state === "shown") await showIdentity(userId, session);
       else if (session.files.some(({ sha }) => sha === undefined) || session.words.length > 0)
         await showGathered(userId, session);
-      else await show(userId, M.outletOpened(targetOf(session)?.profile.name), cancelButton(), true);
+      else await show(userId, M.outletOpened(targetOf(session)?.profile.name), waysOut(), true);
       return true;
     },
     live,
@@ -745,6 +809,7 @@ export function createWorkshop(deps: WorkshopDeps): Workshop {
     tell,
     prepare,
     approve,
+    later,
     cancel,
     recover() {
       for (const userId of store.outletSessionsOpen()) {

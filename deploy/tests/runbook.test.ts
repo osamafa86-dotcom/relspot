@@ -11,6 +11,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { B } from "../../packages/bot/src/messages.ts";
 import { SCHEMA_VERSION } from "../../packages/bot/src/store/schema.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -214,10 +215,36 @@ describe("the runbook", () => {
     expect(trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line)).length).toBeGreaterThanOrEqual(8);
   });
 
+  it("has a section on the team's pages: how one is added, how the bot knows which, and a trial list", () => {
+    const from = runbook.indexOf("\n## 19. منصات الفريق");
+    expect(from).toBeGreaterThan(0);
+    const section = runbook.slice(from + 1);
+    expect(section).toContain("`/outlets`");
+    expect(section).toContain("`/link`");
+    // Every button it names is one that the bot has, under that very name.
+    const buttons = new Set<string>(Object.values(B).filter((label) => typeof label === "string"));
+    const named = [...section.matchAll(/`\[([^\]]+)\]`/g)].map((m) => m[1] as string);
+    expect(named.length).toBeGreaterThan(5);
+    for (const button of named) expect(buttons, button).toContain(button);
+    // Every line of the log that it explains is one that the bot writes.
+    const source = ["actions", "which", "workshop"]
+      .map((name) => read(`packages/bot/src/outlets/${name}.ts`))
+      .join("\n");
+    const log = section.slice(section.indexOf("**ما في السجل**"), section.indexOf("**قائمة التجربة**"));
+    const lines = [...log.matchAll(/`([a-z][^`]+)`/g)].map((m) => m[1] as string);
+    expect(lines.length).toBeGreaterThanOrEqual(6);
+    for (const line of lines) expect(source, line).toContain(`"${line}"`);
+    // This version changes the shape of the database: what going back costs is said here.
+    expect(section).toContain(`الإصدار ${SCHEMA_VERSION}`);
+    expect(section).toContain("rollback --restore-backup");
+    const trial = section.slice(section.indexOf("**قائمة التجربة**"));
+    expect(trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line)).length).toBeGreaterThanOrEqual(10);
+  });
+
   it("numbers its sections in order, and refers to none that is not there", () => {
     const numbers = [...runbook.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]));
     expect(numbers).toEqual(numbers.map((_, index) => index + 1));
-    expect(numbers.length).toBe(18);
+    expect(numbers.length).toBe(19);
     const referred = [...runbook.matchAll(/القسم (\d+)/g)].map((m) => Number(m[1]));
     for (const number of referred) expect(numbers).toContain(number);
     // The run channel's task and the shared machine moved down by one, and what names them with them.

@@ -33,14 +33,22 @@ const REQUESTS: [string, number[]][] = [
   ["مزارعو الجنوب يبدأون موسم قطف الزيتون مبكراً هذا العام.", []],
   ["تأجيل جلسة المجلس البلدي إلى الأربعاء. المصدر: الشمال بوست", []],
   ["منصة التعليم الإلكتروني تعود إلى العمل بعد توقف دام يومين.", []],
+  ["الشمال بوست: انطلاق معرض الكتاب السنوي في قاعة البلدية.", [2]],
 ];
-/** A wrong page is seen at the proposal and changed there, so one in ten may be wrong, and no more. */
+/** News that begins with the place it comes from, as agencies write it: for no page at all. */
+const DATELINES = [
+  "الشمال: إصابة ثلاثة عمال في انهيار جدار قيد الإنشاء.",
+  "الجنوب: انطلاق حملة لزراعة ألف شجرة في عشر قرى.",
+  "المدينة - أعلنت البلدية جدول توزيع المياه للأسبوع القادم.",
+];
+/** A wrong page is seen at the proposal and changed there, so one of the requests may be wrong, and no more. */
 const WRONG_ALLOWED = 1;
 
 /** A real model says which pages ten requests are for. */
 export async function knowsWhichPage(provider: Pick<ClaudePort, "outletsMeant">): Promise<string> {
+  const datelines = DATELINES.map((text): [string, number[]] => [text, []]);
   const lines = await Promise.all(
-    REQUESTS.map(async ([text, wanted]) => {
+    [...REQUESTS, ...datelines].map(async ([text, wanted]) => {
       const { output } = await provider.outletsMeant({ text, outlets: PAGES });
       const found = [...output.outlets].sort();
       const right = found.join() === wanted.join();
@@ -52,7 +60,10 @@ export async function knowsWhichPage(provider: Pick<ClaudePort, "outletsMeant">)
   );
   const report = lines.map(({ line }) => line).join("\n");
   const wrong = lines.filter(({ right }) => !right).length;
-  if (wrong > WRONG_ALLOWED) throw new Error(`${wrong} of ${lines.length} are wrong:\n${report}`);
+  const wrongPlace = lines.slice(REQUESTS.length).some(({ right }) => !right);
+  if (wrong > WRONG_ALLOWED || wrongPlace) {
+    throw new Error(`${wrong} of ${lines.length} are wrong:\n${report}`);
+  }
   return `which page a request is for, ${lines.length - wrong} of ${lines.length} right\n${report}`;
 }
 

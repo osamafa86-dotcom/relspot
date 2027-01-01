@@ -3,6 +3,7 @@ import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { B, M } from "../src/messages.ts";
+import { SESSION_IDLE_MS } from "../src/outlets/workshop.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { Sent } from "./helpers/fake-telegram.ts";
 import { labels, last, now, ONE_SIZE, restarted } from "./helpers/flow.ts";
@@ -51,7 +52,7 @@ describe("adding a page", () => {
     const t = await begun();
     t.renderer.kitOf("f2.ttf", { family: "North Sans" } as never);
     expect(said(t)).toBe(M.outletOpened());
-    expect(labels(last(t, t.admin))).toEqual([B.cancel]);
+    expect(labels(last(t, t.admin))).toEqual([B.laterOutlet, B.cancel]);
     await t.tg.document(t.admin, files.logo);
     await t.tg.document(t.admin, files.font);
     await t.tg.photo(t.admin, { file: photo, groupId: "posts" });
@@ -61,7 +62,7 @@ describe("adding a page", () => {
     // One card for all of it, with the button that goes on.
     expect(said(t)).toContain("3 صور");
     expect(said(t)).toContain("North.ttf");
-    expect(labels(last(t, t.admin))).toEqual([B.prepareOutlet, B.cancel]);
+    expect(labels(last(t, t.admin))).toEqual([B.prepareOutlet, B.laterOutlet, B.cancel]);
     expect(t.store.listJobs({})).toEqual([]);
     expect(t.claude.calls).toEqual([]);
 
@@ -92,7 +93,7 @@ describe("adding a page", () => {
     const album = shown(t).filter((message) => message.method === "sendMediaGroup");
     expect(album).toHaveLength(2);
     const card = last(t, t.admin);
-    expect(labels(card)).toEqual([B.approveOutlet, B.cancel]);
+    expect(labels(card)).toEqual([B.approveOutlet, B.laterOutlet, B.cancel]);
     expect(card.text).toContain("الشمال بوست");
     expect(card.text).toContain("#0A7A4B");
     expect(card.text).toContain("North Sans");
@@ -219,6 +220,107 @@ describe("adding a page", () => {
   });
 });
 
+describe("the news of an admin whose page is not finished", () => {
+  const news = "افتتحت البلدية الحديقة العامة اليوم بعد أعمال استمرت شهرين.";
+  const pictures = (t: TestApp) =>
+    t.store.outletSession(t.admin.id)?.files.filter(({ kind }) => kind === "picture").length;
+
+  it("is a request of its own once the sample is there: a picture with its text, an album, a clip", async () => {
+    const t = await sampled({ env: ONE_SIZE });
+    const before = t.store.outletSession(t.admin.id);
+    await t.tg.photo(t.admin, { file: photo, caption: news });
+    await t.app.settled();
+    await t.tg.photo(t.admin, { file: photo, caption: news, groupId: "news" });
+    await t.tg.photo(t.admin, { file: photo, groupId: "news" });
+    await quiet(t);
+    await t.tg.video(t.admin, { file: clip, caption: news });
+    await t.app.settled();
+    expect(t.store.listJobs({}).map(({ id, editorText }) => [id, editorText])).toEqual(
+      expect.arrayContaining([
+        [1, news],
+        [2, news],
+        [3, news],
+      ]),
+    );
+    expect(t.store.listMedia(2)).toHaveLength(2);
+    // Nothing of it reached the page, whose sample can still be approved.
+    expect(t.store.outletSession(t.admin.id)).toEqual(before);
+    expect(t.claude.inputs("outlet")).toHaveLength(1);
+  });
+
+  it("is told from a better logo: by an answer to the card, by words on the logo, or by no words at all", async () => {
+    const t = await sampled();
+    const card = last(t, t.admin);
+    await t.tg.photo(t.admin, { file: photo, caption: news, replyTo: card.id });
+    expect(pictures(t)).toBe(4);
+    await quiet(t);
+    await t.tg.photo(t.admin, { file: photo, caption: "هذا الشعار الصحيح" });
+    expect(pictures(t)).toBe(5);
+    await quiet(t);
+    await t.tg.document(t.admin, files.logo);
+    expect(pictures(t)).toBe(6);
+    await quiet(t);
+    expect(t.store.listJobs({})).toEqual([]);
+  });
+
+  it("is a request when the page was left for half an hour, and a font file still goes to the page", async () => {
+    const t = await begun({ env: ONE_SIZE });
+    await t.tg.document(t.admin, files.logo);
+    await quiet(t);
+    t.clock.advance(SESSION_IDLE_MS + 1);
+    await t.tg.photo(t.admin, { file: photo, caption: news });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(1);
+    expect(pictures(t)).toBe(1);
+    await t.tg.document(t.admin, files.font);
+    expect(t.store.outletSession(t.admin.id)?.files.map(({ kind }) => kind)).toEqual(["picture", "font"]);
+  });
+
+  it("is a request at once when the page is put aside, which keeps what it has until it is taken up", async () => {
+    const t = await begun({ env: ONE_SIZE });
+    await t.tg.document(t.admin, files.logo);
+    await t.tg.press(t.admin, last(t, t.admin), B.laterOutlet);
+    await quiet(t);
+    expect(said(t)).toBe(M.outletAside);
+    expect(labels(last(t, t.admin))).toEqual([B.resumeOutlet, B.cancel]);
+    const aside = last(t, t.admin);
+    await t.tg.photo(t.admin, { file: photo, caption: news });
+    await t.app.settled();
+    expect(t.store.listJobs({})).toHaveLength(1);
+    expect(pictures(t)).toBe(1);
+    await t.tg.press(t.admin, aside, B.resumeOutlet);
+    await t.tg.photo(t.admin, { file: photo });
+    expect(pictures(t)).toBe(2);
+    expect(t.store.listJobs({})).toHaveLength(1);
+  });
+
+  it("is not in the way of /cancel, which gives up a page where there is no request", async () => {
+    const t = await begun({ env: ONE_SIZE });
+    await t.tg.document(t.admin, files.logo);
+    await quiet(t);
+    await t.tg.text(t.admin, "/cancel");
+    await t.app.settled();
+    expect(said(t)).toBe(M.outletCancelled);
+    expect(t.store.outletSession(t.admin.id)).toBeUndefined();
+    await t.tg.text(t.admin, "/cancel");
+    expect(said(t)).toBe(M.nothingToCancel);
+  });
+
+  it("makes /cancel ask which of them is meant", async () => {
+    const t = await makeApp({ env: ONE_SIZE });
+    await t.tg.photo(t.admin, { file: photo, caption: news });
+    await t.app.settled();
+    await t.tg.text(t.admin, "/outlets");
+    await t.tg.press(t.admin, last(t, t.admin), B.newOutlet);
+    await t.tg.text(t.admin, "/cancel");
+    expect(said(t)).toBe(M.chooseCancel);
+    expect(labels(last(t, t.admin))).toEqual([M.cancelButton(1), B.cancelOutlet]);
+    await t.tg.press(t.admin, last(t, t.admin), B.cancelOutlet);
+    expect(t.store.outletSession(t.admin.id)).toBeUndefined();
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+  });
+});
+
 describe("the buttons and the files of a session", () => {
   it("do not add what an older sample showed", async () => {
     const t = await sampled();
@@ -244,7 +346,7 @@ describe("the buttons and the files of a session", () => {
     await t.tg.redeliver();
     expect(t.store.outletSession(t.admin.id)?.files.map(({ id }) => id)).toEqual(["f1"]);
     await quiet(t);
-    expect(labels(last(t, t.admin))).toEqual([B.prepareOutlet, B.cancel]);
+    expect(labels(last(t, t.admin))).toEqual([B.prepareOutlet, B.laterOutlet, B.cancel]);
   });
 
   it("leave an answer to a request's message to that request", async () => {
@@ -276,7 +378,7 @@ describe("what a page cannot be added with", () => {
     t.claude.reply("outlet", identityAnswer({ name: "", logo: "" }));
     await t.tg.press(t.admin, last(t, t.admin), B.prepareOutlet);
     await t.app.settled();
-    expect(labels(last(t, t.admin))).toEqual([B.cancel]);
+    expect(labels(last(t, t.admin))).toEqual([B.laterOutlet, B.cancel]);
     expect(said(t)).toContain(M.outletLacks("name"));
     expect(said(t)).toContain(M.outletLacks("logo"));
     await t.tg.text(t.admin, "اعتمدها");

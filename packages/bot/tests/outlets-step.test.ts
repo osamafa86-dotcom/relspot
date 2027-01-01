@@ -33,6 +33,8 @@ describe("what the model is asked about a request's outlet", () => {
     const { system } = outletsRequest(input);
     expect(system).toContain("does not make the request one for that outlet");
     expect(system).toContain("return an empty list");
+    // «القدس: …» begins a story from there as often as it names a page.
+    expect(system).toContain("the place the news comes from and no outlet is meant");
     expect(textOf(input)).not.toContain("The text is the answer");
     expect(textOf({ ...input, asked: true })).toContain("The text is the answer");
   });
