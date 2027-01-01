@@ -90,6 +90,7 @@ export class FakeRenderer implements RendererPort {
   #limited = false;
   #failures: JobFailure[][] = [];
   #clipsFail = false;
+  #beforeClip = false;
   #error: Error | null = null;
   #lowRes = false;
   #gate: Promise<void> | null = null;
@@ -193,9 +194,11 @@ export class FakeRenderer implements RendererPort {
 
   /**
    * Renders wait in the middle of their first clip until the returned gate is released: of a
-   * preview, the stills are written by then. `held` tells of these too.
+   * preview, the stills are written by then. `held` tells of these too. With `before` they
+   * wait before that clip has begun, as for another's to be done.
    */
-  holdClips(): { release(): void } {
+  holdClips(opts: { before?: boolean } = {}): { release(): void } {
+    this.#beforeClip = opts.before ?? false;
     let open: () => void = () => {};
     this.#clipGate = new Promise<void>((resolve) => {
       open = resolve;
@@ -306,6 +309,7 @@ export class FakeRenderer implements RendererPort {
     let done = 0;
     const video = async (piece: JobSpec["pieces"][number], size: SizeId, clipId: string): Promise<void> => {
       const file = `${outputRel}/${piece.id}-${SIZES[size].slug}.mp4`;
+      if (this.#clipGate && this.#beforeClip) await this.#waitAt(this.#clipGate, opts.signal);
       opts.onProgress?.({ done, total, part: 0.5 });
       if (this.#clipGate) await this.#waitAt(this.#clipGate, opts.signal);
       if (opts.signal?.aborted) throw new JobCancelledError();

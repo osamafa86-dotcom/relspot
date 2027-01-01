@@ -2167,7 +2167,11 @@ export class JobEngine {
         if (signal.aborted) return;
         if (stills !== undefined) {
           pictures = stills.length;
+          // It may be a while before the clip is begun: those of other requests come before it.
+          const clips = total - pictures;
+          clip = { part: 0, ...(clips > 1 ? { clip: 1, clips } : {}) };
           if (shown().length === 0) sending ??= send(stills);
+          else tell();
         }
         if (part === undefined || pictures === 0) return;
         const clips = total - pictures;

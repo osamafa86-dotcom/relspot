@@ -44,6 +44,8 @@ describe("loadBotConfig", () => {
 
   it("derives the queue's slots from the renderer and lets a setting fix them", () => {
     expect(load({}, { renderConcurrency: 8 }).queueSlots).toBe(8);
+    // A colleague's request gives its stills while the clip of the first is made, on a small machine too.
+    expect(load({}, { renderConcurrency: 1 }).queueSlots).toBe(2);
     expect(load({ RELSPOT_QUEUE_SLOTS: "2" }, { renderConcurrency: 8 }).queueSlots).toBe(2);
     expect(bad({ RELSPOT_QUEUE_SLOTS: "0" })).toContain("RELSPOT_QUEUE_SLOTS");
   });

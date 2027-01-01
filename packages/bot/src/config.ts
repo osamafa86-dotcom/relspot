@@ -105,7 +105,10 @@ export interface BotConfig {
   albumWaitMs: number;
   /** How many times the bot asks for a shorter text when it does not fit the design. */
   fitAttempts: number;
-  /** How many jobs render at the same time. */
+  /**
+   * How many jobs are in work at the same time. At least two: the renderer makes clips one
+   * after another by itself, and a second request shows its stills while the first's is made.
+   */
   queueSlots: number;
   /** The time zone the editors read dates in. */
   timeZone: string;
@@ -366,7 +369,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       .filter((name) => name !== ""),
     albumWaitMs: integer(env, "RELSPOT_ALBUM_WAIT_MS", 1500, 100),
     fitAttempts: integer(env, "RELSPOT_FIT_ATTEMPTS", 2, 0),
-    queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", machine.renderConcurrency, 1),
+    queueSlots: integer(env, "RELSPOT_QUEUE_SLOTS", Math.max(2, machine.renderConcurrency), 1),
     backupKeepDays: integer(env, "RELSPOT_BACKUP_KEEP_DAYS", 7, 1),
     timeZone,
     snapshotEdge: integer(env, "RELSPOT_SNAPSHOT_EDGE", 1568, 256),

@@ -176,6 +176,29 @@ export async function renderVideo(
     beforeStart: stopIfCancelled,
   };
 
+  const encode: EncodeSettings = {
+    crf: final ? settings.crf : settings.previewCrf,
+    preset: final ? settings.preset : settings.previewPreset,
+    audioKbps: settings.audioKbps,
+    threads: settings.threads,
+    minKbps: settings.minKbps,
+    ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
+  };
+  const maxFps = final ? settings.maxFps : settings.previewMaxFps;
+  const from = (scale: number): Promise<string> => madeFrom(input, { encode, maxFps, scale });
+  /** The final at this scale, when it is the preview that was made. */
+  const previewed = async (scale: number): Promise<RenderedClip | undefined> => {
+    if (!final) return undefined;
+    const made = (await deps.madeClips.take(await from(scale), input.out)) as RenderedClip | undefined;
+    return made && { ...made, took: { drawSec: 0, encodeSec: 0 } };
+  };
+  if (final && settings.scale === 1) {
+    // Copying a file is no work to wait for: other requests' clips may be in line for minutes.
+    stopIfCancelled();
+    const taken = await previewed(1);
+    if (taken) return taken;
+  }
+
   // A folder of its own for each render: one that is being stopped clears its own away,
   // never its successor's. What a render that was killed left behind is cleared first.
   const work = path.join(input.jobDir, "work");
@@ -204,20 +227,10 @@ export async function renderVideo(
         scale = 1;
       }
     }
-    const encode: EncodeSettings = {
-      crf: final ? settings.crf : settings.previewCrf,
-      preset: final ? settings.preset : settings.previewPreset,
-      audioKbps: settings.audioKbps,
-      threads: settings.threads,
-      minKbps: settings.minKbps,
-      ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
-    };
-    const maxFps = final ? settings.maxFps : settings.previewMaxFps;
-    const from = await madeFrom(input, { encode, maxFps, scale });
-    if (final) {
-      const made = (await deps.madeClips.take(from, input.out)) as RenderedClip | undefined;
-      if (made) return { ...made, took: { drawSec: 0, encodeSec: 0 } };
-    }
+    const taken = scale > 1 ? await previewed(scale) : undefined;
+    if (taken) return taken;
+    // Taken before the work: what changes under it is not what the clip was made from.
+    const key = await from(scale);
     const started = performance.now();
     const frames = await captureOverlay(deps, {
       ...common,
@@ -250,7 +263,7 @@ export async function renderVideo(
       took: { drawSec: seconds(drawn - started), encodeSec: seconds(performance.now() - drawn) },
     };
     // A preview of the size its final is written at may be that final.
-    if (!final && delivered === scale) await deps.madeClips.keep(from, input.out, said);
+    if (!final && delivered === scale) await deps.madeClips.keep(key, input.out, said);
     return said;
   };
   try {

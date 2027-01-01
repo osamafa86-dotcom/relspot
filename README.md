@@ -95,63 +95,63 @@ npm run bot
 
 القوائم تُفصل عناصرها بفواصل. إعدادات المحرّك في القسم التالي تسري على البوت أيضًا.
 
-| المتغيّر                        | معناه                                                                                     | الافتراضي                          |
-| ------------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------- |
-| `RELSPOT_BOT_TOKEN`            | رمز البوت. **سرّ**                                                                         | إلزامي                            |
-| `RELSPOT_ADMIN_IDS`            | أرقام حسابات المسؤولين على تيليجرام                                                       | إلزامي                            |
-| `ANTHROPIC_API_KEY`            | مفتاح Claude. **سرّ**، يقرؤه عميل Claude من البيئة مباشرة                                  | إلزامي للعمل مع Claude            |
-| `RELSPOT_DATA_DIR`             | مجلد البيانات: قاعدة البيانات ومجلدات الطلبات                                             | `data`                            |
-| `RELSPOT_TIME_ZONE`            | المنطقة الزمنية للتواريخ التي يقرؤها المحررون، مثل `Asia/Riyadh`. اضبطها على منطقة الفريق | منطقة الجهاز                      |
-| `RELSPOT_PLATFORMS`            | المنصات التي يُكتب لها نص، بترتيب إرسالها                                                  | `x,instagram,facebook,telegram`   |
-| `RELSPOT_DEFAULT_SIZES`        | مقاسات الطلب الذي لا يحدد مقاساته                                                          | `9:16,1:1`                        |
-| `RELSPOT_MODEL_UNDERSTAND`     | نموذج Claude لفهم الطلب                                                                   | `claude-opus-5-6`                 |
-| `RELSPOT_MODEL_EDIT`           | نموذج Claude لتطبيق التعديل                                                               | `claude-opus-5-6`                 |
-| `RELSPOT_MODEL_TEXTS`          | نموذج Claude لنصوص المنصات                                                                | `claude-opus-5-6`                 |
-| `RELSPOT_MODEL_DESIGN`         | نموذج Claude للمصمّم: يكتب قالب النمط الجديد والتعديل الحر                                 | `claude-fable-5-2`                |
-| `RELSPOT_EFFORT_UNDERSTAND`    | مقدار تفكير Claude في الفهم: `low` أو `medium` أو `high` أو `xhigh` أو `max`              | `high`                            |
-| `RELSPOT_EFFORT_EDIT`          | مقداره في التعديل                                                                         | `high`                            |
-| `RELSPOT_EFFORT_TEXTS`         | مقداره في نصوص المنصات                                                                    | `high`                            |
-| `RELSPOT_EFFORT_DESIGN`        | مقداره في التصميم                                                                         | `high`                            |
-| `RELSPOT_CLAUDE_TIMEOUT_MS`    | الزمن المتاح لطلب واحد من Claude                                                          | `120000`                          |
-| `RELSPOT_AI_PROVIDER`          | المزوّد: `claude` أو `gemini`. مع `gemini` يلزم `GEMINI_API_KEY` (**سرّ**)                  | `claude`                          |
-| `RELSPOT_GEMINI_MODEL`         | نموذج Gemini لكل الخطوات                                                                  | `gemini-flash-latest`             |
-| `RELSPOT_GEMINI_DESIGN_MODEL`  | نموذج المصمّم حين يكون المزوّد Gemini                                                       | قيمة `RELSPOT_GEMINI_MODEL`       |
-| `RELSPOT_DESIGN_ROUNDS`        | كم مرة يُعاد التصميم إلى المصمّم ليصحّحه بعد فحصه ورسمه                                      | `3`                               |
-| `RELSPOT_DESIGN_MAX_FILES`     | أقصى عدد لملفات التصميم الواحد                                                            | `12`                              |
-| `RELSPOT_DESIGN_MAX_KB`        | أقصى حجم لملفات التصميم مجتمعة، بالكيلوبايت                                               | `256`                             |
-| `RELSPOT_DESIGN_TIMEOUT_MS`    | الزمن المتاح لطلب واحد من المصمّم                                                          | `600000`                          |
-| `RELSPOT_DESIGN_MAX_TOKENS`    | أقصى ما يكتبه المصمّم في جواب واحد (Claude فقط)                                            | `32000`                           |
-| `RELSPOT_CHAT`                 | المحادثة الحرة. `off`: تُعالج كل رسالة بموضعها، والرسالة الصوتية تُردّ كأي ملف               | `on`                              |
-| `RELSPOT_MODEL_CHAT`           | نموذج Claude للمحادثة. مع Gemini تستخدم المحادثة `RELSPOT_GEMINI_MODEL`                   | `claude-opus-5-6`                 |
-| `RELSPOT_EFFORT_CHAT`          | مقدار تفكيره في الرسالة الواحدة                                                           | `medium`                          |
-| `RELSPOT_CHAT_ROUNDS`          | أقصى ما يُسأل النموذج عن رسالة واحدة: مرة، ومرة أخرى كلما رُفض فعل مما طلبه                 | `4`                               |
-| `RELSPOT_CHAT_MEMORY`          | كم دورة سابقة من المحادثة يراها النموذج                                                   | `12`                              |
-| `RELSPOT_CHAT_TIMEOUT_MS`      | أقصى زمن لسؤال النموذج مرة واحدة في المحادثة، بكل محاولاته                                 | `60000`                           |
-| `RELSPOT_CHAT_WAIT_SECONDS`    | أقصى انتظار لطلب حتى يجهز للشيء التالي في الجملة («اعمله ونفّذه»). `0` لا ينتظر             | `120`                             |
-| `ELEVENLABS_API_KEY`           | مفتاح ElevenLabs للرسائل الصوتية. **سرّ**. يكفي مفتاح مقصور على Speech to Text             | — (لا صوت)                         |
-| `RELSPOT_VOICE_MODEL`          | نموذج كتابة الكلام                                                                         | `scribe_v3`                       |
-| `RELSPOT_VOICE_MAX_SECONDS`    | أطول رسالة صوتية تُقبل، بالثواني                                                           | `300`                             |
-| `RELSPOT_VOICE_TIMEOUT_MS`     | الزمن المتاح لكتابة رسالة صوتية واحدة                                                     | `120000`                          |
-| `RELSPOT_ELEVENLABS_BASE_URL`  | عنوان خدمة ElevenLabs. لحساب بإقامة بيانات عنوانه الخاص                                   | `https://api.elevenlabs.io`       |
-| `RELSPOT_PENDING_TEXT_MINUTES` | كم ينتظر البوت نص صورة وصلت بلا نص                                                         | `10`                              |
-| `RELSPOT_GROUP_NAMES`          | ما ينادى به البوت في الجروبات غير `@` واسمه، مفصولًا بفواصل                                 | `يا بوت`                          |
-| `RELSPOT_ALBUM_WAIT_MS`        | الهدوء الذي يُعدّ بعده الألبوم مكتملًا                                                         | `1500`                            |
-| `RELSPOT_DOWNLOAD_TIMEOUT_MS`  | أقصى زمن لتنزيل ملف واحد من سحابة تيليجرام                                                | `300000`                          |
-| `RELSPOT_FIT_ATTEMPTS`         | كم مرة يُقصَّر نص لا يتسع قبل أن يعود الطلب إلى المحرر                                        | `2`                               |
-| `RELSPOT_QUEUE_SLOTS`          | عدد الطلبات التي تُصيَّر معًا                                                                 | قيمة `RELSPOT_RENDER_CONCURRENCY` |
-| `RELSPOT_SNAPSHOT_EDGE`        | أطول ضلع للنسخة التي يراها Claude من الصورة                                               | `1568`                            |
-| `RELSPOT_DISK_BUDGET_PCT`      | حصة الطلبات من القرص بالمئة                                                               | `70`                              |
-| `RELSPOT_RETENTION_DAYS`       | كم يومًا تبقى وسائط الطلب المنتهي                                                          | `30`                              |
-| `RELSPOT_MIN_FREE_MB`          | المساحة الحرة التي يتوقف دونها استلام الطلبات                                              | 5% من القرص                       |
-| `RELSPOT_S3_BUCKET`            | حاوية الأرشيف الدائم (S3 أو ما يوافقه). تسميتها تُشغّل الأرشيف، ومعها المفتاحان إلزاميان      | — (لا أرشيف)                       |
-| `RELSPOT_S3_ACCESS_KEY_ID`     | معرّف مفتاح الحاوية. سرّ: لا يظهر في سجل ولا رسالة                                            | —                                 |
-| `RELSPOT_S3_SECRET_ACCESS_KEY` | المفتاح السري للحاوية. سرّ كذلك                                                            | —                                 |
-| `RELSPOT_S3_ENDPOINT`          | عنوان خدمة التخزين إن لم تكن Amazon S3 نفسها                                              | —                                 |
-| `RELSPOT_S3_REGION`            | المنطقة. `auto` تناسب أغلب الخدمات الموافقة لـ S3، و Amazon S3 تحتاج منطقة الحاوية        | `auto`                            |
-| `RELSPOT_S3_PREFIX`            | مجلد داخل الحاوية يُحفظ تحته كل شيء                                                        | —                                 |
-| `RELSPOT_S3_PATH_STYLE`        | `on` أو `off`: اسم الحاوية في مسار العنوان لا في اسم الخادم                                | `on` إن حُدّد عنوان                 |
-| `RELSPOT_TG_API_ROOT`          | عنوان خادم Bot API إن كان محليًّا                                                           | `https://api.telegram.org`        |
-| `RELSPOT_TG_FILES_DIR`         | مجلد ملفات خادم Bot API المحلي على هذا القرص. به تُقبل ملفات أكبر من 20 ميغابايت           | —                                 |
+| المتغيّر                        | معناه                                                                                     | الافتراضي                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `RELSPOT_BOT_TOKEN`            | رمز البوت. **سرّ**                                                                         | إلزامي                                             |
+| `RELSPOT_ADMIN_IDS`            | أرقام حسابات المسؤولين على تيليجرام                                                       | إلزامي                                             |
+| `ANTHROPIC_API_KEY`            | مفتاح Claude. **سرّ**، يقرؤه عميل Claude من البيئة مباشرة                                  | إلزامي للعمل مع Claude                             |
+| `RELSPOT_DATA_DIR`             | مجلد البيانات: قاعدة البيانات ومجلدات الطلبات                                             | `data`                                             |
+| `RELSPOT_TIME_ZONE`            | المنطقة الزمنية للتواريخ التي يقرؤها المحررون، مثل `Asia/Riyadh`. اضبطها على منطقة الفريق | منطقة الجهاز                                       |
+| `RELSPOT_PLATFORMS`            | المنصات التي يُكتب لها نص، بترتيب إرسالها                                                  | `x,instagram,facebook,telegram`                    |
+| `RELSPOT_DEFAULT_SIZES`        | مقاسات الطلب الذي لا يحدد مقاساته                                                          | `9:16,1:1`                                         |
+| `RELSPOT_MODEL_UNDERSTAND`     | نموذج Claude لفهم الطلب                                                                   | `claude-opus-5-6`                                  |
+| `RELSPOT_MODEL_EDIT`           | نموذج Claude لتطبيق التعديل                                                               | `claude-opus-5-6`                                  |
+| `RELSPOT_MODEL_TEXTS`          | نموذج Claude لنصوص المنصات                                                                | `claude-opus-5-6`                                  |
+| `RELSPOT_MODEL_DESIGN`         | نموذج Claude للمصمّم: يكتب قالب النمط الجديد والتعديل الحر                                 | `claude-fable-5-2`                                 |
+| `RELSPOT_EFFORT_UNDERSTAND`    | مقدار تفكير Claude في الفهم: `low` أو `medium` أو `high` أو `xhigh` أو `max`              | `high`                                             |
+| `RELSPOT_EFFORT_EDIT`          | مقداره في التعديل                                                                         | `high`                                             |
+| `RELSPOT_EFFORT_TEXTS`         | مقداره في نصوص المنصات                                                                    | `high`                                             |
+| `RELSPOT_EFFORT_DESIGN`        | مقداره في التصميم                                                                         | `high`                                             |
+| `RELSPOT_CLAUDE_TIMEOUT_MS`    | الزمن المتاح لطلب واحد من Claude                                                          | `120000`                                           |
+| `RELSPOT_AI_PROVIDER`          | المزوّد: `claude` أو `gemini`. مع `gemini` يلزم `GEMINI_API_KEY` (**سرّ**)                  | `claude`                                           |
+| `RELSPOT_GEMINI_MODEL`         | نموذج Gemini لكل الخطوات                                                                  | `gemini-flash-latest`                              |
+| `RELSPOT_GEMINI_DESIGN_MODEL`  | نموذج المصمّم حين يكون المزوّد Gemini                                                       | قيمة `RELSPOT_GEMINI_MODEL`                        |
+| `RELSPOT_DESIGN_ROUNDS`        | كم مرة يُعاد التصميم إلى المصمّم ليصحّحه بعد فحصه ورسمه                                      | `3`                                                |
+| `RELSPOT_DESIGN_MAX_FILES`     | أقصى عدد لملفات التصميم الواحد                                                            | `12`                                               |
+| `RELSPOT_DESIGN_MAX_KB`        | أقصى حجم لملفات التصميم مجتمعة، بالكيلوبايت                                               | `256`                                              |
+| `RELSPOT_DESIGN_TIMEOUT_MS`    | الزمن المتاح لطلب واحد من المصمّم                                                          | `600000`                                           |
+| `RELSPOT_DESIGN_MAX_TOKENS`    | أقصى ما يكتبه المصمّم في جواب واحد (Claude فقط)                                            | `32000`                                            |
+| `RELSPOT_CHAT`                 | المحادثة الحرة. `off`: تُعالج كل رسالة بموضعها، والرسالة الصوتية تُردّ كأي ملف               | `on`                                               |
+| `RELSPOT_MODEL_CHAT`           | نموذج Claude للمحادثة. مع Gemini تستخدم المحادثة `RELSPOT_GEMINI_MODEL`                   | `claude-opus-5-6`                                  |
+| `RELSPOT_EFFORT_CHAT`          | مقدار تفكيره في الرسالة الواحدة                                                           | `medium`                                           |
+| `RELSPOT_CHAT_ROUNDS`          | أقصى ما يُسأل النموذج عن رسالة واحدة: مرة، ومرة أخرى كلما رُفض فعل مما طلبه                 | `4`                                                |
+| `RELSPOT_CHAT_MEMORY`          | كم دورة سابقة من المحادثة يراها النموذج                                                   | `12`                                               |
+| `RELSPOT_CHAT_TIMEOUT_MS`      | أقصى زمن لسؤال النموذج مرة واحدة في المحادثة، بكل محاولاته                                 | `60000`                                            |
+| `RELSPOT_CHAT_WAIT_SECONDS`    | أقصى انتظار لطلب حتى يجهز للشيء التالي في الجملة («اعمله ونفّذه»). `0` لا ينتظر             | `120`                                              |
+| `ELEVENLABS_API_KEY`           | مفتاح ElevenLabs للرسائل الصوتية. **سرّ**. يكفي مفتاح مقصور على Speech to Text             | — (لا صوت)                                          |
+| `RELSPOT_VOICE_MODEL`          | نموذج كتابة الكلام                                                                         | `scribe_v3`                                        |
+| `RELSPOT_VOICE_MAX_SECONDS`    | أطول رسالة صوتية تُقبل، بالثواني                                                           | `300`                                              |
+| `RELSPOT_VOICE_TIMEOUT_MS`     | الزمن المتاح لكتابة رسالة صوتية واحدة                                                     | `120000`                                           |
+| `RELSPOT_ELEVENLABS_BASE_URL`  | عنوان خدمة ElevenLabs. لحساب بإقامة بيانات عنوانه الخاص                                   | `https://api.elevenlabs.io`                        |
+| `RELSPOT_PENDING_TEXT_MINUTES` | كم ينتظر البوت نص صورة وصلت بلا نص                                                         | `10`                                               |
+| `RELSPOT_GROUP_NAMES`          | ما ينادى به البوت في الجروبات غير `@` واسمه، مفصولًا بفواصل                                 | `يا بوت`                                           |
+| `RELSPOT_ALBUM_WAIT_MS`        | الهدوء الذي يُعدّ بعده الألبوم مكتملًا                                                         | `1500`                                             |
+| `RELSPOT_DOWNLOAD_TIMEOUT_MS`  | أقصى زمن لتنزيل ملف واحد من سحابة تيليجرام                                                | `300000`                                           |
+| `RELSPOT_FIT_ATTEMPTS`         | كم مرة يُقصَّر نص لا يتسع قبل أن يعود الطلب إلى المحرر                                        | `2`                                                |
+| `RELSPOT_QUEUE_SLOTS`          | عدد الطلبات التي يُعمل عليها معًا                                                           | قيمة `RELSPOT_RENDER_CONCURRENCY`، واثنان على الأقل |
+| `RELSPOT_SNAPSHOT_EDGE`        | أطول ضلع للنسخة التي يراها Claude من الصورة                                               | `1568`                                             |
+| `RELSPOT_DISK_BUDGET_PCT`      | حصة الطلبات من القرص بالمئة                                                               | `70`                                               |
+| `RELSPOT_RETENTION_DAYS`       | كم يومًا تبقى وسائط الطلب المنتهي                                                          | `30`                                               |
+| `RELSPOT_MIN_FREE_MB`          | المساحة الحرة التي يتوقف دونها استلام الطلبات                                              | 5% من القرص                                        |
+| `RELSPOT_S3_BUCKET`            | حاوية الأرشيف الدائم (S3 أو ما يوافقه). تسميتها تُشغّل الأرشيف، ومعها المفتاحان إلزاميان      | — (لا أرشيف)                                        |
+| `RELSPOT_S3_ACCESS_KEY_ID`     | معرّف مفتاح الحاوية. سرّ: لا يظهر في سجل ولا رسالة                                            | —                                                  |
+| `RELSPOT_S3_SECRET_ACCESS_KEY` | المفتاح السري للحاوية. سرّ كذلك                                                            | —                                                  |
+| `RELSPOT_S3_ENDPOINT`          | عنوان خدمة التخزين إن لم تكن Amazon S3 نفسها                                              | —                                                  |
+| `RELSPOT_S3_REGION`            | المنطقة. `auto` تناسب أغلب الخدمات الموافقة لـ S3، و Amazon S3 تحتاج منطقة الحاوية        | `auto`                                             |
+| `RELSPOT_S3_PREFIX`            | مجلد داخل الحاوية يُحفظ تحته كل شيء                                                        | —                                                  |
+| `RELSPOT_S3_PATH_STYLE`        | `on` أو `off`: اسم الحاوية في مسار العنوان لا في اسم الخادم                                | `on` إن حُدّد عنوان                                  |
+| `RELSPOT_TG_API_ROOT`          | عنوان خادم Bot API إن كان محليًّا                                                           | `https://api.telegram.org`                         |
+| `RELSPOT_TG_FILES_DIR`         | مجلد ملفات خادم Bot API المحلي على هذا القرص. به تُقبل ملفات أكبر من 20 ميغابايت           | —                                                  |
 
 ### الأرشيف الدائم
 

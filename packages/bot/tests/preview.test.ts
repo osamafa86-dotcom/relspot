@@ -461,6 +461,18 @@ describe("a preview of a clip", () => {
     expect(now(t, t.card).text).not.toContain("٪");
   });
 
+  it("says that the stills are there before the clip has begun: it may wait for another's", async () => {
+    const t = await requested({ env: ONE_SIZE, clip: true });
+    const gate = t.renderer.holdClips({ before: true });
+    await t.tg.press(t.editor, t.card, B.go);
+    await t.renderer.held();
+    await vi.waitFor(() => expect(t.store.messagesOf(1, "still")).not.toEqual([]));
+    t.clock.advance(1000);
+    await vi.waitFor(() => expect(now(t, t.card).text).toBe(M.previewProgress(1, 0, { shown: true })));
+    gate.release();
+    await t.app.settled();
+  });
+
   it("names the clip in hand when a request has several", async () => {
     const t = await halfWay({ pictures: 2 });
     t.clock.advance(1000);

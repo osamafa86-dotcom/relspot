@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { JobSpec, MediaItem, Piece } from "@relspot/core";
 import sharp from "sharp";
-import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { loadRendererConfig } from "../src/config.ts";
 import { type JobResult, type RenderProgress, renderJob } from "../src/job-runner.ts";
@@ -235,7 +235,9 @@ describe("clips of several requests", () => {
         },
       }).then(() => log.push(`end ${name}`));
     };
-    await Promise.all([render("a", "final"), render("b", "final"), render("c", "preview")]);
+    const a = render("a", "final");
+    await vi.waitFor(() => expect(log).toEqual(["start a"]), { timeout: 10_000, interval: 5 });
+    await Promise.all([a, render("b", "final"), render("c", "preview")]);
     expect(log).toEqual(["start a", "end a", "start c", "end c", "start b", "end b"]);
   });
 });
@@ -279,6 +281,7 @@ describe("a job with a clip", () => {
         kind: "video",
         durationSec: 2,
         limited: false,
+        took: { drawSec: expect.any(Number), encodeSec: expect.any(Number) },
       },
       {
         pieceId: "p1",
@@ -290,6 +293,7 @@ describe("a job with a clip", () => {
         kind: "video",
         durationSec: 2,
         limited: false,
+        took: { drawSec: expect.any(Number), encodeSec: expect.any(Number) },
       },
     ]);
     for (const output of result.outputs) {
@@ -405,6 +409,17 @@ describe("a job with a clip", () => {
         "result.json",
       ]);
       expect(existsSync(path.join(dir, "output/preview/p1-1x1.mp4"))).toBe(true);
+    });
+
+    it("does not wait for the clip of another request that is being made", async () => {
+      const dir = await makeJob(two({ sizes: ["1:1"] }), { clip: { seconds: 1 } });
+      await renderJob(deps, dir, { quality: "preview" });
+      let release: () => void = () => {};
+      const busy = deps.clipTurns.run(() => new Promise<void>((resolve) => (release = resolve)));
+      const { result, drawn } = await finals(dir);
+      release();
+      await busy;
+      expect([result.ok, drawn]).toEqual([true, []]);
     });
 
     it("is rendered anew when the text, the clip, the size limit or the preview's file is another", async () => {
