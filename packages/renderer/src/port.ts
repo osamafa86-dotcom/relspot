@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { MediaItem, TemplateManifest } from "@relspot/core";
+import { JobCancelledError } from "./cancel.ts";
 import type { RendererConfig } from "./config.ts";
 import {
   createRenderDeps,
@@ -11,6 +12,8 @@ import {
 } from "./job-runner.ts";
 import { inspectImage, MediaError, type MediaErrorCode } from "./media.ts";
 import { writePreview } from "./previews.ts";
+import { type Scouting, scoutFile, scoutSettings } from "./scout/scout.ts";
+import { drawSheets, type Sheet, type SheetCell } from "./scout/sheets.ts";
 import { loadCatalog, type TemplateProblem } from "./templates.ts";
 import { probeVideo, snapshotVideo } from "./video-probe.ts";
 
@@ -48,6 +51,18 @@ export interface RenderOptions {
   maxFileBytes?: number;
 }
 
+/** How far a scouting has come: files read, of how many, and the part of the whole that is done. */
+export interface ScoutProgress {
+  done: number;
+  total: number;
+  part: number;
+}
+
+export interface ScoutOptions {
+  onProgress?: (progress: ScoutProgress) => void;
+  signal?: AbortSignal;
+}
+
 /**
  * Everything the bot asks of the renderer. The bot decodes no media itself: it hands over a
  * job folder and gets back facts and files. The renderer is inside the bot's process or a
@@ -66,6 +81,15 @@ export interface RendererPort {
    * shows three moments, and its length is read too.
    */
   inspect(jobDir: string, media: MediaItem[], opts?: { snapshotEdge?: number }): Promise<Inspection[]>;
+  /**
+   * Reads the files of a montage, each once: their shots and what was measured of each,
+   * where their sound rests, the beat of music. What it writes lies in the folder's
+   * `work/scout/`. In the order given; a file that cannot be read is an answer among the
+   * others. Rejects with JobCancelledError once `signal` is aborted.
+   */
+  scout(jobDir: string, media: MediaItem[], opts?: ScoutOptions): Promise<Scouting[]>;
+  /** Lays pictures out on numbered sheets, `work/scout/<name>-1.jpg` and on. */
+  sheets(jobDir: string, cells: SheetCell[], name: string): Promise<Sheet[]>;
   /** Renders the folder's job.json into output/<quality>/. Rejects with JobCancelledError once `signal` is aborted. */
   render(jobDir: string, quality: Quality, opts?: RenderOptions): Promise<JobResult>;
   /** Finals are this multiple of the base size. */
@@ -74,6 +98,9 @@ export interface RendererPort {
   readonly brandDir: string;
   close(): Promise<void>;
 }
+
+/** This many files at least are scouted at the same time: reading one leaves cores idle. */
+const SCOUTS = 2;
 
 /** A renderer, and what whoever starts it wants to know: what it could not load, and how many renders it runs at once. */
 export type RendererService = RendererPort & { problems: TemplateProblem[]; concurrency: number };
@@ -197,6 +224,40 @@ export async function createLocalRenderer(
           throw error;
         }
       }),
+    scout: async (jobDir, media, { onProgress, signal } = {}) => {
+      const parts = media.map(() => 0);
+      let said = -1;
+      const tell = (): void => {
+        const part = Math.round((parts.reduce((sum, one) => sum + one, 0) / media.length) * 100) / 100;
+        const done = parts.filter((one) => one === 1).length;
+        // A hundredth at a time: a listener may pass each one on.
+        if (part === said && done < media.length) return;
+        said = part;
+        try {
+          onProgress?.({ done, total: media.length, part });
+        } catch {
+          // A listener's own failure is not the scouting's.
+        }
+      };
+      return mapLimited(
+        media.map((item, index) => ({ item, index })),
+        Math.max(SCOUTS, config.concurrency),
+        async ({ item, index }) => {
+          if (signal?.aborted) throw new JobCancelledError();
+          const found = await scoutFile(jobDir, item, scoutSettings(config), {
+            ...(signal ? { signal } : {}),
+            onProgress: (part) => {
+              parts[index] = Math.min(0.99, part);
+              tell();
+            },
+          });
+          parts[index] = 1;
+          tell();
+          return found;
+        },
+      );
+    },
+    sheets: (jobDir, cells, name) => drawSheets(deps, jobDir, cells, name),
     render: (jobDir, quality, options = {}) => renderJob(deps, jobDir, { quality, ...options }),
     close: () => deps.pool.close(),
   };

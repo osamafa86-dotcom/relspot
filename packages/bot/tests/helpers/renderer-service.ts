@@ -29,6 +29,8 @@ export async function rendererService(
     templates: () => templates,
     reload: async () => [],
     inspect: async () => [],
+    scout: async () => [],
+    sheets: async () => [],
     render: async () => {
       throw new Error("this service draws nothing");
     },

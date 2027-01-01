@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 import { JobCancelledError } from "./cancel.ts";
 import { MediaError } from "./media.ts";
 
@@ -25,7 +26,7 @@ const KEPT = 64 * 1024;
  * 0 to 1, when `durationSec` says how long the output will be. An aborted `signal` kills it
  * and rejects with JobCancelledError; a run that takes longer than `timeoutMs` is killed and
  * rejects with MediaError "timeout" for `mediaId`. Either way the process has ended before
- * the call rejects.
+ * the call rejects. What ffmpeg writes to `pipe:3`, `pipe:4`… goes to `pipes`, in that order.
  */
 export function runFfmpeg(
   args: string[],
@@ -35,6 +36,7 @@ export function runFfmpeg(
     signal?: AbortSignal;
     durationSec?: number;
     onProgress?: (part: number) => void;
+    pipes?: readonly ((chunk: Buffer) => void)[];
   },
 ): Promise<{ stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -43,7 +45,20 @@ export function runFfmpeg(
       return;
     }
     const child = spawn("ffmpeg", ["-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1", ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", ...(opts.pipes ?? []).map(() => "pipe" as const)],
+    }) as ChildProcessByStdio<null, Readable, Readable>;
+    let broken: Error | undefined;
+    opts.pipes?.forEach((take, index) => {
+      (child.stdio as unknown as Readable[])[index + 3]?.on("data", (chunk: Buffer) => {
+        if (broken !== undefined) return;
+        try {
+          take(chunk);
+        } catch (error) {
+          // What a reader throws ends the run: nobody would look at the rest.
+          broken = error instanceof Error ? error : new Error(String(error));
+          child.kill("SIGKILL");
+        }
+      });
     });
     let stderr = "";
     let pending = "";
@@ -91,7 +106,7 @@ export function runFfmpeg(
             `the clip took longer than ${Math.round(opts.timeoutMs / 1000)} s to process (RELSPOT_VIDEO_PATIENCE)`,
           ),
         );
-      } else if (error) reject(error);
+      } else if (broken ?? error) reject(broken ?? error);
       else resolve({ stderr });
     };
     child.once("error", (error) => finish(error));

@@ -1,5 +1,7 @@
 import { JobCancelledError, JobError, type JobResult, type RenderProgress } from "./job-runner.ts";
-import type { Inspection, RendererService, TemplateInfo } from "./port.ts";
+import type { Inspection, RendererService, ScoutProgress, TemplateInfo } from "./port.ts";
+import type { Scouting } from "./scout/scout.ts";
+import type { Sheet } from "./scout/sheets.ts";
 import type { TemplateProblem } from "./templates.ts";
 
 /** The renderer service did not answer, or stopped answering in the middle of something. */
@@ -28,8 +30,8 @@ interface Info {
 }
 
 type Line =
-  | { progress: RenderProgress }
-  | { result: JobResult }
+  | { progress: unknown }
+  | { result: unknown }
   | { error: { name: string; message: string } }
   | Record<string, never>;
 
@@ -78,6 +80,66 @@ export async function connectRenderer(opts: {
     return new Error(typeof message === "string" ? message : `the renderer answered ${status}`);
   };
 
+  /** A call that answers line by line: progress, keep-alives, and last the result or the failure. */
+  async function stream<T, P>(
+    route: string,
+    body: unknown,
+    { signal, onProgress }: { signal?: AbortSignal; onProgress?: (progress: P) => void },
+  ): Promise<T> {
+    if (signal?.aborted) throw new JobCancelledError();
+    let response: Response;
+    try {
+      response = await send(`${base}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        ...(signal === undefined ? {} : { signal }),
+      });
+    } catch (error) {
+      if (signal?.aborted) throw new JobCancelledError();
+      throw unreachable(error);
+    }
+    if (!response.ok) {
+      throw refusal(response.status, await response.json().catch(() => null));
+    }
+    if (response.body === null) throw new RendererUnreachableError(`the renderer at ${base} sent no answer`);
+
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    let last: Line | undefined;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += value;
+        let end = pending.indexOf("\n");
+        while (end >= 0) {
+          const text = pending.slice(0, end).trim();
+          pending = pending.slice(end + 1);
+          end = pending.indexOf("\n");
+          if (text === "") continue;
+          const line = JSON.parse(text) as Line;
+          if ("progress" in line) onProgress?.(line.progress as P);
+          else if ("result" in line || "error" in line) last = line;
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw new JobCancelledError();
+      throw new RendererUnreachableError(
+        `the renderer at ${base} went away during its work (${reason(error)})`,
+      );
+    }
+    if (signal?.aborted) throw new JobCancelledError();
+    if (last !== undefined && "result" in last) return last.result as T;
+    if (last !== undefined && "error" in last) {
+      const { name, message } = last.error as { name: string; message: string };
+      if (name === "JobError") throw new JobError(message);
+      if (name === "JobCancelledError") throw new JobCancelledError();
+      throw new Error(message);
+    }
+    throw new RendererUnreachableError(`the renderer at ${base} ended its work without a result`);
+  }
+
   const info = await call<Info>("/v1/info");
   if (info.version !== opts.version) {
     throw new RendererVersionError(
@@ -106,62 +168,16 @@ export async function connectRenderer(opts: {
       });
       return inspections;
     },
-    render: async (jobDir, quality, options = {}) => {
-      const { signal, onProgress, maxFileBytes } = options;
-      if (signal?.aborted) throw new JobCancelledError();
-      let response: Response;
-      try {
-        response = await send(`${base}/v1/render`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jobDir, quality, ...(maxFileBytes === undefined ? {} : { maxFileBytes }) }),
-          ...(signal === undefined ? {} : { signal }),
-        });
-      } catch (error) {
-        if (signal?.aborted) throw new JobCancelledError();
-        throw unreachable(error);
-      }
-      if (!response.ok) {
-        throw refusal(response.status, await response.json().catch(() => null));
-      }
-      if (response.body === null)
-        throw new RendererUnreachableError(`the renderer at ${base} sent no answer`);
-
-      // One JSON object per line: progress, keep-alives, and last the result or the failure.
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let pending = "";
-      let last: Line | undefined;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          pending += value;
-          let end = pending.indexOf("\n");
-          while (end >= 0) {
-            const text = pending.slice(0, end).trim();
-            pending = pending.slice(end + 1);
-            end = pending.indexOf("\n");
-            if (text === "") continue;
-            const line = JSON.parse(text) as Line;
-            if ("progress" in line) onProgress?.(line.progress);
-            else if ("result" in line || "error" in line) last = line;
-          }
-        }
-      } catch (error) {
-        if (signal?.aborted) throw new JobCancelledError();
-        throw new RendererUnreachableError(
-          `the renderer at ${base} went away during a render (${reason(error)})`,
-        );
-      }
-      if (signal?.aborted) throw new JobCancelledError();
-      if (last !== undefined && "result" in last) return last.result;
-      if (last !== undefined && "error" in last) {
-        if (last.error.name === "JobError") throw new JobError(last.error.message);
-        if (last.error.name === "JobCancelledError") throw new JobCancelledError();
-        throw new Error(last.error.message);
-      }
-      throw new RendererUnreachableError(`the renderer at ${base} ended a render without a result`);
-    },
+    scout: (jobDir, media, options = {}) =>
+      stream<Scouting[], ScoutProgress>("/v1/scout", { jobDir, media }, options),
+    sheets: async (jobDir, cells, name) =>
+      (await call<{ sheets: Sheet[] }>("/v1/sheets", { jobDir, cells, name })).sheets,
+    render: (jobDir, quality, { maxFileBytes, ...options } = {}) =>
+      stream<JobResult, RenderProgress>(
+        "/v1/render",
+        { jobDir, quality, ...(maxFileBytes === undefined ? {} : { maxFileBytes }) },
+        options,
+      ),
     // The service is not this process's to close.
     close: async () => {},
   };

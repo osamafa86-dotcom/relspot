@@ -18,6 +18,7 @@ import {
   RendererUnreachableError,
   RendererVersionError,
   type RenderProgress,
+  type Scouting,
   startRendererServer,
 } from "../src/index.ts";
 import { makeImage } from "./helpers/images.ts";
@@ -78,6 +79,20 @@ function fakeService(over: Partial<RendererService> = {}) {
               }
             : { id: item.id, ok: false, code: "corrupt", message: `"${item.file}" is damaged` },
       ),
+    scout: async (_jobDir, items, opts) => {
+      opts?.onProgress?.({ done: 0, total: 2, part: 0.4 });
+      return items.map(
+        (item): Scouting => ({
+          id: item.id,
+          ok: false,
+          code: "corrupt",
+          message: `"${item.file}" is damaged`,
+        }),
+      );
+    },
+    sheets: async (_jobDir, cells, name) => [
+      { file: `work/scout/${name}-1.jpg`, labels: cells.map((cell) => cell.label) },
+    ],
     render: async (jobDir, quality, opts) => {
       renders.push({ jobDir, quality });
       opts?.onProgress?.({ done: 1, total: 2 });
@@ -293,6 +308,60 @@ describe("a renderer service", () => {
       { id: "m2", ok: false, code: "corrupt", message: '"m2.jpg" is damaged' },
     ]);
     expect(seen).toEqual([{ snapshotEdge: 800 }]);
+  });
+
+  it("passes a scouting's progress and its answers on, and stops it when the signal is aborted", async () => {
+    const { dataDir, jobDir } = await dataFolder();
+    const server = await serve(fakeService().service, dataDir);
+    const remote = await connectRenderer({ url: server.url, version: "1.0.0" });
+    const progress: unknown[] = [];
+    const found = await remote.scout(jobDir, media, { onProgress: (said) => progress.push(said) });
+    expect(progress).toEqual([{ done: 0, total: 2, part: 0.4 }]);
+    expect(found.map((one) => [one.id, one.ok])).toEqual([
+      ["m1", false],
+      ["m2", false],
+    ]);
+
+    let reached: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let stopped = false;
+    const scout: RendererService["scout"] = (_jobDir, _media, opts) =>
+      new Promise((_resolve, reject) => {
+        reached();
+        opts?.signal?.addEventListener("abort", () => {
+          stopped = true;
+          reject(new JobCancelledError());
+        });
+      });
+    const other = await serve(fakeService({ scout }).service, dataDir);
+    const abort = new AbortController();
+    const scouting = (await connectRenderer({ url: other.url, version: "1.0.0" })).scout(jobDir, media, {
+      signal: abort.signal,
+    });
+    await held;
+    abort.abort();
+    await expect(scouting).rejects.toBeInstanceOf(JobCancelledError);
+    await vi.waitFor(() => expect(stopped).toBe(true));
+  });
+
+  it("lays out sheets of the job's own pictures, and of no others", async () => {
+    const { dataDir, jobDir } = await dataFolder();
+    await writeFile(path.join(jobDir, "input", "a.jpg"), "picture");
+    await writeFile(path.join(dataDir, "other.jpg"), "picture");
+    const server = await serve(fakeService().service, dataDir);
+    const remote = await connectRenderer({ url: server.url, version: "1.0.0" });
+    const cell = { label: "1", file: "input/a.jpg", width: 640, height: 360 };
+    expect(await remote.sheets(jobDir, [cell], "shots")).toEqual([
+      { file: "work/scout/shots-1.jpg", labels: ["1"] },
+    ]);
+    for (const file of ["../../other.jpg", path.join(dataDir, "other.jpg"), "input/none.jpg"]) {
+      await expect(remote.sheets(jobDir, [{ ...cell, file }], "shots")).rejects.toThrow(
+        /not a file of the job/,
+      );
+    }
+    await expect(remote.sheets(jobDir, [cell], "../x")).rejects.toThrow(/name must be/);
   });
 
   it("rejects with RendererUnreachableError when nothing listens", async () => {

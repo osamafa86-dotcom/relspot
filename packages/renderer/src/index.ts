@@ -60,6 +60,8 @@ export {
   type RendererPort,
   type RendererService,
   type RenderOptions,
+  type ScoutOptions,
+  type ScoutProgress,
   type TemplateInfo,
 } from "./port.ts";
 export { connectRenderer, RendererUnreachableError, RendererVersionError } from "./remote.ts";
@@ -75,6 +77,9 @@ export {
   UnknownTemplateError,
 } from "./render-image.ts";
 export { renderVideo, renderVideoStill, type VideoRequest } from "./render-video.ts";
+export { printDistance } from "./scout/picture.ts";
+export type { Scouting, Shot, SoundFacts, SpeechPart } from "./scout/scout.ts";
+export type { Sheet, SheetCell } from "./scout/sheets.ts";
 export { type RendererServer, startRendererServer } from "./server.ts";
 export {
   DEFAULT_TEMPLATE_LIMITS,

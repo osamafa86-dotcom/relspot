@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  cutSec,
   type JobSpec,
   type MediaItem,
   OWN_TEMPLATE_ID,
@@ -18,6 +20,11 @@ import {
   type JobOutput,
   type JobResult,
   type Quality,
+  type Scouting,
+  type ScoutOptions,
+  type Sheet,
+  type SheetCell,
+  type Shot,
 } from "@relspot/renderer";
 import type {
   Inspection,
@@ -31,7 +38,27 @@ import { repoRoot, tiny, clip as tinyClip } from "./paths.ts";
 
 export type RendererCall =
   | { method: "inspect"; jobDir: string; media: string[] }
+  | { method: "scout"; jobDir: string; media: string[] }
   | { method: "render"; jobDir: string; quality: Quality };
+
+type ScoutedClip = Extract<Scouting, { ok: true; kind: "video" }>;
+type ScoutedSound = Extract<Scouting, { ok: true; kind: "audio" }>;
+
+/** A shot nothing is wrong with. */
+export const shotOf = (mediaId: string, index: number, inSec: number, outSec: number): Shot => ({
+  inSec,
+  outSec,
+  sharpness: 0.6,
+  light: 0.45,
+  motion: 2,
+  shake: 0.1,
+  tone: { luma: 0.45, red: 0.46, green: 0.45, blue: 0.44 },
+  // Far from every other shot's: no two are taken for the same.
+  print: createHash("sha256").update(`${mediaId}-${index}`).digest("hex").slice(0, 16),
+  frames: [
+    { atSec: (inSec + outSec) / 2, file: `work/scout/${mediaId}-${index}-1.jpg`, width: 640, height: 360 },
+  ],
+});
 
 const PICTURE_STARTS = [
   [0xff, 0xd8, 0xff], // JPEG
@@ -255,6 +282,100 @@ export class FakeRenderer implements RendererPort {
     return seen;
   }
 
+  #scouted = new Map<string, Partial<ScoutedClip> | Partial<ScoutedSound>>();
+
+  /** What scouting reports of this file besides, or instead of, what it reports of every other. */
+  scoutingOf(mediaId: string, found: Partial<ScoutedClip> | Partial<ScoutedSound>): void {
+    this.#scouted.set(mediaId, found);
+  }
+
+  /** Like the real one: a clip in shots of about four seconds, each with a picture, and its speech as a file. */
+  async scout(jobDir: string, media: MediaItem[], opts: ScoutOptions = {}): Promise<Scouting[]> {
+    this.calls.push({ method: "scout", jobDir, media: media.map((m) => m.id) });
+    if (this.#gate) await this.#waitAt(this.#gate, opts.signal);
+    if (opts.signal?.aborted) throw new JobCancelledError();
+    const folder = path.join(jobDir, "work", "scout");
+    await mkdir(folder, { recursive: true });
+    const found: Scouting[] = [];
+    const pictures = async (shots: Shot[]): Promise<void> => {
+      for (const frame of shots.flatMap((shot) => shot.frames)) {
+        await copyFile(tiny, path.join(jobDir, frame.file));
+      }
+    };
+    for (const [index, item] of media.entries()) {
+      const { id } = item;
+      const file = path.join(jobDir, "input", item.file);
+      const over = this.#scouted.get(id) ?? {};
+      const reads =
+        existsSync(file) &&
+        (item.kind === "audio" ||
+          (await (item.kind === "video" ? looksLikeClip(file) : looksLikePicture(file))));
+      if (!reads) {
+        found.push({
+          id,
+          ok: false,
+          code: "corrupt",
+          message: `media "${id}": "${item.file}" could not be read`,
+        });
+      } else if (item.kind === "image") {
+        const { width, height } = this.#sizes.get(id) ?? { width: 1280, height: 853 };
+        const shots = [{ ...shotOf(id, 1, 0, 0), motion: 0, shake: 0 }];
+        await pictures(shots);
+        found.push({ id, ok: true, kind: "image", width, height, shots });
+      } else {
+        const { durationSec, hasAudio } = this.#clips.get(id) ?? { durationSec: 13, hasAudio: true };
+        const speech = [{ file: `work/scout/${id}-speech-1.mp3`, fromSec: 0, toSec: durationSec }];
+        const sound = hasAudio
+          ? { pauses: [] as [number, number][], loudness: -18, speech }
+          : { pauses: [] as [number, number][], loudness: null, speech: [] };
+        if (hasAudio) await writeFile(path.join(jobDir, speech[0]?.file as string), `speech of ${id}`);
+        if (item.kind === "audio") {
+          const beats = Array.from({ length: Math.floor(durationSec * 2) }, (_, i) => i / 2);
+          const music = { id, ok: true, kind: "audio", durationSec, beats, pulse: 0.6, ...sound } as const;
+          found.push({ ...music, ...(over as Partial<ScoutedSound>) });
+        } else {
+          const { width, height } = this.#sizes.get(id) ?? { width: 1280, height: 720 };
+          const count = Math.max(1, Math.round(durationSec / 4));
+          const shots = Array.from({ length: count }, (_, i) =>
+            shotOf(id, i + 1, (durationSec * i) / count, (durationSec * (i + 1)) / count),
+          );
+          const fps = { num: 30, den: 1 };
+          const clip = {
+            id,
+            ok: true,
+            kind: "video",
+            width,
+            height,
+            durationSec,
+            hasAudio,
+            fps,
+            shots,
+          } as const;
+          const whole: ScoutedClip = { ...clip, ...sound, ...(over as Partial<ScoutedClip>) };
+          await pictures(whole.shots);
+          found.push(whole);
+        }
+      }
+      opts.onProgress?.({ done: index + 1, total: media.length, part: (index + 1) / media.length });
+    }
+    return found;
+  }
+
+  /** Every sheet asked for, by the numbers on it. */
+  readonly sheetsAsked: string[][] = [];
+
+  async sheets(jobDir: string, cells: SheetCell[], name: string): Promise<Sheet[]> {
+    const sheets: Sheet[] = [];
+    for (let at = 0; at < cells.length; at += 12) {
+      const file = `work/scout/${name}-${sheets.length + 1}.jpg`;
+      await copyFile(tiny, path.join(jobDir, file));
+      const labels = cells.slice(at, at + 12).map((cell) => cell.label);
+      this.sheetsAsked.push(labels);
+      sheets.push({ file, labels });
+    }
+    return sheets;
+  }
+
   async render(jobDir: string, quality: Quality, opts: RenderOptions = {}): Promise<JobResult> {
     if (opts.signal?.aborted) throw new JobCancelledError();
     const spec = parseJobSpec(JSON.parse(await readFile(path.join(jobDir, "job.json"), "utf8")));
@@ -295,7 +416,16 @@ export class FakeRenderer implements RendererPort {
         ownProblem = error instanceof Error ? error.message : String(error);
       }
     }
-    const clipIds = new Set(spec.media.filter((item) => item.kind === "video").map((item) => item.id));
+    const cuts = new Map((spec.cuts ?? []).map((cut) => [cut.id, cut]));
+    const clipIds = new Set([
+      ...spec.media.filter((item) => item.kind === "video").map((item) => item.id),
+      ...cuts.keys(),
+    ]);
+    /** How long a clip is, or the video a cut makes. */
+    const lengthOf = (id: string): number => {
+      const cut = cuts.get(id);
+      return cut === undefined ? (this.#clips.get(id)?.durationSec ?? 13) : cutSec(cut);
+    };
     /** The clip a piece is made over, when it has one. */
     const clipOf = (piece: JobSpec["pieces"][number]): string | undefined =>
       Object.values(piece.media)
@@ -323,14 +453,14 @@ export class FakeRenderer implements RendererPort {
         height: SIZES[size].height,
         lowResolution: this.#lowRes,
         kind: "video",
-        durationSec: (this.#clips.get(clipId) ?? { durationSec: 13 }).durationSec,
+        durationSec: lengthOf(clipId),
         ...(limited ? { limited: true } : {}),
       });
     };
     const moving: { piece: JobSpec["pieces"][number]; clipId: string }[] = [];
     for (const piece of spec.pieces) {
       const manifest = manifests.get(piece.templateId);
-      const issues = manifest ? validatePiece(piece, manifest, spec.media) : [];
+      const issues = manifest ? validatePiece(piece, manifest, spec.media, spec.cuts) : [];
       if (!manifest || issues.length > 0) {
         failures.push(
           manifest

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { MediaItem } from "@relspot/core";
 import { QUALITIES, type Quality } from "./job-runner.ts";
 import type { RendererService } from "./port.ts";
+import type { SheetCell } from "./scout/sheets.ts";
 
 export interface RendererServer {
   /** Where the service answers, as a client is given it. */
@@ -55,9 +56,9 @@ const describe = (error: unknown): { name: string; message: string } =>
  * the service belongs on a network that only the bot shares. It reads and writes job
  * folders of `dataDir` and nothing else, whatever path a request names.
  *
- * A render answers with one JSON object per line: its progress, an empty object every
- * `keepAliveMs` while it works, and last its result or its failure. A client that closes
- * the connection calls the render off.
+ * A render and a scouting answer with one JSON object per line: their progress, an empty
+ * object every `keepAliveMs` while they work, and last their result or their failure. A
+ * client that closes the connection calls the work off.
  */
 export async function startRendererServer(opts: {
   service: RendererService;
@@ -88,17 +89,26 @@ export async function startRendererServer(opts: {
     return real;
   }
 
-  async function render(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readBody(req);
-    const jobDir = await jobFolder(body.jobDir);
-    const quality = body.quality;
-    if (!QUALITIES.includes(quality as Quality))
-      throw new BadRequest(`quality must be one of ${QUALITIES.join(", ")}`);
-    const maxFileBytes = body.maxFileBytes;
-    if (maxFileBytes !== undefined && !(Number.isSafeInteger(maxFileBytes) && (maxFileBytes as number) > 0)) {
-      throw new BadRequest("maxFileBytes must be a whole number of bytes");
+  /** Refuses a file that is not inside the job folder, wherever a link would lead. */
+  async function insideJob(jobDir: string, file: unknown): Promise<void> {
+    const real =
+      typeof file === "string"
+        ? await realpath(path.resolve(jobDir, file)).catch(() => undefined)
+        : undefined;
+    if (real === undefined || !real.startsWith(jobDir + path.sep)) {
+      throw new BadRequest(`"${String(file)}" is not a file of the job`);
     }
+  }
 
+  /**
+   * Answers with one JSON object per line: what `work` says on its way, an empty object every
+   * `keepAliveMs`, and last its result or its failure. A client that closes the connection
+   * aborts the signal `work` was given.
+   */
+  async function lines(
+    res: ServerResponse,
+    work: (signal: AbortSignal, line: (value: unknown) => void) => Promise<unknown>,
+  ): Promise<void> {
     const abort = new AbortController();
     res.on("close", () => {
       if (!res.writableEnded) abort.abort();
@@ -110,12 +120,7 @@ export async function startRendererServer(opts: {
     };
     const alive = setInterval(() => line({}), keepAliveMs);
     try {
-      const result = await service.render(jobDir, quality as Quality, {
-        signal: abort.signal,
-        onProgress: (progress) => line({ progress }),
-        ...(maxFileBytes === undefined ? {} : { maxFileBytes: maxFileBytes as number }),
-      });
-      line({ result });
+      line({ result: await work(abort.signal, line) });
     } catch (error) {
       // Called off by the client: nobody is left to tell.
       if (!abort.signal.aborted) line({ error: describe(error) });
@@ -123,6 +128,49 @@ export async function startRendererServer(opts: {
       clearInterval(alive);
       res.end();
     }
+  }
+
+  async function render(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req);
+    const jobDir = await jobFolder(body.jobDir);
+    const quality = body.quality;
+    if (!QUALITIES.includes(quality as Quality))
+      throw new BadRequest(`quality must be one of ${QUALITIES.join(", ")}`);
+    const maxFileBytes = body.maxFileBytes;
+    if (maxFileBytes !== undefined && !(Number.isSafeInteger(maxFileBytes) && (maxFileBytes as number) > 0)) {
+      throw new BadRequest("maxFileBytes must be a whole number of bytes");
+    }
+
+    await lines(res, (signal, line) =>
+      service.render(jobDir, quality as Quality, {
+        signal,
+        onProgress: (progress) => line({ progress }),
+        ...(maxFileBytes === undefined ? {} : { maxFileBytes: maxFileBytes as number }),
+      }),
+    );
+  }
+
+  async function scout(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req);
+    const jobDir = await jobFolder(body.jobDir);
+    if (!Array.isArray(body.media)) throw new BadRequest("media must be a list");
+    const media = body.media as MediaItem[];
+    await lines(res, (signal, line) =>
+      service.scout(jobDir, media, { signal, onProgress: (progress) => line({ progress }) }),
+    );
+  }
+
+  async function sheets(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req);
+    const jobDir = await jobFolder(body.jobDir);
+    if (!Array.isArray(body.cells)) throw new BadRequest("cells must be a list");
+    const { name } = body;
+    if (typeof name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(name)) {
+      throw new BadRequest("name must be a short lowercase name");
+    }
+    const cells = body.cells as SheetCell[];
+    for (const cell of cells) await insideJob(jobDir, cell.file);
+    json(res, 200, { sheets: await service.sheets(jobDir, cells, name) });
   }
 
   async function inspect(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -160,6 +208,8 @@ export async function startRendererServer(opts: {
       return json(res, 200, { templates: service.templates(), problems });
     }
     if (route === "POST /v1/inspect") return inspect(req, res);
+    if (route === "POST /v1/scout") return scout(req, res);
+    if (route === "POST /v1/sheets") return sheets(req, res);
     if (route === "POST /v1/render") return render(req, res);
     json(res, 404, { error: { name: "NotFound", message: `the renderer has no ${route}` } });
   }
