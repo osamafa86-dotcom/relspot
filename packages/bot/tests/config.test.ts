@@ -216,6 +216,17 @@ describe("loadBotConfig", () => {
     expect(bad({ RELSPOT_BOT_TOKEN: "123:ABC", RELSPOT_QUEUE_SLOTS: "x" })).not.toContain("123:ABC");
   });
 
+  it("limits a montage's length only where a length is set", () => {
+    expect(load().montage).toEqual({
+      maxFiles: 60,
+      maxBytes: 6000 * 1024 * 1024,
+      maxFootageSec: 3600,
+      aiTimeoutMs: 600_000,
+    });
+    expect(load({ RELSPOT_MONTAGE_MAX_SECONDS: "7200" }).montage.maxSec).toBe(7200);
+    expect(bad({ RELSPOT_MONTAGE_MAX_SECONDS: "5" })).toContain("RELSPOT_MONTAGE_MAX_SECONDS");
+  });
+
   it("reads how voice messages are written out: the model, the longest message, the time limit, the address", () => {
     expect(load().voice).toEqual({
       model: "scribe_v3",

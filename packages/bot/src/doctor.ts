@@ -716,7 +716,7 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
         : `what is said in it is written out by ${ears}`;
     return {
       status: "ok",
-      detail: `up to ${plural(maxFiles, "file")}, ${Math.round(maxBytes / 1024 ** 2)} MB and ${Math.round(maxFootageSec / 60)} min of footage, videos up to ${maxSec} s; ${heard}`,
+      detail: `up to ${plural(maxFiles, "file")}, ${Math.round(maxBytes / 1024 ** 2)} MB and ${Math.round(maxFootageSec / 60)} min of footage, videos ${maxSec === undefined ? "as long as the material asks for" : `up to ${maxSec} s`}; ${heard}`,
     };
   });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));

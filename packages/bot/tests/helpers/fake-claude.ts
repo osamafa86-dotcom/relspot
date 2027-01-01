@@ -13,7 +13,14 @@ import type {
 } from "../../src/claude/prompts.ts";
 import type { ChatAnswer, DesignOutcome, Draft, EditOutcome, FieldEntry } from "../../src/claude/schemas.ts";
 import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../../src/montage/prompts.ts";
-import type { RawHeard, RawLook, RawScene, RawStory, RecutOutcome } from "../../src/montage/schemas.ts";
+import type {
+  RawHeard,
+  RawLook,
+  RawScene,
+  RawStory,
+  RecutOutcome,
+  StoryOutcome,
+} from "../../src/montage/schemas.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
 type Texts = { platform: string; text: string }[];
@@ -25,7 +32,7 @@ interface Steps {
   chat: { input: ChatInput; output: ChatAnswer };
   listen: { input: ListenInput; output: RawHeard };
   footage: { input: FootageInput; output: RawLook[] };
-  story: { input: StoryInput; output: { question: string | null; stories: RawStory[] } };
+  story: { input: StoryInput; output: StoryOutcome };
   recut: { input: RecutInput; output: RecutOutcome };
 }
 /** The steps it answers. */
@@ -241,7 +248,7 @@ export class FakeClaude implements ClaudePort {
   }
 
   /** Two stories: the shots as they come, and the other way round. */
-  story(input: StoryInput): Promise<StepResult<{ question: string | null; stories: RawStory[] }>> {
+  story(input: StoryInput): Promise<StepResult<StoryOutcome>> {
     return this.#answer("story", input, () => {
       const scenes = shotsListed(input.material)
         .slice(0, 8)

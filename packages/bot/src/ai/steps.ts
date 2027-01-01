@@ -16,7 +16,7 @@ export const AI_STEPS = [...CLAUDE_STEPS, "listen"] as const;
 export type AiStep = (typeof AI_STEPS)[number];
 
 /** The time a request about footage, a story or a cut may take when nothing else is set. */
-export const MONTAGE_MS = 300_000;
+export const MONTAGE_MS = 600_000;
 
 /**
  * Who can do them. The instructions were written for the first; "openai" is any service

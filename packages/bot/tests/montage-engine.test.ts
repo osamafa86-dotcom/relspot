@@ -26,10 +26,12 @@ import {
   restarted,
 } from "./helpers/flow.ts";
 import { huda, lastIn, linkedGroup, salem } from "./helpers/group.ts";
+import { rawScene, rawStory } from "./helpers/montage-log.ts";
 import { clip } from "./helpers/paths.ts";
 
 const until = (met: () => boolean): Promise<void> =>
   vi.waitFor(() => expect(met()).toBe(true), { timeout: 5000, interval: 5 });
+type ShotListed = ReturnType<typeof shotsListed>[number];
 const scouts = (t: TestApp): string[][] =>
   t.renderer.calls.flatMap((call) => (call.method === "scout" ? [call.media] : []));
 const draftOf = (t: TestApp, jobId = 1): Draft => t.store.getJob(jobId)?.draft as Draft;
@@ -78,6 +80,30 @@ describe("a montage in a private chat", () => {
     expect(record).toMatch(/1 · 0:00 · لقطة 1 · لقطة رقم 1/);
     expect(record).toMatch(/6 · 0:15 · لقطة 6/);
     expect(now(t, t.card).buttons).toEqual([]);
+  });
+
+  it("names every scene of a long video, in as many words as one message has room for", async () => {
+    const t = await begunMontage({
+      setup: ({ claude }) => {
+        claude.reply("story", (input) => {
+          const shots = shotsListed(input.material);
+          const scenes = Array.from({ length: 120 }, (_, index) => {
+            const { no, from } = shots[index % shots.length] as ShotListed;
+            return rawScene(no, from, from + 2.5);
+          });
+          return { question: null, askedSec: 0, stories: [rawStory(scenes, { title: "القصة كلها" })] };
+        });
+      },
+    });
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("preview_ready");
+    const listed = t.tg
+      .to(t.editor.id)
+      .map((message) => now(t, message).text ?? "")
+      .find((text) => text.includes("القصة: القصة كلها"));
+    expect(listed?.length).toBeLessThanOrEqual(4096);
+    expect(listed).toMatch(/^1 · 0:00 · لقطة 1/m);
+    expect(listed).toMatch(/^120 · 4:5\d · لقطة 6/m);
   });
 
   it("goes back to the stories from a preview, and previews another", async () => {
@@ -203,6 +229,44 @@ describe("a montage in a private chat", () => {
     await t.app.settled();
     expect(last(t).text).toBe(M.recutRefused(1, { why: "too_long", maxSec: 20 }));
     expect(last(t).text).toContain("0:20");
+  });
+
+  it("asks once more for a video as long as the editor said, and says how long it came out", async () => {
+    const t = await previewedMontage();
+    const shorter = (input: { current: NonNullable<Draft["story"]> }): RecutOutcome => ({
+      ...{ outcome: "story", note: "", askedSec: 60 },
+      story: { ...input.current, scenes: input.current.scenes.slice(1) },
+    });
+    t.claude.reply("recut", shorter, shorter);
+    await t.tg.text(t.editor, "اجعله دقيقة", { replyTo: t.preview.id });
+    await t.app.settled();
+    expect(t.claude.inputs("recut")).toHaveLength(2);
+    expect(t.claude.inputs("recut")[1]?.problems).toEqual([
+      expect.stringMatching(/^the video lasts 15 seconds and the editor asked for 60: /),
+    ]);
+    // What was made is shown, and that it is not what was asked for is said.
+    expect(shotsOf(draftOf(t))).toEqual([2, 3, 4, 5, 6]);
+    expect(everSaid(t)).toContain(M.otherLength(15, 60));
+    expect(M.otherLength(15, 60)).toContain("0:15");
+    expect(everSaid(t)).not.toContain(M.recutPartly);
+  });
+
+  it("does not make a video longer than the disk has room for", async () => {
+    const t = await previewedMontage({ env: { RELSPOT_MIN_FREE_MB: "1024" } });
+    const longer = (input: { current: NonNullable<Draft["story"]> }): RecutOutcome => ({
+      ...{ outcome: "story", note: "" },
+      story: { ...input.current, scenes: [...input.current.scenes, ...input.current.scenes] },
+    });
+    t.disk.freeBytes = 1024 ** 3 + 60 * 1024 ** 2;
+    t.claude.reply("recut", longer);
+    await t.tg.text(t.editor, "أطول", { replyTo: t.preview.id });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1 });
+    expect(last(t).text).toBe(M.recutRefused(1, { why: "no_room" }));
+    // One that is no longer than before needs no more than there was.
+    await t.tg.text(t.editor, "احذف المشهد الأول", { replyTo: t.preview.id });
+    await t.app.settled();
+    expect(last(t).text).toBe(M.editNoChange(1));
   });
 
   it("asks back in words when a change can be read two ways, and says when nothing changed", async () => {
@@ -614,6 +678,35 @@ describe("the material of a montage", () => {
     await t.tg.press(t.editor, last(t), B.retry);
     await t.app.settled();
     expect(t.store.getJob(1)?.state).toBe("proposed");
+  });
+
+  it("offers the stories the disk has room for, when one of them is too long for it", async () => {
+    let held: { release(): void } | undefined;
+    const t = await begunMontage({
+      env: { RELSPOT_MIN_FREE_MB: "1024", RELSPOT_DEFAULT_SIZES: "9:16" },
+      setup: ({ claude }) => {
+        held = claude.hold("story");
+      },
+    });
+    await until(() => t.claude.inputs("story").length === 1);
+    t.claude.reply("story", (input) => {
+      const scene = (shot: number, from: number, to: number) => rawScene(shot, from, to);
+      const [first, second] = shotsListed(input.material) as [ShotListed, ShotListed];
+      const short = [scene(first.no, first.from, first.to), scene(second.no, second.from, second.to)];
+      const long = Array.from({ length: 20 }, () => short).flat();
+      return {
+        question: null,
+        askedSec: 0,
+        stories: [rawStory(long, { title: "كلها" }), rawStory(short, { title: "أقصرها" })],
+      };
+    });
+    // Seconds of the short one fit, and not the two minutes of the long one.
+    t.disk.freeBytes = 1024 ** 3 + 400 * 1024 ** 2;
+    held?.release();
+    await t.app.settled();
+    expect(everSaid(t)).toContain("أقصرها");
+    expect(everSaid(t)).not.toContain("كلها");
+    expect(t.store.getJob(1)?.failure ?? null).toBeNull();
   });
 
   it("is not fetched when the disk has no room for it", async () => {

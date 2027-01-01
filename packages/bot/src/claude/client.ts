@@ -4,7 +4,7 @@ import { type Ask, portOf } from "../ai/port.ts";
 import { MONTAGE_MS } from "../ai/steps.ts";
 import { type AiStep, type BotConfig, CLAUDE_STEPS, type ClaudeStep } from "../config.ts";
 import type { FootageInput, ListenInput, RecutInput, StoryInput } from "../montage/prompts.ts";
-import type { RawHeard, RawLook, RawStory, RecutOutcome } from "../montage/schemas.ts";
+import type { RawHeard, RawLook, RecutOutcome, StoryOutcome } from "../montage/schemas.ts";
 import type { StepUsage } from "../store/store.ts";
 import type {
   ChatInput,
@@ -60,11 +60,8 @@ export interface ClaudePort {
   listen(input: ListenInput, signal?: AbortSignal): Promise<StepResult<RawHeard>>;
   /** Says what is seen in the shots of some sheets. */
   footage(input: FootageInput, signal?: AbortSignal): Promise<StepResult<RawLook[]>>;
-  /** Two or three stories out of a montage's material, or the one question before them. */
-  story(
-    input: StoryInput,
-    signal?: AbortSignal,
-  ): Promise<StepResult<{ question: string | null; stories: RawStory[] }>>;
+  /** Up to three stories out of a montage's material, or the one question before them. */
+  story(input: StoryInput, signal?: AbortSignal): Promise<StepResult<StoryOutcome>>;
   /** Changes a montage's video as the editor asked. */
   recut(input: RecutInput, signal?: AbortSignal): Promise<StepResult<RecutOutcome>>;
 }
@@ -123,8 +120,8 @@ export async function checkClaude(
 }
 
 const MAX_TOKENS = 16000;
-/** What a step of a montage may write, its thinking included. */
-const LONG_TOKENS = 32000;
+/** What a step of a montage may write, its thinking included: a long video is hundreds of scenes. */
+const LONG_TOKENS = 64000;
 /** A reply that is not the output asked for is asked for once more. */
 const ATTEMPTS = 2;
 // The first lets another model answer when the one asked for declines. The second is what
@@ -168,7 +165,7 @@ export function askClaude(opts: {
   settings: BotConfig["claude"];
   design: Pick<BotConfig["design"], "timeoutMs" | "maxTokens">;
   chat: Pick<BotConfig["chat"], "timeoutMs">;
-  /** The steps of a montage. Without it, five minutes each. */
+  /** The steps of a montage. Without it, ten minutes each. */
   montage?: Pick<BotConfig["montage"], "aiTimeoutMs">;
 }): Ask {
   const { client, settings } = opts;

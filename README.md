@@ -148,8 +148,8 @@ npm run bot
 | `RELSPOT_MONTAGE_MAX_FILES`           | أقصى عدد لملفات المونتاج الواحد                                                                   | `60`                                               |
 | `RELSPOT_MONTAGE_MAX_MB`              | أقصى حجم لها مجتمعة، بالميغابايت                                                                  | `6000`                                             |
 | `RELSPOT_MONTAGE_MAX_FOOTAGE_MINUTES` | ما يُقرأ من مقاطع المونتاج الواحد، بالدقائق                                                        | `60`                                               |
-| `RELSPOT_MONTAGE_MAX_SECONDS`         | أطول فيديو يصنعه المونتاج                                                                         | `180`                                              |
-| `RELSPOT_MONTAGE_AI_TIMEOUT_MS`       | الزمن المتاح لسؤال واحد من أسئلة المونتاج                                                         | `300000`                                           |
+| `RELSPOT_MONTAGE_MAX_SECONDS`         | أطول فيديو يصنعه المونتاج، بالثواني. بلا قيمة: المادة تحدّد طوله، أو ما يكتبه المحرر                | — (بلا حدّ)                                          |
+| `RELSPOT_MONTAGE_AI_TIMEOUT_MS`       | الزمن المتاح لسؤال واحد من أسئلة المونتاج                                                         | `600000`                                           |
 | `RELSPOT_PENDING_TEXT_MINUTES`        | كم ينتظر البوت نص صورة وصلت بلا نص                                                                 | `10`                                               |
 | `RELSPOT_GROUP_NAMES`                 | ما ينادى به البوت في الجروبات غير `@` واسمه، مفصولًا بفواصل                                         | `يا بوت`                                           |
 | `RELSPOT_ALBUM_WAIT_MS`               | الهدوء الذي يُعدّ بعده الألبوم مكتملًا                                                                 | `1500`                                             |

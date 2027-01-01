@@ -92,4 +92,23 @@ describe("the log of the shots", () => {
     expect(describeLog(logOf([clip("m1", [0, 4])]))).toContain("Nobody wrote out what is said in m1");
     expect(clock(64.52)).toBe("1:04.5");
   });
+
+  it("says how much there is of it, and how much of that is speech", () => {
+    const log = markRepeats(
+      logOf(
+        [clip("m1", [0, 100, 200]), clip("m2", [0, 50], { speech: [] }), picture("m3"), music("m4", 0.5)],
+        {
+          m1: [
+            { fromSec: 10, toSec: 70, speaker: "speaker 1", text: "عدنا إلى السوق" },
+            { fromSec: 72, toSec: 102, speaker: "speaker 1", text: "بعد انتظار" },
+          ],
+        },
+      ),
+    );
+    expect(describeLog(log)).toContain("In all: 3 shots of 4:10 and a picture; people speak for 1:30 of it.");
+    const silent = logOf([clip("m1", [0, 30], { speech: [] })]);
+    expect(describeLog(silent)).toContain("In all: a shot of 0:30; nobody is heard speaking.");
+    // A part of the material, shown to have its shots looked at, is not all of it.
+    expect(describeLog(log, { shots: log.shots.slice(0, 1) })).not.toContain("In all");
+  });
 });

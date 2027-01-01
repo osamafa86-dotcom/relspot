@@ -2970,7 +2970,7 @@ export class JobEngine {
           text: M.recutRefused(job.id, {
             why: changed.why,
             shots: changed.shots,
-            maxSec: this.#deps.config.montage.maxSec,
+            maxSec: this.#deps.config.montage.maxSec ?? 0,
           }),
         };
       case "draft": {
@@ -2980,6 +2980,9 @@ export class JobEngine {
         const remarks = [
           ...(own || note === "" ? [] : [M.designNote(note)]),
           ...(changed.partly ? [M.recutPartly] : []),
+          ...(changed.missed === undefined
+            ? []
+            : [M.otherLength(changed.missed.sec, changed.missed.askedSec)]),
         ];
         return { kind: "draft", ...design, ...(remarks.length === 0 ? {} : { remarks }) };
       }

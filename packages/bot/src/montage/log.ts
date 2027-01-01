@@ -250,11 +250,12 @@ export function describeLog(log: ShotLog, opts: { shots?: readonly LogShot[] } =
       ),
     ];
   });
+  const all = opts.shots === undefined ? [`${totalOf(log)}\n`] : [];
   const unheard = [...files.values()].filter(
     (file) => file.said === undefined && file.speech.length > 0 && !isMusic(file),
   );
   return [
-    `## The files\n\n${lines.join("\n")}`,
+    `## The files\n\n${[...all, ...lines].join("\n")}`,
     `## The shots: number | file | seconds of the file | what was measured | what is seen\n\n${shown.join("\n")}`,
     ...(said.length > 0 ? [`## What is said, with the seconds of the file\n\n${said.join("\n")}`] : []),
     ...(unheard.length > 0
@@ -263,6 +264,33 @@ export function describeLog(log: ShotLog, opts: { shots?: readonly LogShot[] } =
         ]
       : []),
   ].join("\n\n");
+}
+
+/** How much footage there is, and how much of it somebody speaks in: no model adds up a hundred shots. */
+function totalOf(log: ShotLog): string {
+  const shots = log.shots.filter((shot) => shot.kind === "video");
+  const pictures = log.shots.length - shots.length;
+  const long = (seconds: number): string => clock(seconds).replace(/\..*$/, "");
+  const sum = (stretches: readonly (readonly [number, number])[]): number =>
+    stretches.reduce((total, [from, to]) => total + to - from, 0);
+  const parts = [
+    ...(shots.length === 0
+      ? []
+      : [
+          `${shots.length === 1 ? "a shot" : `${shots.length} shots`} of ${long(sum(shots.map((shot) => [shot.inSec, shot.outSec])))}`,
+        ]),
+    ...(pictures === 0 ? [] : [pictures === 1 ? "a picture" : `${pictures} pictures`]),
+  ];
+  // Where nobody wrote the words out, the stretches that were given to be written out.
+  const speech = log.files
+    .filter((file) => !isMusic(file))
+    .reduce(
+      (total, file) =>
+        total + sum((file.said ?? file.speech).map(({ fromSec, toSec }) => [fromSec, toSec] as const)),
+      0,
+    );
+  const heard = speech > 0 ? `people speak for ${long(speech)} of it` : "nobody is heard speaking";
+  return `In all: ${parts.join(" and ")}; ${heard}.`;
 }
 
 /** The time between two beats, by the middle one of all the gaps. */

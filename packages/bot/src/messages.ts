@@ -359,11 +359,15 @@ export const M = {
         : "اكتب ما تريد تغييره ردًّا على هذه الرسالة، أو اضغط الزر لتعود القصة كما كُتبت.",
     ].join("\n\n");
   },
-  /** What a montage's preview shows, scene by scene, by the numbers a change can name them by. */
+  /**
+   * What a montage's preview shows, scene by scene, by the numbers a change can name them by.
+   * `words`: how much of what is seen and written in each is told, in characters.
+   */
   scenes: (
     title: string,
     seconds: number,
     scenes: { no: number; atSec: number; shot: number; seen?: string; text?: string }[],
+    words = 70,
   ): string =>
     [
       `القصة: ${short(title, 90)} · ${playerTime(seconds)}`,
@@ -372,8 +376,8 @@ export const M = {
           scene.no,
           playerTime(scene.atSec),
           `لقطة ${scene.shot}`,
-          ...(scene.seen === undefined ? [] : [short(scene.seen, 70)]),
-          ...(scene.text === undefined ? [] : [`«${short(scene.text, 60)}»`]),
+          ...(scene.seen === undefined || words === 0 ? [] : [short(scene.seen, words)]),
+          ...(scene.text === undefined || words === 0 ? [] : [`«${short(scene.text, Math.min(60, words))}»`]),
         ].join(" · "),
       ),
     ].join("\n"),
@@ -398,10 +402,15 @@ export const M = {
         no_shot: `التعديل يحتاج لقطة غير موجودة. اللقطات مرقّمة على الصور من 1 إلى ${shots}: اكتب رقم اللقطة التي تريدها.`,
         too_long: `الفيديو بهذا التعديل أطول من ${playerTime(maxSec)}، وهو أقصى طول له. اطلب معه حذف مشهد أو تقصيره.`,
         nothing_left: "التعديل لا يبقي شيئاً يُعرض: يلزم مشهد واحد على الأقل من ثلاث ثوانٍ.",
+        no_room:
+          "لا تتوفر الآن مساحة كافية على الخادم لفيديو بهذا الطول. اطلبه أقصر، أو أعد الطلب بعد انتهاء الطلبات الجارية.",
       }[why]
     } الفيديو باقٍ كما هو.`,
   /** Above a preview: part of a change had no ground in the material, or no room. */
   recutPartly: "تركت جزءاً من المطلوب: نص لا يسنده شيء في المادة، أو لا يتسع له وقت المشهد.",
+  /** Above a preview: the video is not as long as the editor asked for. */
+  otherLength: (sec: number, askedSec: number): string =>
+    `طول الفيديو الآن ${playerTime(sec)}، والطول المطلوب ${playerTime(askedSec)}.`,
   /** The video a montage makes does not fit in one file. */
   cutTooLong: (limitMb: number, maxSec?: number): string =>
     `الفيديو أطول من أن يتسع في ملف تحت ${limitMb} ميغابايت، وهو أقصى ما يرسله البوت عبر تيليجرام. ${

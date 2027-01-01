@@ -62,7 +62,8 @@ export function portOf(ask: Ask): ClaudePort {
     },
     async story(input, signal) {
       const { output, usage } = await ask("story", storyRequest(input), storySchema, until(signal));
-      return { output: { question: output.question.trim() || null, stories: output.stories }, usage };
+      const { question, ...told } = output;
+      return { output: { question: question.trim() || null, ...told }, usage };
     },
     async recut(input, signal) {
       const { output, usage } = await ask("recut", recutRequest(input), recutSchema, until(signal));

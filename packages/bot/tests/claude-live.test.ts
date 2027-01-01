@@ -11,6 +11,7 @@ import { createLocalRenderer } from "../src/renderer-port.ts";
 import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
 import { approvesByWord, knowsWhomAGroupSpeaksTo } from "./helpers/live-chat.ts";
 import { designsANewStyle } from "./helpers/live-designer.ts";
+import { tellsAtLength } from "./helpers/live-length.ts";
 import { cutsAMontage } from "./helpers/live-montage.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
@@ -111,6 +112,14 @@ describe.skipIf(!live)("Claude, for real", () => {
       keep: process.env.RELSPOT_LIVE_KEEP || undefined,
     });
     console.info(report);
+  });
+
+  // How long a video becomes: by what the material has to say, and by the editor's word.
+  it("tells a long interview at length, and in two minutes where two are asked for", {
+    timeout: 900_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    console.info(await tellsAtLength({ provider: claude, model: config.claude.models.story }));
   });
 
   // The designer on the model in use: what it took is printed, request by request.

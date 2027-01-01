@@ -358,3 +358,10 @@ After the review of the whole branch:
 - Ruling: a request being delivered when the bot is put out or unlinked is not called off — its files are on their way — cost if wrong: some files arrive after the link is gone, or the delivery fails.
 - Ruling: a topic that is closed or deleted while a request is open there is treated as any place that refuses a message: the work is tried again and then left, and the log says so — cost if wrong: the request is made anew elsewhere.
 - Ruling: in the comments under a channel's post, a picture with its text is a request like any other of the group, and a text without a call to the bot is taken for an answer to the post, not to the bot — Telegram marks every comment as a reply to the post — cost if wrong: such an answer has to be sent as a reply to the bot.
+
+The length of a montage (the owner's word: no ceiling, the material decides):
+
+- Ruling: nothing limits how long a montage is unless `RELSPOT_MONTAGE_MAX_SECONDS` is set: the instructions no longer name a usual length, and the first story tells the whole of the material — cost if wrong: a long first story where a short one was wanted, which the editor shortens with a sentence or by choosing another.
+- Ruling: a length the editor names is read by the model and measured by the program: 4 seconds or 15% off, whichever is more, and it is sent back once, then offered as it is — thin material cannot fill any length, and a video that exists is worth more than a refusal — cost if wrong: a video of another length, which the preview states.
+- Ruling: a story the disk has no room for is left out and the others are offered; a change that makes the video longer is checked in the same way — cost if wrong: a long story is missing from the choice, with a line in the log.
+- Ruling: the limits on what is read stay (60 files, 6000 MB, 60 minutes of footage): they bound the time and the cost of reading, not the video — cost if wrong: three settings.

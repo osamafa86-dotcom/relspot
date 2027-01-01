@@ -74,9 +74,13 @@ const MESSAGE_LIMIT = 4096;
 const fitted = (text: string): string =>
   text.length > MESSAGE_LIMIT ? `${text.slice(0, MESSAGE_LIMIT - 1)}…` : text;
 
+/** How much of each scene is told in words, by what one message has room for. */
+const SCENE_WORDS = [70, 24, 0];
+
 /**
  * What the preview of a montage shows: its card, its story and every scene with its number,
- * the shot it is from and when it begins. `scenes` are in the order of the cut.
+ * the shot it is from and when it begins. `scenes` are in the order of the cut. Of a long
+ * video each scene is told in fewer words, so that all of them stand there.
  */
 export function cutSummaryCard(
   jobId: number,
@@ -89,17 +93,16 @@ export function cutSummaryCard(
   const { text } = summaryCard(jobId, draft, spec, manifest);
   if (cut === undefined) return { text };
   const starts = sceneStarts(cut);
-  const lines = M.scenes(
-    story?.title ?? "",
-    cutSec(cut),
-    cut.scenes.map((scene, index) => ({
-      no: index + 1,
-      atSec: starts[index] ?? 0,
-      ...(scenes[index] ?? { shot: 0 }),
-      ...(scene.text === undefined ? {} : { text: scene.text.text }),
-    })),
+  const listed = cut.scenes.map((scene, index) => ({
+    no: index + 1,
+    atSec: starts[index] ?? 0,
+    ...(scenes[index] ?? { shot: 0 }),
+    ...(scene.text === undefined ? {} : { text: scene.text.text }),
+  }));
+  const forms = SCENE_WORDS.map(
+    (words) => `${text}\n\n${M.scenes(story?.title ?? "", cutSec(cut), listed, words)}`,
   );
-  return { text: fitted(`${text}\n\n${lines}`) };
+  return { text: forms.find((form) => form.length <= MESSAGE_LIMIT) ?? fitted(forms.at(-1) ?? text) };
 }
 
 /** The material of a montage is being read. `apart`: its clips could as well be a video each. */

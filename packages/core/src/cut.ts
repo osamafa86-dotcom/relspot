@@ -112,7 +112,7 @@ const sceneSchema = z.strictObject({
 export const cutSchema = z.strictObject({
   id,
   fps: z.strictObject({ num: z.number().int().positive(), den: z.number().int().positive() }),
-  scenes: z.array(sceneSchema).max(200),
+  scenes: z.array(sceneSchema).max(5000),
   music: z
     .strictObject({
       mediaId: z.string().min(1),

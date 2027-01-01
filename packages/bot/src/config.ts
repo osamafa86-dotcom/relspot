@@ -129,8 +129,8 @@ export interface BotConfig {
     maxFiles: number;
     maxBytes: number;
     maxFootageSec: number;
-    /** The longest video it may become. */
-    maxSec: number;
+    /** The longest video it may become. Unset means that the material decides, and the editor. */
+    maxSec?: number;
     /** The time one request about footage, a story or a change of the cut may take. */
     aiTimeoutMs: number;
   };
@@ -438,8 +438,7 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       maxFiles: integer(env, "RELSPOT_MONTAGE_MAX_FILES", 60, 1, 500),
       maxBytes: integer(env, "RELSPOT_MONTAGE_MAX_MB", 6000, 1) * MB,
       maxFootageSec: integer(env, "RELSPOT_MONTAGE_MAX_FOOTAGE_MINUTES", 60, 1) * 60,
-      maxSec: integer(env, "RELSPOT_MONTAGE_MAX_SECONDS", 180, 10, 1800),
-      aiTimeoutMs: integer(env, "RELSPOT_MONTAGE_AI_TIMEOUT_MS", 300_000, 1000),
+      aiTimeoutMs: integer(env, "RELSPOT_MONTAGE_AI_TIMEOUT_MS", 600_000, 1000),
     },
     gemini: {
       model: geminiModel,
@@ -522,6 +521,8 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
   if (filesDir !== undefined) config.telegram.filesDir = path.resolve(filesDir);
   const archived = archive(env);
   if (archived !== undefined) config.archive = archived;
+  if (text(env, "RELSPOT_MONTAGE_MAX_SECONDS") !== undefined)
+    config.montage.maxSec = integer(env, "RELSPOT_MONTAGE_MAX_SECONDS", 0, 10);
   const minFreeMb = text(env, "RELSPOT_MIN_FREE_MB");
   if (minFreeMb !== undefined) config.storage.minFreeBytes = integer(env, "RELSPOT_MIN_FREE_MB", 0, 1) * MB;
   return config;

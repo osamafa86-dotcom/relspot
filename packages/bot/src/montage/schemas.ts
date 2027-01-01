@@ -133,20 +133,40 @@ export const storyShape: z.ZodType<RawStory> = z.strictObject({
     .describe("Music under the whole video."),
 });
 
-export const storySchema: z.ZodType<{ question: string; stories: RawStory[] }> = z.strictObject({
+const askedSec = z
+  .number()
+  .describe(
+    "The length the editor named for the video, in seconds: two minutes are 120, and of a range its middle. 0 when they named none, or several for several videos.",
+  );
+
+export const storySchema: z.ZodType<{
+  question: string;
+  askedSec: number;
+  stories: RawStory[];
+}> = z.strictObject({
   question: z
     .string()
     .describe(
       "One short question for the editor, only when no story can be made without its answer; else empty.",
     ),
-  stories: z.array(storyShape).describe("Two or three different stories, the best one first."),
+  askedSec,
+  stories: z.array(storyShape).describe("Up to three different stories, the best one first."),
 });
+
+/** The stories told of some material, or the question that comes before them. */
+export interface StoryOutcome {
+  question: string | null;
+  stories: RawStory[];
+  /** The length the editor named, in seconds; 0 or nothing when they named none. */
+  askedSec?: number;
+}
 
 export interface RawRecut {
   outcome: "story" | "question" | "needs_designer";
   question: string;
   designerBrief: string;
   note: string;
+  askedSec: number;
   story: RawStory;
 }
 
@@ -161,17 +181,18 @@ export const recutSchema: z.ZodType<RawRecut> = z.strictObject({
   note: z
     .string()
     .describe("One sentence for the editor, in the editor's language, on what was changed; else empty."),
+  askedSec,
   story: storyShape.describe("The whole video after the change; unchanged when nothing was changed."),
 });
 
 /** A change of the video; or a question; or a change of the look, which is the designer's. */
 export type RecutOutcome =
-  | { outcome: "story"; story: RawStory; note: string }
+  | { outcome: "story"; story: RawStory; note: string; askedSec?: number }
   | { outcome: "question"; question: string }
   | { outcome: "needs_designer"; brief: string };
 
 export function toRecutOutcome(raw: RawRecut): RecutOutcome {
   if (raw.outcome === "question") return { outcome: "question", question: raw.question.trim() };
   if (raw.outcome === "needs_designer") return { outcome: "needs_designer", brief: raw.designerBrief.trim() };
-  return { outcome: "story", story: raw.story, note: raw.note.trim() };
+  return { outcome: "story", story: raw.story, note: raw.note.trim(), askedSec: raw.askedSec };
 }

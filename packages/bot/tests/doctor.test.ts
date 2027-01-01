@@ -724,7 +724,7 @@ describe("the doctor", () => {
     };
     // Claude does not take sound: with its key alone the editor is told that nobody listened.
     expect(await detail({})).toBe(
-      "up to 60 files, 6000 MB and 60 min of footage, videos up to 180 s; what is said in it is not heard: that needs ELEVENLABS_API_KEY or GEMINI_API_KEY",
+      "up to 60 files, 6000 MB and 60 min of footage, videos as long as the material asks for; what is said in it is not heard: that needs ELEVENLABS_API_KEY or GEMINI_API_KEY",
     );
     expect(await detail({ GEMINI_API_KEY: "test-gemini-key" })).toMatch(
       /; what is said in it is written out by gemini-\S+$/,
@@ -735,8 +735,9 @@ describe("the doctor", () => {
         ELEVENLABS_API_KEY: VOICE_KEY,
         RELSPOT_CHAT: "off",
         RELSPOT_MONTAGE_MAX_FILES: "5",
+        RELSPOT_MONTAGE_MAX_SECONDS: "90",
       }),
-    ).toMatch(/^up to 5 files, .*; what is said in it is written out by scribe_v3$/);
+    ).toMatch(/^up to 5 files, .*, videos up to 90 s; what is said in it is written out by scribe_v3$/);
   });
 
   it("live: has the voice service write out one second of a tone, and names a refused key without showing it", async () => {

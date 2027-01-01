@@ -10,7 +10,6 @@ const catalog = catalogOf(builtinManifests());
 const rules: CutRules = {
   catalog,
   defaultSizes: ["9:16"],
-  maxSec: 180,
   editorText: "عاد السوق إلى العمل بعد 7 أشهر",
 };
 const said = {
@@ -221,6 +220,32 @@ describe("what a story is refused for", () => {
   it("more time than a video may take", () => {
     expect(problemsOf(rawStory(twenty), { maxSec: 10 })).toMatch(/10 seconds/);
     expect(toCut(rawStory(twenty), log, { ...rules, maxSec: 10 }).ok).toBe(false);
+  });
+
+  it("no length: one of half an hour is cut as it is told", () => {
+    const hour = logOf([clip("m1", [0, 3000])]);
+    const scenes = Array.from({ length: 450 }, (_, index) => rawScene(1, index * 6, index * 6 + 4));
+    const made = toCut(rawStory(scenes), hour, rules);
+    if (!made.ok) throw new Error(made.problems.join());
+    expect(made.cut.scenes).toHaveLength(450);
+    expect(cutSec(made.cut)).toBeCloseTo(1800, 0);
+    expect(made.problems).toEqual([]);
+  });
+
+  it("a length that is far from the one that was asked for, without losing the video", () => {
+    const made = good(rawStory(twenty), { askedSec: 120 });
+    const lasts = cutSec(made.cut);
+    expect(made.problems).toEqual([
+      expect.stringMatching(/^the video lasts \d+(\.\d)? seconds and the editor asked for 120: /),
+    ]);
+    expect(made.missed).toEqual({ askedSec: 120, sec: lasts });
+    expect(problemsOf(rawStory(twenty), { askedSec: 8 })).toMatch(/asked for 8: .*take out/);
+    // As near as whole sentences allow is near enough.
+    for (const askedSec of [Math.round(lasts) + 3, Math.round(lasts) - 3]) {
+      const near = good(rawStory(twenty), { askedSec });
+      expect(near.problems).toEqual([]);
+      expect(near.missed).toBeUndefined();
+    }
   });
 
   it("text the template's card cannot take", () => {

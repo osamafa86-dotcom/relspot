@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { assembleCut, cutPicture } from "../src/cut/assemble.ts";
 import { along, cropPath, growthOf } from "../src/cut/framing.ts";
+import { soundMiB } from "../src/cut/mix.ts";
 import { memoryOf, reading, type Taken } from "../src/cut/scene-file.ts";
 import { FfmpegError } from "../src/ffmpeg.ts";
 import { type CutSource, type PreparedVideo, prepareImage } from "../src/media.ts";
@@ -308,6 +309,16 @@ describe("assembling a cut", () => {
     const picture = await cutPicture(cut, sources, { ...frame, atSec: 3.2, file, timeoutMs: 60_000 });
     expect(picture).toMatchObject({ kind: "video", ...frame });
     expect(apart(await middle(file, 0), RGB.yellow)).toBeLessThan(6);
+  });
+
+  it("counts the sound of a long video, which lies in the memory beside the scenes", () => {
+    const scenes = Array.from(
+      { length: 100 },
+      (_, i): Scene => ({ id: `s${i}`, mediaId: "m1", inSec: 0, outSec: 6 }),
+    );
+    const ten = { id: "cut", fps, scenes };
+    expect(soundMiB(ten)).toBeCloseTo(219.7, 1);
+    expect(soundMiB({ ...ten, music: { mediaId: "m5" } })).toBeCloseTo(439.5, 1);
   });
 
   it("puts music under speech, and lets it rise when nobody speaks", async () => {

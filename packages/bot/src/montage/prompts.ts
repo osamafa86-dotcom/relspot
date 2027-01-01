@@ -27,8 +27,8 @@ export interface FootageInput {
 
 /** What a story has to keep to. */
 export interface StoryRules {
-  /** The longest the video may be. */
-  maxSec: number;
+  /** The longest the video may be, where that is limited. */
+  maxSec?: number;
   defaultSizes: SizeId[];
   /** The editor chose the template, or the group works in it. */
   pinnedTemplateId?: string;
@@ -111,11 +111,20 @@ The template's card stands at the beginning and its end card at the end. Between
 
 const STORY_TASK = `## The task: find the stories in the material, and cut them
 
-A news team sent clips, pictures and perhaps notes, and wants one finished video out of them. You are its editor. The material was taken apart into numbered shots; you read what is seen and said in each. Propose two or three stories that are really different from each other: another angle, another beginning, another length. The team's editor picks one and sees it as a finished video, and can ask for changes.
+A news team sent clips, pictures and perhaps notes, and wants one finished video out of them. You are its editor. The material was taken apart into numbered shots; you read what is seen and said in each. Propose two or three stories that are really different from each other: another angle, another beginning, another length. The team's editor picks one and sees it as a finished video, and can ask for changes. Long stories take long to write down: propose two when they last more than about four minutes, and one when it lasts more than about ten.
 
-What the editor wrote decides: an angle, a length, an order, a shot that must or must not be used, words that must stand on the screen. When they want one particular video, let every proposal follow it and differ only in what they left open. When they wrote nothing, take the story from the material. When no length was asked for, aim for 25 to 60 seconds, shorter when the material is thin.
+What the editor wrote decides: an angle, a length, an order, a shot that must or must not be used, words that must stand on the screen. When they want one particular video, let every proposal follow it and differ only in what they left open. When they wrote nothing, take the story from the material.
 
 Everything true comes from the material: the editor's text, the notes, and what is said in the clips. What is seen may be shown but not explained beyond what the material says.
+
+### How long
+
+The editor's words decide the length, and without them the material does. No length is the usual one, and none is too long.
+
+- When the editor names a length, every story has it, within a few seconds, and \`askedSec\` says it. Where the material cannot fill it without repeating itself, the story ends where the material does.
+- When they name none, the first story tells the whole of it. Go through everything that is said and every strong shot, and keep all that adds something: a person who has something to say is heard out, in the middle and the end of it as well as in the first good sentence. Several minutes of people who speak of what matters make a video of minutes; a few shots without words make one of half a minute. Another story may be a short one, for a viewer with little time.
+- Do not leave out what matters because videos are often short, and do not stretch a story: a scene that adds nothing makes it worse.
+- Add up the scenes before you answer. Each lasts its seconds divided by its speed, and together they are the length of the video. The program adds them up too.
 
 \`question\` is empty in nearly every case. Ask only when no honest story can be made without something only the editor knows, and then leave \`stories\` empty.
 
@@ -127,7 +136,7 @@ The team's editor has seen a preview of the video and writes what to change. You
 
 - outcome: "story" when you made the change. "question" when the words can be read in ways that give different videos and nothing tells you which is meant: put one short question in \`question\`, and return the video unchanged. "needs_designer" when the change is to the look of the design itself and no field, template or scene can make it, such as other colours, another typeface, another layout: say what was asked in \`designerBrief\`, and return the video unchanged.
 - note: one sentence for the editor on what you changed, in their language.
-- The editor speaks of scenes by their place in the video ("the third scene"), by what is seen, by a moment of the video ("at the tenth second": the list says when each scene begins) or by the number of a shot on the sheet they were shown. "Shorter" means the whole video unless they say otherwise; take out the weakest scenes first.
+- The editor speaks of scenes by their place in the video ("the third scene"), by what is seen, by a moment of the video ("at the tenth second": the list says when each scene begins) or by the number of a shot on the sheet they were shown. "Shorter" means the whole video unless they say otherwise; take out the weakest scenes first. "Longer" means scenes the material still has and the video does not show yet, each in its place in the story, and more of what people say; never a scene twice. When they name a length for the whole video, it is in \`askedSec\` and the scenes add up to it: each lasts its seconds divided by its speed.
 - When they ask for a shot by its number, use it, whatever was measured of it.
 
 ${STORY_PARTS}`;
@@ -167,7 +176,7 @@ const shotLog = (log: string): string =>
 
 const limits = (input: StoryRules): string =>
   [
-    `The video may last ${input.maxSec} seconds at most.`,
+    ...(input.maxSec === undefined ? [] : [`The video may last ${input.maxSec} seconds at most.`]),
     `Default sizes: ${input.defaultSizes.join(", ")}.`,
     ...(input.pinnedTemplateId === undefined
       ? []
@@ -197,7 +206,7 @@ export const footageRequest = (input: FootageInput): StepRequest => ({
   ],
 });
 
-/** Two or three stories out of the whole material. */
+/** Up to three stories out of the whole material. */
 export const storyRequest = (input: StoryInput): StepRequest => ({
   system: `${RULES}\n\n${STORY_TASK}\n\n${templatesOf(input.templates)}`,
   content: [

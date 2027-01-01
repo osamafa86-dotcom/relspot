@@ -180,14 +180,17 @@ describe("the runbook", () => {
       RELSPOT_MONTAGE_MAX_FILES: "60",
       RELSPOT_MONTAGE_MAX_MB: "6000",
       RELSPOT_MONTAGE_MAX_FOOTAGE_MINUTES: "60",
-      RELSPOT_MONTAGE_MAX_SECONDS: "180",
-      RELSPOT_MONTAGE_AI_TIMEOUT_MS: "300000",
+      RELSPOT_MONTAGE_AI_TIMEOUT_MS: "600000",
     })) {
       const row = section.split("\n").find((line) => line.startsWith(`| \`${name}\``));
       expect(row, name).toContain(`\`${value}\``);
       expect(example).toContain(`# ${name}=${value}\n`);
       expect(read("README.md"), name).toContain(`\`${name}\``);
     }
+    // The length of a video has no limit unless the team sets one: both say so.
+    expect(section).toMatch(/^\| `RELSPOT_MONTAGE_MAX_SECONDS` .*\| بلا حدّ +\|$/m);
+    expect(section).toContain("**طول الفيديو.**");
+    expect(example).toContain("# RELSPOT_MONTAGE_MAX_SECONDS=\n");
     // Drive: an account of its own that can only read, its key a secret of the channel, and
     // the folder shared with its address, in that order.
     const steps = section.slice(section.indexOf("**خطوات Google Drive**"));
@@ -202,6 +205,7 @@ describe("the runbook", () => {
       "speech could not be written out",
       "some shots were not looked at",
       "stories were sent back",
+      "a story was not offered",
     ]) {
       expect(section, line).toContain(`\`${line}\``);
       expect(read("packages/bot/src/montage/stage.ts"), line).toContain(`"${line}"`);

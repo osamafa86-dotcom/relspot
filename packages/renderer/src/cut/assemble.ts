@@ -7,7 +7,7 @@ import { JobCancelledError } from "../cancel.ts";
 import { FfmpegError, runFfmpeg } from "../ffmpeg.ts";
 import { mapLimited } from "../limited.ts";
 import type { CutSource, PreparedImage, PreparedVideo } from "../media.ts";
-import { MIX_RATE, mixCut } from "./mix.ts";
+import { MIX_RATE, mixCut, soundMiB } from "./mix.ts";
 import { type Frame, memoryOf, reading, type Taken } from "./scene-file.ts";
 
 /** Said anew when the same scene would come out otherwise: what an older version made is not used. */
@@ -215,7 +215,8 @@ export async function assembleCut(
         failed.push({ work, error });
       }
     };
-    const room = opts.memoryMiB ?? Number.POSITIVE_INFINITY;
+    // The sound is mixed at the same time: of an hour it takes as much as several scenes.
+    const room = (opts.memoryMiB ?? Number.POSITIVE_INFINITY) - soundMiB(cut);
     await mapLimited(missing, opts.jobs, first, { of: (work) => memoryOf(work, frame), room });
     for (const { work, error } of failed) {
       // Steadying is a finish: a scene that cannot be given it is shown as it was filmed.

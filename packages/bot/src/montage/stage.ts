@@ -43,7 +43,14 @@ export interface Footage {
 export type Told = { kind: "question"; question: string } | { kind: "stories"; stories: Draft[] };
 
 export type Recut =
-  | { kind: "draft"; draft: Draft; note: string; partly: boolean }
+  | {
+      kind: "draft";
+      draft: Draft;
+      note: string;
+      partly: boolean;
+      /** It did not come out as long as was asked for. */
+      missed?: { askedSec: number; sec: number };
+    }
   | { kind: "question"; question: string }
   | { kind: "designer"; brief: string }
   | { kind: "unchanged" }
@@ -82,6 +89,11 @@ const SHOWN_SHOTS = 120;
 const NOTES_MAX = 100_000;
 /** The stories one answer may offer. */
 const STORIES = 3;
+
+type Room = "ok" | "disk_guard" | "over_budget";
+
+/** How long the video of a draft is, in seconds. */
+const lasts = ({ cut }: Draft): number => (cut === undefined ? 0 : cutSec(cut));
 
 /** Does the same with each, so many at once. After a failure nothing more is begun, and it is thrown once the others are done. */
 async function inTurn<T>(
@@ -535,14 +547,15 @@ export class MontageStage {
     const templates = opts.templates.filter(
       ({ id }) => pinnedTemplateId === undefined || id === pinnedTemplateId,
     );
+    const limit = this.#limit();
     const rules = {
       catalog: new Map(templates.map((manifest) => [manifest.id, manifest])),
       defaultSizes: config.defaultSizes,
-      maxSec: config.montage.maxSec,
+      ...limit,
       editorText: this.#written(job, kept, [exchange?.answer]),
     };
     const input = {
-      maxSec: config.montage.maxSec,
+      ...limit,
       defaultSizes: config.defaultSizes,
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       material: describeLog(kept.log),
@@ -567,7 +580,10 @@ export class MontageStage {
         problems = ["no further question is allowed: tell the stories from what is known"];
         continue;
       }
-      const made = answer.stories.slice(0, STORIES).map((story): MadeCut => toCut(story, kept.log, rules));
+      const { askedSec = 0 } = answer;
+      const made = answer.stories
+        .slice(0, STORIES)
+        .map((story): MadeCut => toCut(story, kept.log, { ...rules, askedSec }));
       problems =
         made.length === 0
           ? ["there is no story in the answer"]
@@ -587,17 +603,40 @@ export class MontageStage {
       );
     }
     // Asked before anything is offered: a story that cannot be made is not one to choose.
-    const work = Math.max(
-      ...best.map(
-        ({ cut, sizes }) =>
-          (cut === undefined ? 0 : cutSec(cut)) * (sizes.length || config.defaultSizes.length),
-      ),
-    );
-    const room = (await this.#deps.admit?.(0, undefined, Math.ceil(work * CUT_BYTES_PER_SECOND))) ?? "ok";
-    if (room !== "ok") throw new Stop("no_room", room, M.noRoom, true, "understanding");
+    const offers: Draft[] = [];
+    let room: Room = "ok";
+    for (const draft of best) {
+      const verdict = await this.#room(draft);
+      if (verdict === "ok") offers.push(draft);
+      else room = verdict;
+    }
+    if (offers.length === 0) throw new Stop("no_room", room, M.noRoom, true, "understanding");
+    if (offers.length < best.length)
+      log.warn("a story was not offered", {
+        ...{ jobId: job.id, why: "the disk has no room for it" },
+        seconds: best.filter((draft) => !offers.includes(draft)).map((draft) => lasts(draft)),
+      });
     // What was wanted, or answered, may stand in the video from here on.
     if (exchange !== undefined) this.#keep(job.id, { ...kept, asked: [...kept.asked, exchange.answer] });
-    return { kind: "stories", stories: best };
+    return { kind: "stories", stories: offers };
+  }
+
+  /** The longest a video may be, where the settings limit it. */
+  #limit(): { maxSec?: number } {
+    const { maxSec } = this.#deps.config.montage;
+    return maxSec === undefined ? {} : { maxSec };
+  }
+
+  /** How many seconds of scenes are made for a video: its own, in every size. */
+  #work(draft: Draft): number {
+    return lasts(draft) * (draft.sizes.length || this.#deps.config.defaultSizes.length);
+  }
+
+  /** Whether the disk has room to put a video together in all its sizes, beside what it holds already. */
+  async #room(draft: Draft, held = 0): Promise<Room> {
+    const { admit } = this.#deps;
+    const work = Math.max(0, this.#work(draft) - held);
+    return (await admit?.(0, undefined, Math.ceil(work * CUT_BYTES_PER_SECOND))) ?? "ok";
   }
 
   /**
@@ -634,11 +673,11 @@ export class MontageStage {
     const rules = {
       catalog: new Map(templates.map((manifest) => [manifest.id, manifest])),
       defaultSizes: config.defaultSizes,
-      maxSec: config.montage.maxSec,
+      ...this.#limit(),
       editorText: this.#written(job, kept, opts.own ? [] : [instruction]),
     };
     const input = {
-      maxSec: config.montage.maxSec,
+      ...this.#limit(),
       defaultSizes: config.defaultSizes,
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       material: describeLog(kept.log),
@@ -659,7 +698,10 @@ export class MontageStage {
       signal?.throwIfAborted();
       if (answer.outcome === "question") return { kind: "question", question: answer.question };
       if (answer.outcome === "needs_designer") return { kind: "designer", brief: answer.brief };
-      const made = toCut(answer.story, kept.log, rules);
+      const made = toCut(answer.story, kept.log, {
+        ...rules,
+        askedSec: opts.own ? 0 : (answer.askedSec ?? 0),
+      });
       ({ problems, why } = made);
       if (!made.ok) continue;
       // A text may be left out of a scene, and the editor is told. A scene may not: without it
@@ -671,8 +713,17 @@ export class MontageStage {
         isDeepStrictEqual(changed[part], draft[part]),
       );
       if (same) return { kind: "unchanged" };
+      // The scenes of the video as it is lie on the disk already.
+      const held = this.#work(draft);
+      if (this.#work(changed) > held && (await this.#room(changed, held)) !== "ok")
+        return { kind: "refused", problems: ["the disk has no room"], shots: 0, why: "no_room" };
       if (!opts.own) this.#keep(job.id, { ...kept, asked: [...kept.asked, instruction] });
-      return { kind: "draft", draft: changed, note: answer.note, partly: problems.length > 0 };
+      const { missed } = made;
+      return {
+        ...{ kind: "draft", draft: changed, note: answer.note },
+        partly: problems.length > (missed === undefined ? 0 : 1),
+        ...(missed === undefined ? {} : { missed }),
+      };
     }
     log.warn("a changed montage was refused twice", { jobId: job.id, problems });
     return {

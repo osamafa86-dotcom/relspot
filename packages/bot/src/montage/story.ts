@@ -24,7 +24,10 @@ import { LEAST_SCENE_SEC, snap, takeAt } from "./snap.ts";
 export interface CutRules {
   catalog: Map<string, TemplateManifest>;
   defaultSizes: SizeId[];
-  maxSec: number;
+  /** The longest the video may be, where that is limited. */
+  maxSec?: number;
+  /** The length the editor asked for; 0 or nothing when they named none. */
+  askedSec?: number;
   /** Everything the team wrote: the request's text, and what was asked for since. */
   editorText: string;
 }
@@ -32,22 +35,27 @@ export interface CutRules {
 /**
  * A cut, and what is wrong with the story it was made from. What is wrong was left out of
  * the cut, so it can be made as it is; a story with nothing to make a cut from has none.
+ * `missed`: it lasts `sec`, which is not the length that was asked for.
  */
-export type MadeCut = { problems: string[]; why?: CutFault | undefined } & (
-  | { ok: true; cut: Cut; draft: Draft; story: RawStory }
-  | { ok: false }
-);
+export type MadeCut = {
+  problems: string[];
+  why?: CutFault | undefined;
+  missed?: { askedSec: number; sec: number };
+} & ({ ok: true; cut: Cut; draft: Draft; story: RawStory } | { ok: false });
 
 /**
  * What keeps a story from being the video it asks for, where an editor can put it right: a
- * shot with a number that is not there, more seconds than a video may last, or nothing to show.
+ * shot with a number that is not there, more seconds than a video may last, nothing to show,
+ * or more than the disk has room to put together.
  */
-export type CutFault = "no_shot" | "too_long" | "nothing_left";
+export type CutFault = "no_shot" | "too_long" | "nothing_left" | "no_room";
 
 /** The name of the cut in a request's job: no file of the request is called so. */
 export const CUT_ID = "cut";
 
 const LEAST_CUT_SEC = 3;
+/** So far from a length that was asked for a video may be: as whole sentences fall, by seconds and by share. */
+const NEAR = { sec: 4, share: 0.15 };
 /** The points a scene may be followed by. */
 const MOST_FOCUS = 8;
 const PICTURE_SEC = { usual: 3, least: 1, most: 12 };
@@ -355,7 +363,7 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   }
 
   const total = cutSec(cut);
-  if (total > rules.maxSec + 0.5) {
+  if (rules.maxSec !== undefined && total > rules.maxSec + 0.5) {
     return {
       ok: false,
       problems: [
@@ -371,6 +379,20 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
       problems: [...problems, `the video lasts only ${round(total, 10)} seconds`],
       why: why ?? "nothing_left",
     };
+  }
+  const { askedSec = 0 } = rules;
+  const missed =
+    askedSec > 0 && Math.abs(total - askedSec) > Math.max(NEAR.sec, askedSec * NEAR.share)
+      ? { askedSec, sec: total }
+      : undefined;
+  if (missed !== undefined) {
+    problems.push(
+      `the video lasts ${round(total, 10)} seconds and the editor asked for ${round(askedSec, 10)}: ${
+        total < askedSec
+          ? "add scenes that carry the story on, and let who speaks say more, as far as the material goes without repeating itself"
+          : "take out the scenes that add least"
+      }`,
+    );
   }
   if (manifest?.sceneTexts !== undefined) {
     const times = new Map(sceneTextTimes(cut, manifest.sceneTexts, total).map((one) => [one.sceneId, one]));
@@ -407,7 +429,10 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   const built = buildJobSpec(draft, standIns(log), rules.catalog, { sizes: rules.defaultSizes });
   if (!built.ok) return { ok: false, problems: [...problems, ...built.problems] };
   const made = storyOf(story, cut, log, fields);
-  return { ok: true, cut, story: made, draft: { ...draft, story: made }, problems, why };
+  return {
+    ...{ ok: true, cut, story: made, draft: { ...draft, story: made }, problems, why },
+    ...(missed === undefined ? {} : { missed }),
+  };
 }
 
 /** The shot a second of a file is in. */

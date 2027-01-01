@@ -96,6 +96,13 @@ function tempo(speed: number): string[] {
   return steps;
 }
 
+/**
+ * What the sound of a cut takes of the memory while it is mixed, in MiB: the whole of it,
+ * and as much again for the music, which is read from end to end.
+ */
+export const soundMiB = (cut: Cut): number =>
+  (cutSec(cut) * MIX_RATE * SIDES * 4 * (cut.music === undefined ? 1 : 2)) / 1024 ** 2;
+
 interface Run {
   timeoutMs: number;
   signal?: AbortSignal;
@@ -138,11 +145,19 @@ async function samplesOf(
   return samples.subarray(0, Math.floor(filled / 4 / SIDES) * SIDES);
 }
 
-/** Adds a stretch to the mix with its level and its two fades, which keep the loudness of two that change places. */
-function lay(mix: Float32Array, heard: Heard, sound: Float32Array): void {
+/** How strong what is said is at each step: the mean of its squares. */
+const loudnessFor = (mix: Float32Array): Float32Array =>
+  new Float32Array(Math.ceil(mix.length / (sampleAt(STEP_SEC) * SIDES)));
+
+/**
+ * Adds a stretch to the mix with its level and its two fades, which keep the loudness of two
+ * that change places. With `loud`, how strong it is there is added to that.
+ */
+function lay(mix: Float32Array, heard: Heard, sound: Float32Array, loud?: Float32Array): void {
   const gain = gainOf(heard.db);
   const length = Math.min(sound.length / SIDES, mix.length / SIDES - heard.start);
   const body = heard.end - heard.start;
+  const step = sampleAt(STEP_SEC);
   // A file that ends before its stretch does goes out at its own end.
   const out = Math.min(body, Math.max(0, length - heard.tail));
   for (let i = 0; i < length; i++) {
@@ -152,25 +167,24 @@ function lay(mix: Float32Array, heard: Heard, sound: Float32Array): void {
       if (i >= out + heard.tail) break;
       by *= Math.cos(((i - out + 0.5) / heard.tail) * (Math.PI / 2));
     }
+    const cell = Math.floor((heard.start + i) / step);
     for (let side = 0; side < SIDES; side++) {
       const at = (heard.start + i) * SIDES + side;
-      mix[at] = (mix[at] as number) + (sound[i * SIDES + side] as number) * by;
+      const value = (sound[i * SIDES + side] as number) * by;
+      mix[at] = (mix[at] as number) + value;
+      if (loud !== undefined) loud[cell] = (loud[cell] as number) + value ** 2 / (step * SIDES);
     }
   }
 }
 
 /** How much of the music is left at each step, in decibels, for what is said over it. */
-export function duckingOf(speech: Float32Array): Float32Array {
-  const step = sampleAt(STEP_SEC) * SIDES;
-  const steps = Math.ceil(speech.length / step);
+function duckingOf(loud: Float32Array): Float32Array {
+  const steps = loud.length;
   const wanted = new Float32Array(steps);
   const ahead = Math.round(DUCK.aheadSec / STEP_SEC);
   const hold = Math.round(DUCK.holdSec / STEP_SEC);
   for (let i = 0; i < steps; i++) {
-    let sum = 0;
-    const end = Math.min(speech.length, (i + 1) * step);
-    for (let at = i * step; at < end; at++) sum += (speech[at] as number) ** 2;
-    if (10 * Math.log10(sum / step + 1e-12) < HEARD_DB) continue;
+    if (10 * Math.log10((loud[i] as number) + 1e-12) < HEARD_DB) continue;
     wanted.fill(DUCK.db, Math.max(0, i - ahead), Math.min(steps, i + hold));
   }
   const down = (DUCK.db * STEP_SEC) / DUCK.downSec;
@@ -185,7 +199,7 @@ export function duckingOf(speech: Float32Array): Float32Array {
 /** Adds the music: as long as the mix, under what is said, and out at the end. */
 async function layMusic(
   mix: Float32Array,
-  speech: Float32Array,
+  loud: Float32Array,
   music: NonNullable<Cut["music"]>,
   file: string,
   run: Run,
@@ -194,7 +208,7 @@ async function layMusic(
   const level = music.level ?? 1;
   if (level <= 0) return;
   const gain = gainOf(music.gainDb ?? 0) * level;
-  const ducking = duckingOf(speech);
+  const ducking = duckingOf(loud);
   const step = sampleAt(STEP_SEC);
   const end = Math.min(sampleAt(MUSIC_END_SEC), Math.floor(total / 4));
   const seam = sampleAt(MUSIC_SEAM_SEC);
@@ -234,13 +248,13 @@ export async function mixCut(cut: Cut, sources: Sources, run: Run): Promise<Floa
   const plays = music !== undefined && music.kind !== "image" && (music.kind === "audio" || music.hasAudio);
   if (heard.length === 0 && !plays) return undefined;
   const mix = new Float32Array(sampleAt(cutSec(cut)) * SIDES);
-  const speech = new Float32Array(mix.length);
+  const loud = plays ? loudnessFor(mix) : undefined;
   await mapLimited(heard, 4, async (one) => {
     const sound = await samplesOf(one, one.end - one.start + one.tail, run);
-    lay(mix, one, sound);
-    if (one.matters && plays) lay(speech, one, sound);
+    lay(mix, one, sound, one.matters ? loud : undefined);
   });
-  if (plays && cut.music !== undefined) await layMusic(mix, speech, cut.music, music.file, run);
+  if (loud !== undefined && music !== undefined && cut.music !== undefined)
+    await layMusic(mix, loud, cut.music, music.file, run);
   let peak = 0;
   for (const value of mix) peak = Math.max(peak, Math.abs(value));
   if (peak > MOST_PEAK) {
