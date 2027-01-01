@@ -1,4 +1,11 @@
-import { SIZES, type SizeId } from "@relspot/core";
+import {
+  SIZE_IDS,
+  SIZES,
+  type SizeId,
+  SUBTITLE_LOOKS,
+  type SubtitleLook,
+  type Subtitles,
+} from "@relspot/core";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedPage } from "../src/page.ts";
@@ -399,4 +406,94 @@ describe('template "news" over a clip', () => {
       expect(Math.abs(left + right + 1 - end.width)).toBeLessThanOrEqual(2);
     });
   }
+});
+
+describe('template "news" over a clip in which someone speaks', () => {
+  const harness = templateHarness("news");
+  const opened: OpenedPage[] = [];
+  afterEach(async () => {
+    await Promise.all(opened.splice(0).map((o) => o.close()));
+  });
+  const speaker = "Ayşe Yılmaz, mahalle sakini";
+  const said = (look: SubtitleLook): Subtitles => ({
+    look,
+    cues: [
+      { id: "c1", fromSec: 1, toSec: 5, text: "Yeni hat açılınca işe yirmi dakikada varıyorum", speaker },
+      { id: "c2", fromSec: 9, toSec: 13, text: "Yeni hat açılınca işe yirmi dakikada varıyorum", speaker },
+      { id: "c3", fromSec: 17, toSec: 20, text: "Yeni hat çok iyi oldu" },
+    ].map((cue) => (look === "line" ? cue : { ...cue, key: cue.text.split(" ").slice(-2).join(" ") })),
+  });
+  const open = async (c: Partial<FitCase>, size: SizeId, duration = 20) => {
+    const media = { main: "portrait" as const };
+    const page = await harness.open({ fields: REFERENCE, media, ...c }, size, { duration });
+    opened.push(page);
+    return page;
+  };
+  const boxOf = (o: OpenedPage, selector: string) =>
+    o.page.evaluate((which) => {
+      const el = [...document.querySelectorAll(which)].find((one) => one.getClientRects().length > 0);
+      return el ? (el.getBoundingClientRect().toJSON() as DOMRect) : undefined;
+    }, selector);
+
+  /** The boxes of the words that are drawn of a cue. */
+  const wordsOf = (o: OpenedPage) =>
+    o.page.evaluate(() => {
+      const boxes: DOMRect[] = [];
+      for (const cue of document.querySelectorAll(".rs-cue")) {
+        const walker = document.createTreeWalker(cue, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(walker.currentNode);
+          boxes.push(...[...range.getClientRects()].map((rect) => rect.toJSON() as DOMRect));
+        }
+      }
+      return boxes.filter((box) => box.width > 0);
+    });
+
+  it.each(SIZE_IDS.flatMap((size) => SUBTITLE_LOOKS.map((look) => [size, look] as const)))(
+    "writes it over the open card, and at the foot once the card has folded: %s, %s",
+    async (size, look) => {
+      for (const c of [{}, { lang: "ar" }]) {
+        const o = await open({ ...c, subtitles: said(look) }, size);
+        expect(o.report.overflow).toEqual([]);
+        await o.frame(4);
+        const [card, logo, side] = await Promise.all(
+          [".card", ".logo", ".side"].map((part) => boxOf(o, part)),
+        );
+        if (!card || !logo || !side) throw new Error("a part is not drawn");
+        const high = await wordsOf(o);
+        expect(high.length).toBeGreaterThan(1);
+        const apart = (a: DOMRect, b: DOMRect) =>
+          a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y;
+        for (const line of high) {
+          expect(line.bottom).toBeLessThan(card.y);
+          expect(line.y).toBeGreaterThan(0);
+          expect(apart(line, logo), "off the logo").toBe(true);
+          expect(apart(line, side), "off the source").toBe(true);
+        }
+
+        await o.frame(11);
+        const low = await boxOf(o, ".rs-cue");
+        const sideThen = await boxOf(o, ".side");
+        if (!low || !sideThen) throw new Error("a part is not drawn");
+        expect(low.y).toBeGreaterThan(SIZES[size].height * 0.5);
+        if (size !== "9:16") expect(sideThen.bottom).toBeLessThanOrEqual(low.y);
+      }
+    },
+  );
+
+  it("asks for a shorter card when it leaves what is said no room", async () => {
+    const crowded = { fields: longest("M", "m"), subtitles: said("line") };
+    const o = await open(crowded, "1:1");
+    expect(o.report.overflow).toEqual([{ field: "description", kind: "clipped", ratio: expect.any(Number) }]);
+  });
+
+  it("begins its end only when the last word is said", async () => {
+    const o = await open({ subtitles: said("line") }, "9:16");
+    // The footage ends at 20 s; the page plays 2.6 s more.
+    expect((await o.frame(19.7)).videoBlur).toBeLessThan(0.1);
+    expect((await o.frame(22.5)).videoBlur).toBeGreaterThan(10);
+    const silent = await open({}, "9:16");
+    expect((await silent.frame(19.7)).videoBlur).toBeGreaterThan(5);
+  });
 });

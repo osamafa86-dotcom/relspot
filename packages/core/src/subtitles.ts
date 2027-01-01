@@ -70,8 +70,13 @@ export function subtitleIssues({ cues }: Subtitles): string[] {
     else if (cue.fromSec < endSec - SAME_SEC) {
       issues.push(`${at}.fromSec: begins at ${cue.fromSec}, before the one before it ends at ${endSec}`);
     }
-    if (cue.key !== undefined && !cue.text.trim().endsWith(cue.key)) {
-      issues.push(`${at}.key: "${cue.key}" is not the end of its text`);
+    if (cue.key !== undefined) {
+      const text = cue.text.trim();
+      const before = text.charAt(text.length - cue.key.length - 1);
+      if (!text.endsWith(cue.key)) issues.push(`${at}.key: "${cue.key}" is not the end of its text`);
+      else if (/[\p{L}\p{N}\p{M}]/u.test(before)) {
+        issues.push(`${at}.key: "${cue.key}" begins inside a word`);
+      }
     }
     endSec = Math.max(endSec, cue.toSec);
   });

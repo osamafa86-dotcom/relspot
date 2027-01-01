@@ -65,7 +65,9 @@
     const opens = (word) => OPENS.has(word.toLowerCase());
     const worth = (at) => {
       if (PAUSE.test(words[at - 1])) return 0.3;
-      return (opens(words[at]) ? 0.16 : 0) - (opens(words[at - 1]) ? 0.16 : 0);
+      // A number, like a word that opens a phrase, belongs to the word after it.
+      const held = opens(words[at - 1]) || /\p{Nd}$/u.test(words[at - 1]);
+      return (opens(words[at]) ? 0.16 : 0) - (held ? 0.16 : 0);
     };
     const cut = (from, left, rows, widest, gained) => {
       if (left === 1) {
@@ -357,6 +359,8 @@
 
     /** Lays every cue out, once the fonts are there. */
     function lay() {
+      const ceiling = Number.parseFloat(getComputedStyle(root).getPropertyValue("--subs-ceiling"));
+      let inTheWay = 0;
       for (const [index, cue] of cues.entries()) {
         cue.box = look === "line" ? layLine(cue) : layHeadline(cue);
         if (cue.speaker !== undefined) {
@@ -364,12 +368,28 @@
           cue.who.textContent = cue.speaker;
         }
         cue.top = cue.box.getBoundingClientRect().top;
-        const sides = cue.box.getBoundingClientRect();
-        if (sides.top < 0) overflow.push({ field: `cue:${cue.id}`, kind: "outside" });
+        const head = Math.min(cue.top, cue.who?.getBoundingClientRect().top ?? cue.top);
+        if (head < -1) overflow.push({ field: `cue:${cue.id}`, kind: "outside" });
+        else if (cue.up && head < ceiling - 1) inTheWay = Math.max(inTheWay, ceiling - head);
         cue.movedFrom = cue.nameStays ? cues[index - 1].top : cue.top;
       }
       for (const cue of cues) cue.box.style.display = "none";
       if (high) high.style.opacity = "0";
+      if (inTheWay > 0) overflow.push(mustGive(inTheWay));
+    }
+
+    /**
+     * Where the raised ones have no room over the template's own text, that text has to be
+     * shorter: the first of the fields it names in data-subtitles that the piece has.
+     */
+    function mustGive(missing) {
+      const names = place.dataset.subtitles.split(/\s+/).filter(Boolean);
+      const texts = names.map((name) => [name, document.querySelector(`[data-field="${name}"]`)]);
+      const [field, text] = texts.find(([, el]) => el) ?? [`cue:${cues.find((cue) => cue.up).id}`];
+      if (!text) return { field, kind: "outside" };
+      const { height } = text.getBoundingClientRect();
+      const ratio = Math.min(3, height / Math.max(1, height - missing));
+      return { field, kind: "clipped", ratio: Number(Math.max(1.05, ratio).toFixed(2)) };
     }
 
     let shown;

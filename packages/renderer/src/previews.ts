@@ -28,13 +28,17 @@ export async function writePreview(deps: RenderDeps, template: LoadedTemplate): 
     width: meta.width,
     height: meta.height,
   };
-  const { manifest } = template;
+  // A template for clips alone shows the same photo in the clip's place.
+  const manifest = {
+    ...template.manifest,
+    kinds: ["image" as const],
+    media: template.manifest.media.map((slot) => ({ ...slot, accepts: ["image" as const] })),
+  };
   const size = manifest.sizes[0];
   if (!size) throw new Error(`template "${manifest.id}" has no size`);
 
   const media: Piece["media"] = {};
   for (const slot of manifest.media) {
-    if (!slot.accepts.includes("image")) continue;
     media[slot.slot] = Array.from({ length: Math.max(slot.min, 1) }, () => ({ mediaId: sample.id }));
   }
   const piece: Piece = {
@@ -48,19 +52,25 @@ export async function writePreview(deps: RenderDeps, template: LoadedTemplate): 
   if (issues.length > 0) {
     throw new Error(`template "${manifest.id}": ${issues.map((issue) => issue.message).join("; ")}`);
   }
+  const { cue } = manifest.example;
+  if (cue) piece.subtitles = { look: "line", cues: [{ id: "c1", fromSec: 0, toSec: 1, ...cue }] };
 
   const work = await mkdtemp(path.join(os.tmpdir(), "relspot-previews-"));
   try {
     const full = path.join(work, `${manifest.id}.png`);
-    await renderImage(deps, {
-      piece,
-      size,
-      media: [sample],
-      outFile: full,
-      scale: 1,
-      format: "png",
-      jpegQuality: 100,
-    });
+    const catalog = new Map([[manifest.id, { ...template, manifest }]]);
+    await renderImage(
+      { ...deps, catalog },
+      {
+        piece,
+        size,
+        media: [sample],
+        outFile: full,
+        scale: 1,
+        format: "png",
+        jpegQuality: 100,
+      },
+    );
     const file = path.join(template.dir, "preview.jpg");
     // Written beside its place and moved in, so that nobody reads half a picture.
     const fresh = path.join(template.dir, "preview.new.jpg");

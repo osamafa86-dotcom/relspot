@@ -1,0 +1,51 @@
+{
+  "id": "speech",
+  "name": "حديث",
+  "description": "مقطع يتكلم فيه شخص أو أكثر، وترجمة كلامهم مكتوبة أسفله من أوله إلى آخره. الشعار والمكان في الأعلى، وعنوان قصير اختياري يظهر في البداية ثم ينسحب، ثم ختام بالشعار. اختره لكل مقطع تُطلب له ترجمة مكتوبة.",
+  "version": 1,
+  "kinds": ["video"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [
+    {
+      "key": "category",
+      "label": "المكان أو النوع",
+      "type": "text",
+      "required": false,
+      "maxChars": 24,
+      "hint": "اسم المكان الذي صُوّر فيه المقطع، أو كلمة واحدة لنوع المادة (شهادة، مقابلة). يبقى تحت الشعار طوال المقطع."
+    },
+    {
+      "key": "headline",
+      "label": "عنوان البداية",
+      "type": "text",
+      "required": false,
+      "maxChars": 70,
+      "hint": "جملة قصيرة تقول ما المقطع، تظهر في الأعلى نحو ست ثوانٍ. لا تكرر أول ما يقوله المتحدث."
+    },
+    { "key": "source", "label": "المصدر", "type": "text", "required": false, "maxChars": 60 }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["video"],
+      "min": 1,
+      "max": 1,
+      "fits": ["cover", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "motion": { "inSec": 1.9, "outSec": 4.1, "tailSec": 3.6 },
+  "subtitles": {},
+  "example": {
+    "fields": {
+      "category": "Şehir merkezi",
+      "headline": "Mahalleli yeni hattı anlattı",
+      "source": "Kaynak: Belediye"
+    },
+    "cue": {
+      "text": "Otobüs artık evimin önünde duruyor",
+      "key": "evimin önünde duruyor",
+      "speaker": "Ayşe Yılmaz, mahalle sakini"
+    }
+  }
+}

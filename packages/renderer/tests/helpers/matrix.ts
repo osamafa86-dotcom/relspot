@@ -8,6 +8,7 @@ import {
   type Piece,
   parseManifest,
   type SizeId,
+  type Subtitles,
   validatePiece,
 } from "@relspot/core";
 import sharp from "sharp";
@@ -68,6 +69,8 @@ export interface FitCase {
   identityOnly?: boolean;
   /** Every picture is of this one colour, in place of the test picture. Over a clip: the colour of each moment of it. */
   paint?: string | string[];
+  /** What is said in the clip. */
+  subtitles?: Subtitles;
 }
 
 export interface TemplateHarness {
@@ -162,6 +165,7 @@ export function templateHarness(templateId: string): TemplateHarness {
         ...(c.lang ? { lang: c.lang } : {}),
         ...(c.identityOnly ? { identityOnly: true } : {}),
         fields: c.fields,
+        ...(c.subtitles === undefined ? {} : { subtitles: c.subtitles }),
         media: placed,
         sizes: [size],
       };

@@ -74,6 +74,7 @@ describe("the subtitles of a piece", () => {
     ["a cue without a word", [cue({ text: "  " })], /cues\.0\.text: /],
     ["the same id twice", [cue(), cue({ fromSec: 2, toSec: 3 })], /cues\.1\.id: duplicate id "c1"/],
     ["a key that is not the end of its text", [cue({ key: "Bir" })], /cues\.0\.key: /],
+    ["a key that begins inside a word", [cue({ key: "ümle" })], /cues\.0\.key: .*begins inside a word/],
   ])("refuses %s", (_, cues, issue) => {
     expect(issuesOf(cues)).toEqual([expect.stringMatching(issue)]);
   });
@@ -118,18 +119,26 @@ describe("a template that shows subtitles", () => {
     };
     expect(() => parseManifest(manifest(pictures))).toThrow(/subtitles: .*clip/);
   });
+
+  it("may say what its preview picture has someone say, and only when it shows subtitles", () => {
+    const example = { fields: {}, cue: { text: "Kısa bir söz", key: "bir söz", speaker: "Ad" } };
+    expect(parseManifest(manifest({ example })).example.cue).toEqual(example.cue);
+    expect(() => parseManifest(manifest({ example, subtitles: undefined }))).toThrow(/example\.cue: /);
+    const wrong = { fields: {}, cue: { text: "Kısa bir söz", key: "Kısa" } };
+    expect(() => parseManifest(manifest({ example: wrong }))).toThrow(/example\.cue\.key: /);
+  });
 });
 
 describe("the two parts of a cue", () => {
   it("are what leads to the key, and the key", () => {
-    expect(cueParts(cue({ text: "Bu sabah hiç beklemezken", key: "hiç beklemezken" }))).toEqual({
-      lead: "Bu sabah",
-      key: "hiç beklemezken",
+    expect(cueParts(cue({ text: "Bu akşam hiç ummadığımız", key: "hiç ummadığımız" }))).toEqual({
+      lead: "Bu akşam",
+      key: "hiç ummadığımız",
     });
   });
 
   it("are the whole text as the key where none is marked", () => {
-    expect(cueParts(cue({ text: "Bu sabah" }))).toEqual({ lead: "", key: "Bu sabah" });
+    expect(cueParts(cue({ text: "Bu akşam" }))).toEqual({ lead: "", key: "Bu akşam" });
   });
 });
 

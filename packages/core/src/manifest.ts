@@ -3,7 +3,7 @@ import { SCENE_TEXT_KINDS, type SceneTextRules } from "./cut.ts";
 import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
 import type { Motion } from "./motion.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
-import type { SubtitleRules } from "./subtitles.ts";
+import { type Cue, type SubtitleRules, subtitleIssues } from "./subtitles.ts";
 
 export const MEDIA_KINDS = ["image", "video"] as const;
 /** What a template shows in its slots. */
@@ -41,7 +41,8 @@ export interface TemplateManifest {
   sceneTexts?: SceneTextRules | undefined;
   /** The template shows what is said in its clip. Without it a piece of it takes no subtitles. */
   subtitles?: SubtitleRules | undefined;
-  example: { fields: Record<string, FieldValue> };
+  /** What its preview picture shows: the texts of its fields, and a cue when it shows subtitles. */
+  example: { fields: Record<string, FieldValue>; cue?: Pick<Cue, "text" | "key" | "speaker"> | undefined };
 }
 
 /**
@@ -128,7 +129,16 @@ const manifestSchema = z.strictObject({
     })
     .optional(),
   subtitles: z.strictObject({ raisedUntilSec: z.number().min(0).optional() }).optional(),
-  example: z.strictObject({ fields: z.record(z.string(), fieldValueSchema) }),
+  example: z.strictObject({
+    fields: z.record(z.string(), fieldValueSchema),
+    cue: z
+      .strictObject({
+        text: z.string().min(1),
+        key: z.string().min(1).optional(),
+        speaker: z.string().min(1).optional(),
+      })
+      .optional(),
+  }),
 });
 
 export function formatZodIssues(error: z.ZodError): string[] {
@@ -203,6 +213,13 @@ export function parseManifest(json: unknown): TemplateManifest {
   });
   for (const issue of checkFields(m.example.fields, m.fields)) {
     issues.push(`example.fields.${issue.key}: ${issue.message}`);
+  }
+  if (m.example.cue !== undefined) {
+    if (m.subtitles === undefined) issues.push("example.cue: the template shows no subtitles");
+    const cue = { id: "c1", fromSec: 0, toSec: 1, ...m.example.cue };
+    for (const issue of subtitleIssues({ look: "headline", cues: [cue] })) {
+      issues.push(`example.${issue.replace("cues.0", "cue")}`);
+    }
   }
 
   if (issues.length > 0) throw new ManifestError(issues);

@@ -114,11 +114,11 @@
 
 ```
 12 — سبتايتل بالتركية · شرطة الشعار
-1. 0:00  أنا نعيم فنون، رئيس بلدية نحالين
-   Ben Naim Fanun, Nahhalin Belediye Başkanıyım
-2. 0:02  هذا البيت لابنتي وتسكنه مع زوجها
-   Bu evin sahibi kızım, eşiyle birlikte burada yaşıyor
-للتأكد: كتابة «فنون» بالتركية.
+1. 0:00  أنا كمال حداد، رئيس بلدية التل الأخضر
+   Ben Kemal Haddad, Yeşiltepe Belediye Başkanıyım
+2. 0:02  هذا الطريق بناه أبي مع أهل القرية
+   Bu yolu babam köylülerle birlikte yaptı
+للتأكد: كتابة «حداد» بالتركية.
 ```
 
 - «السطر 3: نص تركي» يوضع كما كُتب، في لحظته، بلا نموذج.

@@ -790,7 +790,11 @@
     await drawn([...pictures, ...looks, ...setLogos()]);
     await fontsLoaded();
     fitText();
-    subtitles?.lay();
+    if (subtitles) {
+      // A template may say where they stand by the place of its own parts.
+      measureRects();
+      subtitles.lay();
+    }
     await fontsLoaded();
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     findOverflow();

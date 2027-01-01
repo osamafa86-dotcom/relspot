@@ -111,7 +111,7 @@ async function boxOf(png: Buffer, [r, g, b]: readonly [number, number, number]):
 const at = async (page: Opened, sec: number, colour: readonly [number, number, number]) =>
   boxOf((await page.frame(sec)).png, colour);
 
-const KIZIM = cue(3, 7, "Bu evin sahibi kızım", { key: "kızım" });
+const BABAM = cue(3, 7, "Bu yolun ustası babam", { key: "babam" });
 /** The sides of the frame that text keeps away from, in each size. */
 const EDGE: Record<SizeId, number> = { "9:16": 72, "4:5": 72, "1:1": 64, "16:9": 96 };
 /** From the frame's bottom edge to where the blocks end. */
@@ -119,7 +119,7 @@ const BOTTOM: Record<SizeId, number> = { "9:16": 420, "4:5": 110, "1:1": 84, "16
 
 describe.each(["line", "headline"] as const)("the look %s", (look) => {
   it("shows a cue from its start to its end, and nothing before or after", async () => {
-    const page = await open({ look, cues: [KIZIM] });
+    const page = await open({ look, cues: [BABAM] });
     expect(await at(page, 2.9, WHITE)).toBeUndefined();
     expect(await at(page, 5, WHITE)).toBeDefined();
     expect(await at(page, 7, WHITE)).toBeUndefined();
@@ -127,7 +127,7 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
   });
 
   it.each(Object.keys(BOTTOM) as SizeId[])("stands where the approved clips have it, in %s", async (size) => {
-    const page = await open({ look, size, cues: [KIZIM] });
+    const page = await open({ look, size, cues: [BABAM] });
     const box = (await at(page, 5, ACCENT)) as Box;
     // The bar stands on the line of writing, just over the block's end; the band a little higher.
     const over = SIZES[size].height - box.bottom - BOTTOM[size] - (look === "line" ? 2 : 9);
@@ -138,8 +138,8 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
   });
 
   it("stands higher while something of the template's own is in its place", async () => {
-    const early = cue(0.5, 2.5, "Bu evin sahibi", { key: "sahibi" });
-    const page = await open({ look, cues: [early, KIZIM], raisedUntilSec: 2 });
+    const early = cue(0.5, 2.5, "Bu yolun ustası", { key: "ustası" });
+    const page = await open({ look, cues: [early, BABAM], raisedUntilSec: 2 });
     const high = (await at(page, 1.9, ACCENT)) as Box;
     const low = (await at(page, 5, ACCENT)) as Box;
     expect(low.bottom - high.bottom).toBeGreaterThan(470);
@@ -152,8 +152,8 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
       cue(
         5,
         9,
-        "Filistin Sağlık Bakanlığı açıkladı: son yirmi dört saatte elli üç kişi hayatını kaybetti, yüzlerce kişi de yaralandı.",
-        { key: "yüzlerce kişi de yaralandı." },
+        "Büyükşehir Ulaşım Müdürlüğü açıkladı: son yirmi dört saatte elli üç sefer yapıldı, yüzlerce kişi de ücretsiz taşındı.",
+        { key: "yüzlerce kişi de ücretsiz taşındı." },
       ),
     ];
     for (const size of ["9:16", "1:1", "16:9"] as const) {
@@ -180,7 +180,7 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
   });
 
   it("starts an Arabic text from the right", async () => {
-    const arabic = cue(1, 6, "هذا البيت لابنتي وهي تعيش فيه", { key: "تعيش فيه", speaker: "نعيم فنون" });
+    const arabic = cue(1, 6, "هذا الطريق لأبي وهو يعمل فيه", { key: "يعمل فيه", speaker: "كمال أيدن" });
     const page = await open({ look, lang: "ar", cues: [arabic] });
     expect(page.missingGlyphs).toEqual([]);
     if (look === "line") {
@@ -200,8 +200,8 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
 
   it("is drawn again only where something of it moves", async () => {
     const cues = [
-      cue(1, 4, "Bu evin sahibi kızım,"),
-      cue(4, 8, "eşiyle birlikte yaşıyor."),
+      cue(1, 4, "Bu yolun ustası babam,"),
+      cue(4, 8, "ekibiyle birlikte çalışıyor."),
       cue(12, 15, "Geldiler"),
     ];
     const page = await open({ look, cues });
@@ -215,12 +215,12 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
   });
 
   it("says which characters the brand's fonts lack", async () => {
-    const page = await open({ look, cues: [cue(1, 3, "Bu evin 家 sahibi")] });
+    const page = await open({ look, cues: [cue(1, 3, "Bu yolun 家 ustası")] });
     expect(page.missingGlyphs).toMatchObject([{ field: "subtitles", characters: ["家"] }]);
   });
 
   it("shows the cue of its moment, at rest, on a page that does not move", async () => {
-    const cues = [cue(1, 3, "Bu evin sahibi"), cue(8, 9, "Bu evin sahibi kızım ve eşi")];
+    const cues = [cue(1, 3, "Bu yolun ustası"), cue(8, 9, "Bu yolun ustası babam ve ekibi")];
     const still = { duration: undefined, motion: undefined };
     const shown = async (atSec: number | undefined) => {
       const subtitles = { look, cues, ...(atSec === undefined ? {} : { atSec }) };
@@ -237,7 +237,7 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
   });
 
   it("is drawn in a template of the team's own, which may run no script of its own", async () => {
-    const page = await open({ look, cues: [KIZIM], builtin: false });
+    const page = await open({ look, cues: [BABAM], builtin: false });
     expect(await at(page, 5, WHITE)).toBeDefined();
     expect(page.blocked).toEqual([]);
     expect(page.missing).toEqual([]);
@@ -246,7 +246,7 @@ describe.each(["line", "headline"] as const)("the look %s", (look) => {
 
 describe("the look line", () => {
   it("writes whole letters only, and the bar leads them", async () => {
-    const page = await open({ look: "line", cues: [cue(1, 6, "Bu sabah hiç beklemezken")] });
+    const page = await open({ look: "line", cues: [cue(1, 6, "Bu akşam hiç ummadığımız")] });
     const rest = (await at(page, 5, WHITE)) as Box;
     const end = (await at(page, 5, ACCENT)) as Box;
     expect(end.right - end.left).toBeGreaterThan(54);
@@ -277,11 +277,15 @@ describe("the look line", () => {
     };
     const first = (text: string) => wordsOf(text, { top: 1345, height: 75 });
     const alone = (text: string) => wordsOf(text, { top: 1425, height: 90 });
-    expect(await first("Bu evin sahibi kızım, eşiyle birlikte burada yaşıyor.")).toBe(
-      await alone("Bu evin sahibi kızım,"),
+    expect(await first("Bu yolun ustası babam, ekibiyle burada çalışıyor.")).toBe(
+      await alone("Bu yolun ustası babam,"),
     );
-    expect(await first("Bu eve doğru ilerlediler ve hemen yıkıma başladılar.")).toBe(
-      await alone("Bu eve doğru ilerlediler"),
+    expect(await first("Bu yola doğru yöneldiler ve hemen çalışmaya başladılar.")).toBe(
+      await alone("Bu yola doğru yöneldiler"),
+    );
+    // A number keeps what it counts beside it, though the rows are less even.
+    expect(await first("Yeni hat günde toplam 24 otobüsle hizmet veriyor.")).toBe(
+      await alone("Yeni hat günde toplam"),
     );
   });
 
@@ -296,11 +300,11 @@ describe("the look line", () => {
   });
 
   it("keeps the speaker's name in its place over cues that follow each other", async () => {
-    const speaker = "Naim Fanun, Nahhalin Belediye Başkanı";
+    const speaker = "Kemal Aydın, Yeşilova Belediye Başkanı";
     const cues = [
-      cue(1, 4, "Bu evin sahibi kızım", { speaker }),
-      cue(4, 8, "eşiyle birlikte burada yaşıyor", { speaker }),
-      cue(10, 12, "Bu sabah hiç beklemezken"),
+      cue(1, 4, "Bu yolun ustası babam", { speaker }),
+      cue(4, 8, "ekibiyle birlikte burada çalışıyor", { speaker }),
+      cue(10, 12, "Bu akşam hiç ummadığımız"),
     ];
     const page = await open({ look: "line", cues });
     const name = async (sec: number) => {
@@ -332,17 +336,17 @@ describe("the look headline", () => {
 
   it("darkens an accent that white letters would be lost on", async () => {
     const yellow = (brand: Brand): Brand => ({ ...brand, colors: { ...brand.colors, accent: "#FFE000" } });
-    const page = await open({ look: "headline", cues: [KIZIM], brand: yellow });
+    const page = await open({ look: "headline", cues: [BABAM], brand: yellow });
     expect(await at(page, 5, [255, 224, 0])).toBeUndefined();
-    const plain = await open({ look: "headline", cues: [KIZIM] });
+    const plain = await open({ look: "headline", cues: [BABAM] });
     expect(await at(plain, 5, ACCENT)).toBeDefined();
   });
 
   it("sets a long key in rows, each on a band of its own", async () => {
-    const key = "iş makineleriyle birlikte eve doğru ilerlediler";
+    const key = "yol makineleriyle birlikte köye doğru yöneldiler";
     const page = await open({
       look: "headline",
-      cues: [cue(1, 6, `Siyonist askeri araçlar ${key}`, { key })],
+      cues: [cue(1, 6, `Belediyenin yeni ekipleri ${key}`, { key })],
     });
     expect(page.report.overflow).toEqual([]);
     const band = (await at(page, 5, ACCENT)) as Box;
@@ -368,7 +372,7 @@ it("says what is wrong with a template that has no place for them", async () => 
       duration: 4,
       motion: "full",
     },
-    subtitles: { look: "line", cues: [KIZIM] },
+    subtitles: { look: "line", cues: [BABAM] },
   };
   await expect(
     openTemplatePage(await testBrowser(), {

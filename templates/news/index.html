@@ -10,6 +10,9 @@
   <body>
     <div class="photo" data-slot="main"></div>
     <div class="shade"></div>
+    <!-- What is said in the clip: above the card while it stands. A card that leaves no room there
+         has to be shorter. -->
+    <div data-subtitles="description highlight headline"></div>
     <!-- Over a clip: the darkening of the end card. -->
     <div class="veil" data-motion-only></div>
 
@@ -35,7 +38,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" data-rect="card">
       <div class="dim"></div>
 
       <p class="chip rs-heading" data-if="category" data-rect="chip">

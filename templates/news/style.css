@@ -312,6 +312,38 @@ html[dir="rtl"] :is(.highlight, .scene-box) {
   text-shadow: var(--halo);
 }
 
+/* What is said in the clip stands over the card while the card stands, and never on the logo.
+   The end waits for the last word: it begins as the footage ends, and stands that much shorter. */
+html[data-subs] {
+  --subs-raised: calc(100vh - var(--rect-card-y) + 42px);
+  --subs-ceiling: calc(var(--rect-logo-y) + var(--rect-logo-h) + 20px);
+  --close: calc(var(--duration) - 3.2s);
+}
+
+/* The wide frame has less room over the card; words in the middle are clear of the logo there. */
+html[data-size="16x9"][data-subs] {
+  --subs-raised: calc(100vh - var(--rect-card-y) + 30px);
+  --subs-ceiling: calc(var(--rect-logo-y) + var(--rect-logo-h) + 10px);
+}
+
+html[data-size="16x9"][data-subs="headline"] {
+  --subs-ceiling: 44px;
+}
+
+/* Over the card's darkening; their own stays under the card. */
+.rs-cue {
+  z-index: 1;
+}
+
+/* The source has the edge beside them. */
+html[data-subs]:has(.side) .rs-cue[data-raised] {
+  inset-inline-end: calc(var(--edge) + 52px);
+}
+
+html[data-subs="headline"]:has(.side) .rs-cue[data-raised] {
+  inset-inline-start: calc(var(--edge) + 52px);
+}
+
 /* A slide that carries the brand only: the photo and the logo, with no card and no darkening. */
 html[data-identity-only] :is(.card, .shade) {
   --top: none;
@@ -394,7 +426,7 @@ html[data-needs~="logo"] .shade {
   --strip-pad: 16px;
   /* When the card begins to leave, and when the end begins. */
   --close: calc(var(--duration) - 4.1s);
-  --leave: calc(var(--duration) - 4.25s);
+  --leave: calc(var(--close) - 0.15s);
   /* The end card: the logo 1.7 times its size, the square under it. */
   --end-logo-top: calc(50vh - 245px);
   --end-square-top: calc(var(--end-logo-top) + var(--rect-logo-h) * 1.7 + 76px);
@@ -483,6 +515,11 @@ html[dir="rtl"] .strip:where(:has(.strip-ink)) {
 
 html:is([data-motion="full"], [data-motion="short"]) .side {
   display: flex;
+}
+
+/* In the low sizes it begins beside the logo, to end above what is said at the foot. */
+html[data-subs]:not([data-size="9x16"]) .side {
+  top: var(--logo-top);
 }
 
 /* Its lens looks into the picture. */

@@ -52,6 +52,7 @@
     "maxChars": 90,
     "detailMaxChars": 60
   },
+  "subtitles": { "raisedUntilSec": 7 },
   "example": {
     "fields": {
       "category": "Gündem",

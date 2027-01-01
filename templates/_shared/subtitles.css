@@ -2,6 +2,13 @@
    into the element a template marks with data-subtitles. Everything a template may want another
    way is a variable, set here with no weight of its own: a template's rule for it wins. */
 
+/* Where what stands over the raised ones ends, from the frame's top: a template writes it. */
+@property --subs-ceiling {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 :where(:root) {
   --subs-edge: 72px; /* from the frame's sides */
   --subs-bottom: 420px; /* from the frame's bottom edge: 9:16 leaves the foot to the apps' buttons */
