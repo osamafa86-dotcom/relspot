@@ -244,12 +244,22 @@ describe("the stand-in for Claude", () => {
     // A conversation's answer is a reply and actions: no other step has both.
     s.answer("chat", (request) => ({ reply: `جواب ${request.nth}`, actions: [] }));
     expect(said(await ask({ reply: {}, actions: {} }))).toEqual({ reply: "جواب 0", actions: [] });
+    // The three steps of a montage: what is seen, the stories, and one story changed.
+    s.answer("footage", { shots: [] });
+    s.answer("story", { question: "", stories: [] });
+    s.answer("recut", { outcome: "story" });
+    expect(said(await ask({ shots: {} }))).toEqual({ shots: [] });
+    expect(said(await ask({ question: {}, stories: {} }))).toEqual({ question: "", stories: [] });
+    expect(said(await ask({ outcome: {}, designerBrief: {}, story: {} }))).toEqual({ outcome: "story" });
     expect(s.asked.map((request) => [request.step, request.nth])).toEqual([
       ["understand", 0],
       ["understand", 1],
       ["edit", 0],
       ["texts", 0],
       ["chat", 0],
+      ["footage", 0],
+      ["story", 0],
+      ["recut", 0],
     ]);
 
     expect((await client.models.retrieve("claude-opus-5-6")).id).toBe("claude-opus-5-6");

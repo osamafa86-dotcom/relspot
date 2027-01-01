@@ -170,10 +170,50 @@ describe("the runbook", () => {
     expect(trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line)).length).toBeGreaterThanOrEqual(10);
   });
 
+  it("has a section on montages: what they are made of, who hears them, Drive step by step, and a trial list", () => {
+    const from = runbook.indexOf("\n## 18. المونتاج\n");
+    expect(from).toBeGreaterThan(0);
+    const section = runbook.slice(from + 1);
+    // Every limit is named with its default, and the settings file has the same.
+    const example = read("deploy/env.example");
+    for (const [name, value] of Object.entries({
+      RELSPOT_MONTAGE_MAX_FILES: "60",
+      RELSPOT_MONTAGE_MAX_MB: "6000",
+      RELSPOT_MONTAGE_MAX_FOOTAGE_MINUTES: "60",
+      RELSPOT_MONTAGE_MAX_SECONDS: "180",
+      RELSPOT_MONTAGE_AI_TIMEOUT_MS: "300000",
+    })) {
+      const row = section.split("\n").find((line) => line.startsWith(`| \`${name}\``));
+      expect(row, name).toContain(`\`${value}\``);
+      expect(example).toContain(`# ${name}=${value}\n`);
+      expect(read("README.md"), name).toContain(`\`${name}\``);
+    }
+    // Drive: an account of its own that can only read, its key a secret of the channel, and
+    // the folder shared with its address, in that order.
+    const steps = section.slice(section.indexOf("**خطوات Google Drive**"));
+    const order = ["Google Drive API", "Service Account", "JSON", "RELSPOT_GOOGLE_DRIVE_KEY", "شارك المجلد"];
+    const at = order.map((step) => steps.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(section).toMatch(/^ok {3}montage {2}/m);
+    expect(section).toMatch(/^ok {3}drive {2}/m);
+    for (const line of [
+      "the material of a montage was scouted",
+      "speech could not be written out",
+      "some shots were not looked at",
+      "stories were sent back",
+    ]) {
+      expect(section, line).toContain(`\`${line}\``);
+      expect(read("packages/bot/src/montage/stage.ts"), line).toContain(`"${line}"`);
+    }
+    const trial = section.slice(section.indexOf("**قائمة التجربة**"));
+    expect(trial.split("\n").filter((line) => /^\| \d+ +\|/.test(line)).length).toBeGreaterThanOrEqual(8);
+  });
+
   it("numbers its sections in order, and refers to none that is not there", () => {
     const numbers = [...runbook.matchAll(/^## (\d+)\. /gm)].map((m) => Number(m[1]));
     expect(numbers).toEqual(numbers.map((_, index) => index + 1));
-    expect(numbers.length).toBe(17);
+    expect(numbers.length).toBe(18);
     const referred = [...runbook.matchAll(/القسم (\d+)/g)].map((m) => Number(m[1]));
     for (const number of referred) expect(numbers).toContain(number);
     // The run channel's task and the shared machine moved down by one, and what names them with them.

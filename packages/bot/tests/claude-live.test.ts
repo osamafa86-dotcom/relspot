@@ -11,6 +11,7 @@ import { createLocalRenderer } from "../src/renderer-port.ts";
 import { builtinManifests, catalogOf } from "./helpers/catalog.ts";
 import { approvesByWord, knowsWhomAGroupSpeaksTo } from "./helpers/live-chat.ts";
 import { designsANewStyle } from "./helpers/live-designer.ts";
+import { cutsAMontage } from "./helpers/live-montage.ts";
 import { photo, repoRoot } from "./helpers/paths.ts";
 
 // Talks to the real API. Runs only where a key is set: on pushes in CI, never for a
@@ -94,6 +95,22 @@ describe.skipIf(!live)("Claude, for real", () => {
   it("knows in a group what is said to it and what to a colleague", { timeout: 300_000 }, async () => {
     if (!claude) throw new Error("no client");
     console.info(await knowsWhomAGroupSpeaksTo(claude));
+  });
+
+  // The steps of a montage, each on the model the bot would ask: what was told is printed.
+  it("makes a montage of two clips and a picture, and changes it as a sentence says", {
+    timeout: 900_000,
+  }, async () => {
+    if (!claude) throw new Error("no client");
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    onTestFinished(() => renderer.close());
+    const report = await cutsAMontage({
+      provider: claude,
+      renderer,
+      model: config.claude.models.story,
+      keep: process.env.RELSPOT_LIVE_KEEP || undefined,
+    });
+    console.info(report);
   });
 
   // The designer on the model in use: what it took is printed, request by request.

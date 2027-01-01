@@ -71,9 +71,9 @@ jobs:
           RELSPOT_TEST_S3_SECRET_ACCESS_KEY: relspot-test-secret-of-no-real-store
           RELSPOT_LIVE_KEEP: ${{ runner.temp }}/live-designs
 
-      # What the real designer made of the sample request: its previews and its template's
-      # files, to be looked at. There is none where no key was set.
-      - name: Keep what the live designer made
+      # What the real models made of the samples: the montage, the design's previews and its
+      # files, to be looked at. There is nothing where no key was set.
+      - name: Keep what the live checks made
         if: always()
         uses: actions/upload-artifact@v4
         with:

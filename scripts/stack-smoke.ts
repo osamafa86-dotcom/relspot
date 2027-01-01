@@ -137,6 +137,57 @@ const designed = () => ({
 });
 const STYLE_NAME = "إطار فوشيا";
 
+/** What the editor writes for a montage, and what they ask for at its preview. */
+const MONTAGE_TEXT = "افتتاح خط المترو الجديد: من ورشة العمل إلى أول رحلة.";
+const SHORTER = "احذف المشهد الأول";
+/** The shots a request names, as the log of the footage writes them: number, seconds, or a picture. */
+function shotsIn(request: ClaudeRequest): { no: number; from: number; to: number }[] {
+  const content = (request.body.messages as { content: { text?: string }[] }[])[0]?.content ?? [];
+  const text = content.map((block) => block.text ?? "").join("\n");
+  return [...text.matchAll(/^- (\d+) \| \S+ \| (?:([\d.]+)–([\d.]+) s|picture)/gm)].map((match) => ({
+    no: Number(match[1]),
+    from: Number(match[2] ?? 0),
+    to: Number(match[3] ?? 2),
+  }));
+}
+/** The stand-in model sees every shot, and tells them as they come: one video, in a square. */
+const seesShots = (request: ClaudeRequest): unknown => ({
+  shots: shotsIn(request).map(({ no }) => ({
+    shot: no,
+    seen: `لقطة رقم ${no}`,
+    use: "usable",
+    whole: false,
+    focus: [{ picture: 1, x: 0.5, y: 0.5 }],
+  })),
+});
+const storyOf = (shots: { no: number; from: number; to: number }[], title: string): unknown => ({
+  title,
+  summary: `${shots.length} مشاهد من المادة كلها.`,
+  language: "ar",
+  templateId: "news",
+  sizes: ["1:1"],
+  fields: NEWS_DRAFT.fields,
+  scenes: shots.map(({ no, from, to }, index) => ({
+    shot: no,
+    fromSec: from,
+    toSec: Math.min(to, from + 2),
+    speed: 1,
+    whole: false,
+    join: index === 1 ? "dissolve" : "cut",
+    sound: "full",
+    voice: { file: "", fromSec: 0 },
+    text: { kind: "none", text: "", detail: "" },
+  })),
+  music: { file: "", fromSec: 0, level: 0 },
+});
+const tellsStories = (request: ClaudeRequest): unknown => {
+  const shots = shotsIn(request);
+  return {
+    question: "",
+    stories: [storyOf(shots, "كما جرت"), storyOf([...shots].reverse(), "من النهاية")],
+  };
+};
+
 // ----- running things
 
 const workspace = mkdtempSync(path.join(os.tmpdir(), "relspot-smoke-"));
@@ -343,6 +394,30 @@ async function probed(container: string, clip: Buffer): Promise<string> {
     `${v?.codec_name} ${v?.profile} ${v?.pix_fmt} ${v?.width}x${v?.height}`,
     a === undefined ? "no sound" : `${a.codec_name} ${a.sample_rate} Hz ${a.channels} ch`,
   ].join(", ");
+}
+
+/** How long a clip lasts, in seconds, as the renderer's own ffprobe reads it. */
+async function lasts(container: string, clip: Buffer): Promise<number> {
+  const entries = ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "-i", "pipe:0"];
+  const ran = await run("docker", ["exec", "-i", container, "ffprobe", ...entries], { input: clip });
+  const seconds = Number(ran.out.trim());
+  if (ran.code !== 0 || !(seconds > 0)) fail(`ffprobe read no length of the clip:\n${ran.out}`);
+  return seconds;
+}
+
+/** Four seconds of footage with sound, 1280 by 720: two pictures that have nothing in common. */
+async function footage(container: string): Promise<string> {
+  const made = [
+    "ffmpeg -v error",
+    "-f lavfi -i testsrc2=s=1280x720:r=25:d=2 -f lavfi -i mandelbrot=s=1280x720:r=25",
+    "-f lavfi -i sine=f=300:d=4",
+    "-filter_complex '[1:v]trim=duration=2[b];[0:v][b]concat=n=2:v=1[v]' -map '[v]' -map 2:a",
+    "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac",
+    "-movflags frag_keyframe+empty_moov -f mp4 pipe:1 | base64 -w0",
+  ].join(" ");
+  const file = path.join(workspace, "footage.mp4");
+  writeFileSync(file, Buffer.from(await docker("exec", container, "sh", "-c", made), "base64"));
+  return file;
 }
 
 /** The share of a picture that each of the four quarters' colours takes. */
@@ -708,6 +783,80 @@ async function main(): Promise<void> {
   );
   s.answer("chat", OUT_OF_SHAPE);
 
+  title("Clips and a picture become one edited video, and words change it");
+  s.answer("footage", seesShots);
+  s.answer("story", tellsStories);
+  const long = await footage(renderer);
+  since = newest(s);
+  s.text(admin, "/montage");
+  await nextAfter(s, since, "the card that gathers a montage");
+  s.video(admin, long, { seconds: 4, width: 1280, height: 720 });
+  s.video(admin, CLIP, { seconds: 1, width: 320, height: 180 });
+  s.photo(admin, PHOTO);
+  s.text(admin, MONTAGE_TEXT);
+  const gathered = await s.waitFor(
+    "the card with everything that was sent",
+    (m) => withButton("j:7:begin")(m) && /مقطعان/.test(m.text ?? "") && /صورة/.test(m.text ?? ""),
+    120_000,
+  );
+  ok("/montage gathered two clips, a picture and a text into request 7");
+  s.press(admin, gathered.id, "j:7:begin");
+  const stories = await s.waitFor("the stories of the montage", withButton("j:7:story:1"), 300_000);
+  const sheets = s.sent.filter(
+    (m) => m.chatId === admin.id && m.id > since && m.files.some((file) => file.kind === "photo"),
+  );
+  if (sheets.length === 0) fail("the stories came without the pictures of the numbered shots");
+  const telling = s.asked.find((request) => request.step === "story") ?? fail("no story was asked for");
+  const shots = shotsIn(telling);
+  // Two pictures in the long clip, the short clip, and the photo.
+  if (shots.length !== 4) fail(`the footage was read as ${shots.length} shots, not four`);
+  if (!JSON.stringify(telling.body.messages).includes(MONTAGE_TEXT)) fail("the editor's text was not told");
+  ok(`the footage was read as ${shots.length} shots, and ${stories.buttons[0]?.length} stories were offered`);
+
+  since = newest(s);
+  s.press(admin, stories.id, "j:7:story:1");
+  const cut = await s.waitFor("the preview of the montage", withButton("j:7:ok:"), 600_000);
+  const movingCut = (after: number): Buffer =>
+    s?.sent.filter((m) => m.chatId === admin.id && m.id > after && m.method === "sendVideo").at(-1)?.files[0]
+      ?.bytes ?? fail("the montage reached its preview without a moving preview");
+  const firstCut = await lasts(renderer, movingCut(since));
+  ok(`the first story was put together: a moving preview of ${firstCut.toFixed(1)} s`);
+  // By its place, as the stand-in model holds no conversation here: a reply to the preview.
+  s.answer("recut", () => ({
+    outcome: "story",
+    question: "",
+    designerBrief: "",
+    note: "حذفت المشهد الأول.",
+    story: storyOf(shots.slice(1), "كما جرت"),
+  }));
+  since = newest(s);
+  s.text(admin, SHORTER, { replyTo: cut.id });
+  const changedCut = await s.until(
+    "the preview of the changed montage",
+    (sent) => sent.find((m) => m.id > since && withButton("j:7:ok:")(m)),
+    600_000,
+  );
+  const secondCut = await lasts(renderer, movingCut(since));
+  ok(`"${SHORTER}" was written, and the new preview lasts ${secondCut.toFixed(1)} s`);
+  s.press(admin, changedCut.id, buttonOf(changedCut, "j:7:ok:"));
+  const montage = await s.until(
+    "the final file of the montage",
+    (sent) =>
+      sent
+        .flatMap((m) => m.files)
+        .find((file) => file.kind === "document" && file.name === "relspot-7-p1-1x1.mp4"),
+    600_000,
+  );
+  const montageRead = await probed(renderer, montage.bytes);
+  if (montageRead !== "h264 High yuv420p 1080x1080, aac 48000 Hz 2 ch") {
+    fail(`the final video of the montage is: ${montageRead}`);
+  }
+  const finalCut = await lasts(renderer, montage.bytes);
+  if (Math.abs(finalCut - secondCut) > 0.2) {
+    fail(`the final video lasts ${finalCut} s, and the preview that was approved ${secondCut} s`);
+  }
+  ok(`sent as a document: ${montage.name}, ${montageRead}, ${finalCut.toFixed(1)} s`);
+
   title("What each container can reach");
   const bot = await containerOf("bot");
   const fromBot = await reach(bot, `${standin}/health`);
@@ -756,6 +905,7 @@ async function main(): Promise<void> {
   for (const line of [
     /^ok +designer +\S+, up to \d+ rounds? of correction/m,
     /^ok +team templates +1 saved, laid out in \S+$/m,
+    /^ok +montage +up to 60 files, .* is not heard/m,
   ]) {
     if (!line.test(checked.out)) fail(`the doctor has no line like ${line}:\n${checked.out}`);
   }

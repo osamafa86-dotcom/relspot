@@ -707,6 +707,18 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
       detail: credentials.kind === "account" ? `on: folders are shared with ${detail}` : `on: ${detail}`,
     };
   });
+  await look("montage", () => {
+    const { maxFiles, maxBytes, maxFootageSec, maxSec } = settings.montage;
+    const ears = voiceKey === "" ? aiRoutes(settings).listen?.model : settings.voice.model;
+    const heard =
+      ears === undefined
+        ? "what is said in it is not heard: that needs ELEVENLABS_API_KEY or GEMINI_API_KEY"
+        : `what is said in it is written out by ${ears}`;
+    return {
+      status: "ok",
+      detail: `up to ${plural(maxFiles, "file")}, ${Math.round(maxBytes / 1024 ** 2)} MB and ${Math.round(maxFootageSec / 60)} min of footage, videos up to ${maxSec} s; ${heard}`,
+    };
+  });
   await look("renderer", () => checkRenderer(settings, rendererConfig, opts.fetch));
   await look("team templates", () => checkTeamTemplates(settings));
   const bucket = settings.archive;
