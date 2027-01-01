@@ -53,7 +53,8 @@ export const MOVES: Record<JobState, readonly JobState[]> = {
   delivered: ["preview_queued"],
   failed: ["understanding", "proposed", "preview_queued", "final_queued", "delivering", "cancelled"],
   cancelled: ["preview_queued"],
-  expired: [],
+  // A montage that waited too long for more can still begin with what it has.
+  expired: ["understanding"],
 };
 
 /** The piece of work that failed, so that a retry knows where to start again. */

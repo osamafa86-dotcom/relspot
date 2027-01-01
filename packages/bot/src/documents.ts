@@ -2,7 +2,7 @@ import { inflateRawSync } from "node:zlib";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 /** More than any article. What is larger is not one. */
-const MOST_BYTES = 40_000_000;
+export const MOST_BYTES = 40_000_000;
 
 /** A file whose words the bot can read: plain text, or a Word document. */
 export const isDocument = (name: string, mime = ""): boolean =>

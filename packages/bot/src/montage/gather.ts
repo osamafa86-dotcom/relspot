@@ -100,17 +100,22 @@ export async function takeFromDrive(
     const documents = store.listDocuments(jobId);
     const known = new Set([...media, ...documents].map((file) => file.source?.drive));
     let files = media.length;
+    let words = documents.length;
     let bytes = media.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
     const fits: DriveFile[] = [];
     for (const file of found) {
       if (known.has(file.id)) continue;
-      // A document is words: it takes none of the places of the footage.
+      // A document is words: it takes none of the places of the footage, and there are as many for documents.
       const isMedia = file.kind !== "text";
-      if (isMedia && (files >= limits.maxFiles || bytes + (file.bytes ?? 0) > limits.maxBytes)) {
+      const full = isMedia
+        ? files >= limits.maxFiles || bytes + (file.bytes ?? 0) > limits.maxBytes
+        : words >= limits.maxFiles;
+      if (full) {
         outcome.left += 1;
         continue;
       }
       if (isMedia) files += 1;
+      else words += 1;
       bytes += file.bytes ?? 0;
       fits.push(file);
     }

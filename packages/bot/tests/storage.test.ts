@@ -202,6 +202,19 @@ describe("Storage.admit", () => {
     expect(await h.storage.admit(1)).toEqual({ ok: true });
   });
 
+  it("keeps the floor free of what is made on the way, which can be many times what came in", async () => {
+    const h = await setup();
+    h.disk.freeBytes = 300;
+    expect(await h.storage.admit(0, 250)).toEqual({ ok: true });
+    // The disk is not full: it is this request that does not fit.
+    expect(await h.storage.admit(0, 251)).toEqual({ ok: false, reason: "over_budget" });
+    const old = await h.job(30, "finished");
+    expect(await h.storage.admit(0, 270)).toEqual({ ok: true });
+    expect(h.hasMedia(old)).toBe(false);
+    h.disk.freeBytes = 1000;
+    expect(await h.storage.admit(300, 401)).toMatchObject({ ok: false, reason: "over_budget" });
+  });
+
   it("takes the floor from the setting when there is one", async () => {
     const h = await setup({ minFreeBytes: 100 });
     h.disk.freeBytes = 99;

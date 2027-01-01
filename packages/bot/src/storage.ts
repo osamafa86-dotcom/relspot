@@ -31,6 +31,12 @@ export const systemDisk: DiskProbe = {
 const CLIP_BYTES_PER_SECOND = 2.5 * 1024 * 1024;
 
 /**
+ * What a second of a montage takes in one size while it is put together and after: its scenes
+ * and the whole of them, both nearly without loss, beside the preview and the final.
+ */
+export const CUT_BYTES_PER_SECOND = 10_000_000;
+
+/**
  * What a request is taken to need on the disk before anything of it is there: its inputs
  * twice (the original and its working copy), a byte for each pixel of every final and half
  * a byte for each pixel of every preview, and for a clip 2.5 MB for each of its seconds in
@@ -100,14 +106,18 @@ export class Storage {
    * Whether a new request of this many bytes may come in. Space is freed first when that
    * is enough to let it in; when it would not be, nothing is deleted for it.
    */
-  async admit(bytes: number): Promise<Admission> {
+  async admit(bytes: number, workBytes = 0): Promise<Admission> {
     const { store, disk, dataDir, settings } = this.#deps;
     const { totalBytes, freeBytes } = await disk.disk(dataDir);
     const minFreeBytes = settings.minFreeBytes ?? totalBytes * MIN_FREE_SHARE;
     const budget = (totalBytes * settings.budgetPct) / 100;
-    /** How far the disk is under its floor, and how far the jobs would be over their budget. */
+    /** How far the disk is under its floor, and how far the jobs would be over their budget or under the floor. */
     const short = Math.max(0, minFreeBytes - freeBytes);
-    const over = Math.max(0, store.usedBytes() + bytes - budget);
+    const over = Math.max(
+      0,
+      store.usedBytes() + bytes + workBytes - budget,
+      workBytes > 0 ? minFreeBytes + workBytes - freeBytes : 0,
+    );
     if (short === 0 && over === 0) return { ok: true };
 
     const candidates = this.#freeable().filter((job) => job.bytes > 0);

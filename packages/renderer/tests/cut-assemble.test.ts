@@ -58,6 +58,9 @@ beforeAll(async () => {
       audio: false,
     }),
     scenePicture(3, 1200, 900).then((png) => writeFile(path.join(input, "photo.png"), png)),
+    makeClip(path.join(input, "phone.mov"), {
+      ...{ width: 720, height: 1280, seconds: 2, fps: "30", hdr: true },
+    }),
     makeSound(path.join(input, "talk.wav"), 8, speaking([[2, 6]])),
     makeSound(path.join(input, "music.wav"), 5, "0.25*sin(2*PI*90*t)"),
   ]);
@@ -73,6 +76,7 @@ beforeAll(async () => {
     ],
     ["m4", { id: "m4", kind: "audio", file: path.join(input, "talk.wav"), durationSec: 8 }],
     ["m5", { id: "m5", kind: "audio", file: path.join(input, "music.wav"), durationSec: 5 }],
+    ["m6", await probeVideo(jobDir, { id: "m6", kind: "video", file: "phone.mov" }, limits)],
   ]);
 }, 60_000);
 
@@ -123,6 +127,28 @@ describe("the path of a crop", () => {
 });
 
 describe("assembling a cut", () => {
+  it("puts a telephone's HDR beside ordinary footage in ordinary colours", async () => {
+    expect(sources.get("m6")).toMatchObject({ kind: "video", hdr: true });
+    const made = await assemble({
+      id: "phone",
+      fps,
+      scenes: [scene("a", "m6", 0.2, 1.2), scene("b", "m1", 0.1, 0.9)],
+    });
+    expect(made.video).toMatchObject({ hdr: false, matrix: "bt709" });
+    const facts = await probeOutput(made.video.file);
+    expect(facts.frames).toBe(25 + 20);
+    const phone = await frameAt(made.video.file, 0.5);
+    const [red, grey, blue] = [20, 170, 320].map((x) => phone.mean(x, 400, 20, 20)) as [
+      [number, number, number],
+      [number, number, number],
+      [number, number, number],
+    ];
+    expect(red[0]).toBeGreaterThan(Math.max(red[1], red[2]) + 80);
+    expect(blue[2]).toBeGreaterThan(Math.max(blue[0], blue[1]) + 80);
+    expect(Math.max(...grey) - Math.min(...grey)).toBeLessThan(8);
+    expect(apart(await middle(made.video.file, 1.4), RGB.red)).toBeLessThan(8);
+  });
+
   it("shows each scene's own stretch, for exactly its frames, and reads a scene again only when it changed", async () => {
     const cut: Cut = {
       id: "cut",

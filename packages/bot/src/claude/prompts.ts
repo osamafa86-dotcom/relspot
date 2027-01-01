@@ -363,7 +363,10 @@ function describeTemplate(manifest: TemplateManifest): unknown {
 export const catalogue = (templates: TemplateManifest[]): string =>
   `## The templates\n\n${JSON.stringify(templates.map(describeTemplate), null, 2)}`;
 
-const TAGS = ["editor_text", "editor_answer", "editor_instruction", "editor_message", "style_guide", "notes"];
+const TAGS = [
+  ...["editor_text", "editor_answer", "editor_instruction", "editor_message"],
+  ...["style_guide", "notes", "material"],
+];
 const TAG_LIKE = new RegExp(`<\\s*/?\\s*(?:${TAGS.join("|")})\\s*>`, "gi");
 
 /** Text from outside, between tags it cannot close: whatever it says, it stays content. */

@@ -111,7 +111,11 @@ export type EngineDeps = AppDeps & {
    * Whether the disk has room for a request with inputs of this size, as for a new request.
    * Asked before a job's inputs are fetched from the archive; without it they always are.
    */
-  admit?(inputBytes: number, videoSeconds?: number): Promise<"ok" | "disk_guard" | "over_budget">;
+  admit?(
+    inputBytes: number,
+    videoSeconds?: number,
+    workBytes?: number,
+  ): Promise<"ok" | "disk_guard" | "over_budget">;
 };
 
 /** Where a job's inputs are gathered while they come from the archive: below its temporary files. */
@@ -2960,7 +2964,15 @@ export class JobEngine {
       case "designer":
         return own ? failed : changed;
       case "refused":
-        return failed;
+        if (own || changed.why === undefined) return failed;
+        return {
+          kind: "note",
+          text: M.recutRefused(job.id, {
+            why: changed.why,
+            shots: changed.shots,
+            maxSec: this.#deps.config.montage.maxSec,
+          }),
+        };
       case "draft": {
         const design = this.#design(job, changed.draft);
         if (design === undefined) return failed;

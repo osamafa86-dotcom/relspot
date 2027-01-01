@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   createDrive,
   type DriveError,
+  type DriveFile,
   driveLinks,
   readDriveCredentials,
   withoutDriveLinks,
@@ -211,6 +212,20 @@ describe("fetching a file", () => {
     await expect(google.fetch(file as never, dest, { signal: AbortSignal.abort() })).rejects.toThrow();
     expect(existsSync(dest)).toBe(false);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("does not take in a document larger than any article, whatever its size was said to be", async () => {
+    const { drive: google, server } = await drive([
+      driveFile("t1", "notes.txt", "text/plain", undefined, { content: Buffer.alloc(41_000_000, "a") }),
+    ]);
+    const file = (await google.list(link("t1"))).files[0] as DriveFile;
+    const asked = server.calls.length;
+    expect(await google.text(file)).toBeUndefined();
+    expect(server.calls).toHaveLength(asked);
+    const { bytes: _, ...unsized } = file;
+    expect(await google.text(unsized)).toBeUndefined();
+    // Once: nothing about it changes by asking again.
+    expect(server.calls).toHaveLength(asked + 1);
   });
 
   it("reads a document of Google's as text, and a text file", async () => {

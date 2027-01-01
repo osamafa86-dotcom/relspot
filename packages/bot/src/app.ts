@@ -270,6 +270,7 @@ export function createApp(deps: AppDeps): App {
   async function admit(
     inputBytes: number,
     videoSeconds?: number,
+    workBytes = 0,
   ): Promise<"ok" | "disk_guard" | "over_budget"> {
     const verdict = await storage.admit(
       estimateJobBytes({
@@ -280,6 +281,7 @@ export function createApp(deps: AppDeps): App {
         imageScale: deps.renderer.imageScale,
         ...(videoSeconds === undefined ? {} : { videoSeconds }),
       }),
+      workBytes,
     );
     if (verdict.ok) {
       shortageTold = false;

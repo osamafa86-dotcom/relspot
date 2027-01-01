@@ -198,6 +198,16 @@ describe("what is asked for a montage in words", () => {
     expect(stateOf(t)).toBe("proposed");
   });
 
+  it("begins one that waited too long for more, with what it has", async () => {
+    const t = await gathering();
+    t.store.moveJob(1, "collecting", "expired", { actor: "bot", now: t.clock.now() });
+    expect(request(t).can).toEqual(["go"]);
+    expect(request(t).state).toContain("waited too long");
+    expect(await run(t, { do: "go", jobId: 1 })).toMatchObject({ done: true });
+    await t.app.settled();
+    expect(stateOf(t)).toBe("proposed");
+  });
+
   it("does not begin one that has nothing to show", async () => {
     const t = await makeApp({ env: ONE_SIZE });
     await t.tg.text(t.editor, "/montage");

@@ -221,6 +221,35 @@ describe("/montage", () => {
     expect(t.store.getJob(2)).toMatchObject({ kind: "post", state: "understanding" });
   });
 
+  it("says that it waits no more, and begins with what it has when it is told to", async () => {
+    const t = await setup();
+    await t.tg.text(editor, "/montage");
+    await t.tg.video(editor, { file: clip });
+    await t.tg.photo(editor, { file: photo });
+    await t.quiet(HOUR + 1000);
+    await t.tg.video(editor, { file: clip });
+    await t.settled();
+    const notice = t.sent().find((message) => message.text?.includes("لم يعد المونتاج #1 ينتظر"));
+    expect(notice?.text).toContain("مقطع واحد، صورة واحدة");
+    expect(t.labels(notice as Sent)).toEqual([B.beginMontage]);
+    expect(t.store.getJob(1)?.state).toBe("expired");
+    expect(await t.intake.begin(1, editor.id)).toBe("begun");
+    expect(t.store.getJob(1)?.state).toBe("understanding");
+    expect(t.ready).toEqual([1]);
+    expect(await t.intake.begin(1, editor.id)).toBe("gone");
+  });
+
+  it("is over without a word when nothing came for it", async () => {
+    const t = await setup();
+    await t.tg.text(editor, "/montage");
+    await t.quiet(HOUR + 1000);
+    const before = t.sent().length;
+    await t.tg.video(editor, { file: clip, caption: "خبر" });
+    await t.settled();
+    expect(t.store.getJob(1)?.state).toBe("expired");
+    expect(t.sent()).toHaveLength(before);
+  });
+
   it("is not opened when the disk has no room", async () => {
     const t = await setup();
     t.state.room = "over_budget";
@@ -399,6 +428,56 @@ describe("a link to Google Drive", () => {
     // The words of a clip stay the text of a request.
     await t.tg.video(editor, { file: clip, caption: `خبر ${FOLDER}` });
     expect(t.store.getJob(1)).toMatchObject({ kind: "post", state: "understanding" });
+  });
+
+  it("in the text a request waits for is part of that text when the bot has no key to Drive", async () => {
+    const t = await setup();
+    await t.tg.photo(editor, { file: photo });
+    await t.quiet();
+    await t.tg.text(editor, `افتتاح الميناء، والمصدر ${FOLDER}`);
+    await t.quiet();
+    expect(t.store.getJob(1)).toMatchObject({
+      ...{ kind: "post", state: "understanding" },
+      editorText: `افتتاح الميناء، والمصدر ${FOLDER}`,
+    });
+    expect(t.sent().some((message) => message.text === M.driveOff)).toBe(false);
+  });
+
+  it("is offered to the conversation with its words when the bot has no key to Drive", async () => {
+    const t = await setup();
+    await t.tg.text(editor, `خبر من ${FOLDER}`);
+    expect(t.offered).toEqual([`خبر من ${FOLDER}`]);
+    await t.tg.text(editor, FOLDER);
+    expect(t.offered).toHaveLength(1);
+    expect(t.card().text).toBe(M.driveOff);
+  });
+
+  it("keeps the words for a montage that gathers, and says that the link is not read", async () => {
+    const t = await setup();
+    await t.tg.text(editor, "/montage");
+    await t.tg.video(editor, { file: clip });
+    await t.tg.text(editor, `قصة الميناء ${FOLDER}`);
+    expect(t.sent().some((message) => message.text === M.driveOff)).toBe(true);
+    await t.quiet();
+    expect(t.store.getJob(1)).toMatchObject({ state: "collecting", editorText: "قصة الميناء" });
+  });
+
+  it("gives no more documents than a montage holds files", async () => {
+    const t = await setup({
+      drive: [
+        folder("folder-of-the-day", "اليوم"),
+        ...Array.from({ length: 5 }, (_, i) =>
+          driveFile(`note-${i}`, `${i}.txt`, "text/plain", "folder-of-the-day"),
+        ),
+        driveFile("clip-1", "a.mp4", "video/mp4", "folder-of-the-day"),
+      ],
+      env: { RELSPOT_MONTAGE_MAX_FILES: "3" },
+    });
+    await t.tg.text(editor, FOLDER);
+    await t.settled();
+    expect(t.store.listDocuments(1)).toHaveLength(3);
+    expect(t.store.listMedia(1)).toHaveLength(1);
+    expect(t.card().text).toContain(M.driveLeft(2));
   });
 
   it("that is not shared says with whom to share it, and the text is not lost", async () => {

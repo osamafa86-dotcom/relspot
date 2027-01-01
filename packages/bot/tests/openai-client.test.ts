@@ -171,6 +171,15 @@ describe("a service that speaks OpenAI's form", () => {
     expect(seen[2]?.body.response_format).toEqual({ type: "json_object" });
   });
 
+  it("sends a sound under the name these services know it by", async () => {
+    const { port, seen } = open([answer({ language: "ar", lines: [] })]);
+    await port.listen({ sound: { type: "audio", mime: "audio/mp3", base64: "AAAA" }, durationSec: 3 });
+    expect(seen[0]?.body.messages.at(-1).content[0]).toEqual({
+      type: "input_audio",
+      input_audio: { data: "AAAA", format: "mp3" },
+    });
+  });
+
   it("tells the failures apart", async () => {
     const one = (reply: Scripted) => codeOf(open([reply]).port.understand(input));
     expect(await one(failing(401, "No auth credentials found"))).toBe("auth");

@@ -10,17 +10,18 @@ import type { AppDeps } from "../app.ts";
 import { ClaudeError, type StepResult } from "../claude/client.ts";
 import type { Picture } from "../claude/prompts.ts";
 import { type Draft, keptDraftSchema } from "../claude/schemas.ts";
-import { textOfDocument } from "../documents.ts";
+import { MOST_BYTES, textOfDocument } from "../documents.ts";
 import { DriveError, type DriveFile } from "../drive.ts";
 import { inputName, jobDir } from "../job-files.ts";
 import { M, type MontageStep, type StoriesShown } from "../messages.ts";
 import { Stop } from "../stop.ts";
+import { CUT_BYTES_PER_SECOND } from "../storage.ts";
 import type { DocumentRow, JobMediaRow, JobRow } from "../store/store.ts";
-import type { TelegramFiles } from "../telegram-files.ts";
+import { DownloadError, type TelegramFiles } from "../telegram-files.ts";
 import { hearAll } from "./listen.ts";
 import { addLooks, buildLog, describeLog, type LogShot, markRepeats, type ShotLog, saidIn } from "./log.ts";
 import type { RawStory } from "./schemas.ts";
-import { describeCut, type MadeCut, scenesOf, toCut } from "./story.ts";
+import { type CutFault, describeCut, type MadeCut, scenesOf, toCut } from "./story.ts";
 
 /** What is kept of a montage's material once it was read, and how far the reading came. */
 export interface Footage {
@@ -46,17 +47,29 @@ export type Recut =
   | { kind: "question"; question: string }
   | { kind: "designer"; brief: string }
   | { kind: "unchanged" }
-  | { kind: "refused"; problems: string[] };
+  /** `why`: what of it the editor can do something about. `shots`: how many there are to name. */
+  | { kind: "refused"; problems: string[]; why?: CutFault; shots: number };
 
 export type StageDeps = Pick<
   AppDeps,
   "store" | "renderer" | "claude" | "config" | "clock" | "log" | "drive" | "transcriber"
 > & {
   files: TelegramFiles;
-  admit?(inputBytes: number, videoSeconds?: number): Promise<"ok" | "disk_guard" | "over_budget">;
+  /** `workBytes`: what is made on the way, beside what comes in. */
+  admit?(
+    inputBytes: number,
+    videoSeconds?: number,
+    workBytes?: number,
+  ): Promise<"ok" | "disk_guard" | "over_budget">;
   /** One request to the model: what it used is recorded, and what the admins have to see to they are told. */
   ask<T>(jobId: number, request: () => Promise<StepResult<T>>): Promise<T>;
 };
+
+/** Whether a file that did not come never will: it is left out, and the others make the montage. */
+const isLost = (error: unknown): error is DriveError | DownloadError =>
+  error instanceof DriveError
+    ? error.code === "not_shared" || error.code === "locked"
+    : error instanceof DownloadError && (error.code === "too_big" || error.code === "gone");
 
 /** Files brought in at once, and requests about the shots that run at once. */
 const FETCHES = 3;
@@ -197,7 +210,7 @@ export class MontageStage {
 
   // ----- the files
 
-  /** Brings every file of the job into its input folder. Those of Drive that may not be downloaded are left out. */
+  /** Brings every file of the job into its input folder. Those that will not be handed out are left out. */
   async fetch(
     job: JobRow,
     opts: { signal?: AbortSignal; onStep?(at: MontageStep): void } = {},
@@ -222,8 +235,7 @@ export class MontageStage {
         store.setMediaFile(job.id, row.mediaId, { file, bytes });
       } catch (error) {
         opts.signal?.throwIfAborted();
-        if (!(error instanceof DriveError) || (error.code !== "not_shared" && error.code !== "locked"))
-          throw error;
+        if (!isLost(error)) throw error;
         log.warn("a file of a montage may not be downloaded", { jobId: job.id, mediaId: row.mediaId, error });
         lost.set(row.mediaId, error.code);
       }
@@ -292,13 +304,21 @@ export class MontageStage {
     for (const row of store.listDocuments(job.id)) {
       signal?.throwIfAborted();
       const name = row.fileName ?? "document";
+      // There is no place left for its words, or it is no article: it is not even fetched.
+      if (room === 0 || (row.bytes ?? 0) > MOST_BYTES) {
+        unread.push(name);
+        continue;
+      }
       let text: string | undefined;
       try {
         if (row.source === undefined) {
           const file = path.join(jobDir(config.dataDir, job.id), "work", `document-${row.messageId}`);
-          await this.#bring(row, file, signal);
-          text = textOfDocument(await readFile(file), name, row.mime ?? "");
-          await rm(file, { force: true });
+          try {
+            const bytes = await this.#bring(row, file, signal);
+            if (bytes <= MOST_BYTES) text = textOfDocument(await readFile(file), name, row.mime ?? "");
+          } finally {
+            await rm(file, { force: true });
+          }
         } else text = await this.#drive().text(this.#driveFile(row), signal);
       } catch (error) {
         signal?.throwIfAborted();
@@ -308,7 +328,7 @@ export class MontageStage {
       if (words === "") unread.push(name);
       else {
         if (words.length > room) cut.push(name);
-        if (room > 0) parts.push(`### ${name}\n\n${words.slice(0, room)}`);
+        parts.push(`### ${name}\n\n${words.slice(0, room)}`);
         room = Math.max(0, room - words.length);
       }
     }
@@ -566,6 +586,15 @@ export class MontageStage {
         "understanding",
       );
     }
+    // Asked before anything is offered: a story that cannot be made is not one to choose.
+    const work = Math.max(
+      ...best.map(
+        ({ cut, sizes }) =>
+          (cut === undefined ? 0 : cutSec(cut)) * (sizes.length || config.defaultSizes.length),
+      ),
+    );
+    const room = (await this.#deps.admit?.(0, undefined, Math.ceil(work * CUT_BYTES_PER_SECOND))) ?? "ok";
+    if (room !== "ok") throw new Stop("no_room", room, M.noRoom, true, "understanding");
     // What was wanted, or answered, may stand in the video from here on.
     if (exchange !== undefined) this.#keep(job.id, { ...kept, asked: [...kept.asked, exchange.answer] });
     return { kind: "stories", stories: best };
@@ -622,6 +651,7 @@ export class MontageStage {
       instruction,
     };
     let problems: string[] = [];
+    let why: CutFault | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const answer = await ask(job.id, () =>
         claude.recut(problems.length === 0 ? input : { ...input, problems }, signal),
@@ -630,7 +660,7 @@ export class MontageStage {
       if (answer.outcome === "question") return { kind: "question", question: answer.question };
       if (answer.outcome === "needs_designer") return { kind: "designer", brief: answer.brief };
       const made = toCut(answer.story, kept.log, rules);
-      problems = made.problems;
+      ({ problems, why } = made);
       if (!made.ok) continue;
       // A text may be left out of a scene, and the editor is told. A scene may not: without it
       // the video is not the one that was asked for.
@@ -645,7 +675,10 @@ export class MontageStage {
       return { kind: "draft", draft: changed, note: answer.note, partly: problems.length > 0 };
     }
     log.warn("a changed montage was refused twice", { jobId: job.id, problems });
-    return { kind: "refused", problems };
+    return {
+      ...{ kind: "refused", problems, shots: kept.log.shots.length },
+      ...(why === undefined ? {} : { why }),
+    };
   }
 
   // ----- showing

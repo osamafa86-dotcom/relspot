@@ -506,7 +506,7 @@ describe("media that cannot be used", () => {
     expect(labels(t.card)).toEqual([B.retry]);
     expect(t.store.getJob(1)).toMatchObject({
       state: "failed",
-      failure: { stage: "download", code: "failed" },
+      failure: { stage: "download", code: "gone" },
     });
 
     await t.tg.press(t.editor, t.card, B.retry);

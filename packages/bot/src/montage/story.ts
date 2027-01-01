@@ -33,14 +33,23 @@ export interface CutRules {
  * A cut, and what is wrong with the story it was made from. What is wrong was left out of
  * the cut, so it can be made as it is; a story with nothing to make a cut from has none.
  */
-export type MadeCut =
-  | { ok: true; cut: Cut; draft: Draft; story: RawStory; problems: string[] }
-  | { ok: false; problems: string[] };
+export type MadeCut = { problems: string[]; why?: CutFault | undefined } & (
+  | { ok: true; cut: Cut; draft: Draft; story: RawStory }
+  | { ok: false }
+);
+
+/**
+ * What keeps a story from being the video it asks for, where an editor can put it right: a
+ * shot with a number that is not there, more seconds than a video may last, or nothing to show.
+ */
+export type CutFault = "no_shot" | "too_long" | "nothing_left";
 
 /** The name of the cut in a request's job: no file of the request is called so. */
 export const CUT_ID = "cut";
 
 const LEAST_CUT_SEC = 3;
+/** The points a scene may be followed by. */
+const MOST_FOCUS = 8;
 const PICTURE_SEC = { usual: 3, least: 1, most: 12 };
 /** Where the sound of footage is brought to, and where music lies under it. */
 const SPEECH_LUFS = -18;
@@ -136,7 +145,21 @@ function focusOf(points: readonly Focus[] | undefined, from: number, to: number)
   const x = mean((point) => point.x);
   const y = mean((point) => point.y);
   const held = path.every((point) => Math.abs(point.x - x) < HELD && Math.abs(point.y - y) < HELD);
-  return held ? [{ at: round(from), x, y }] : path;
+  return held ? [{ at: round(from), x, y }] : thinned(path);
+}
+
+/** The same path by as few points as a scene may have: the one the line misses least without goes first. */
+function thinned(path: readonly Focus[]): Focus[] {
+  const points = [...path];
+  while (points.length > MOST_FOCUS) {
+    const missed = points.slice(1, -1).map((point, index) => {
+      const [a, b] = [points[index], points[index + 2]] as [Focus, Focus];
+      const part = b.at > a.at ? (point.at - a.at) / (b.at - a.at) : 0;
+      return Math.hypot(a.x + (b.x - a.x) * part - point.x, a.y + (b.y - a.y) * part - point.y);
+    });
+    points.splice(missed.indexOf(Math.min(...missed)) + 1, 1);
+  }
+  return points;
 }
 
 /** Everything that may be written on the screen: what the team wrote, and what is said. */
@@ -209,6 +232,7 @@ const standIns = (log: ShotLog): MediaItem[] =>
  */
 export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   const problems: string[] = [];
+  let why: CutFault | undefined;
   const files = new Map(log.files.map((file) => [file.id, file]));
   const shots = new Map(log.shots.map((shot) => [shot.no, shot]));
   const manifest = rules.catalog.get(story.templateId);
@@ -223,6 +247,7 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
       problems.push(
         `${where}: there is no shot ${raw.shot}; the shots are numbered 1 to ${log.shots.length}`,
       );
+      why = "no_shot";
       return;
     }
     const file = files.get(shot.mediaId);
@@ -296,7 +321,11 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
     problems.push(`music: ${story.music.file} is not a sound file of the material`);
   }
   if (scenes.length === 0) {
-    return { ok: false, problems: [...problems, "the video has no scene that can be made"] };
+    return {
+      ok: false,
+      problems: [...problems, "the video has no scene that can be made"],
+      why: why ?? "nothing_left",
+    };
   }
   const song = named?.kind === "audio" ? named : undefined;
   const level = story.music.level > 0 ? round(Math.min(1, story.music.level), 100) : 1;
@@ -333,10 +362,15 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
         ...problems,
         `the video lasts ${round(total, 10)} seconds and may last ${rules.maxSec} seconds at most`,
       ],
+      why: "too_long",
     };
   }
   if (total < LEAST_CUT_SEC) {
-    return { ok: false, problems: [...problems, `the video lasts only ${round(total, 10)} seconds`] };
+    return {
+      ok: false,
+      problems: [...problems, `the video lasts only ${round(total, 10)} seconds`],
+      why: why ?? "nothing_left",
+    };
   }
   if (manifest?.sceneTexts !== undefined) {
     const times = new Map(sceneTextTimes(cut, manifest.sceneTexts, total).map((one) => [one.sceneId, one]));
@@ -373,7 +407,7 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   const built = buildJobSpec(draft, standIns(log), rules.catalog, { sizes: rules.defaultSizes });
   if (!built.ok) return { ok: false, problems: [...problems, ...built.problems] };
   const made = storyOf(story, cut, log, fields);
-  return { ok: true, cut, story: made, draft: { ...draft, story: made }, problems };
+  return { ok: true, cut, story: made, draft: { ...draft, story: made }, problems, why };
 }
 
 /** The shot a second of a file is in. */

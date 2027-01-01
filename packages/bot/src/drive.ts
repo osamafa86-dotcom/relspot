@@ -3,7 +3,20 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { isDocument, textOfDocument } from "./documents.ts";
+import { isDocument, MOST_BYTES, textOfDocument } from "./documents.ts";
+
+/** The body of an answer, or nothing when it is longer than that: then the rest is not waited for. */
+async function upTo(response: Response, most: number): Promise<Buffer | undefined> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  // Leaving the loop ends the download.
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.length;
+    if (bytes > most) return undefined;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 
 /** A file or a folder of Drive, as a link names it. */
 export interface DriveLink {
@@ -496,18 +509,15 @@ export function createDrive(opts: {
     },
 
     async text(file, signal) {
+      if ((file.bytes ?? 0) > MOST_BYTES) return undefined;
       remember(file.id, file.resourceKey);
       const id = encodeURIComponent(file.id);
       const written = file.mime.startsWith(GOOGLE);
       const address = written
         ? `files/${id}/export?${new URLSearchParams({ mimeType: "text/plain" })}`
         : `files/${id}?${new URLSearchParams({ alt: "media", supportsAllDrives: "true" })}`;
-      const bytes = await asked(
-        address,
-        [file.id],
-        async (response) => Buffer.from(await response.arrayBuffer()),
-        signal,
-      );
+      const bytes = await asked(address, [file.id], (response) => upTo(response, MOST_BYTES), signal);
+      if (bytes === undefined) return undefined;
       return textOfDocument(bytes, written ? "export.txt" : file.name, written ? "" : file.mime);
     },
 

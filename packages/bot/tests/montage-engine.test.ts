@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { OWN_TEMPLATE_ID } from "@relspot/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Draft } from "../src/claude/schemas.ts";
 import { createDrive, readDriveCredentials } from "../src/drive.ts";
 import { jobDir } from "../src/job-files.ts";
@@ -28,6 +28,8 @@ import {
 import { huda, lastIn, linkedGroup, salem } from "./helpers/group.ts";
 import { clip } from "./helpers/paths.ts";
 
+const until = (met: () => boolean): Promise<void> =>
+  vi.waitFor(() => expect(met()).toBe(true), { timeout: 5000, interval: 5 });
 const scouts = (t: TestApp): string[][] =>
   t.renderer.calls.flatMap((call) => (call.method === "scout" ? [call.media] : []));
 const draftOf = (t: TestApp, jobId = 1): Draft => t.store.getJob(jobId)?.draft as Draft;
@@ -169,7 +171,38 @@ describe("a montage in a private chat", () => {
     expect(t.claude.inputs("recut")).toHaveLength(2);
     expect(t.claude.inputs("recut")[1]?.problems?.join()).toMatch(/second|scene/);
     expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1, draft: before });
-    expect(last(t).text).toBe(M.failed.edit(1));
+    expect(last(t).text).toBe(M.recutRefused(1, { why: "nothing_left" }));
+    expect(last(t).text).toContain("لا يبقي شيئاً");
+  });
+
+  it("says which shots there are when a change names one that is not there", async () => {
+    const t = await previewedMontage();
+    const missing = (input: { current: NonNullable<Draft["story"]> }): RecutOutcome => ({
+      ...{ outcome: "story", note: "" },
+      story: {
+        ...input.current,
+        scenes: input.current.scenes.map((scene, index) => (index === 0 ? { ...scene, shot: 40 } : scene)),
+      },
+    });
+    t.claude.reply("recut", missing, missing);
+    await t.tg.text(t.editor, "ابدأ باللقطة 40", { replyTo: t.preview.id });
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "preview_ready", specRev: 1 });
+    expect(last(t).text).toBe(M.recutRefused(1, { why: "no_shot", shots: 6 }));
+    expect(last(t).text).toContain("من 1 إلى 6");
+  });
+
+  it("says how long a video may be when a change makes it longer", async () => {
+    const t = await previewedMontage({ env: { RELSPOT_MONTAGE_MAX_SECONDS: "20" } });
+    const longer = (input: { current: NonNullable<Draft["story"]> }): RecutOutcome => ({
+      ...{ outcome: "story", note: "" },
+      story: { ...input.current, scenes: [...input.current.scenes, ...input.current.scenes] },
+    });
+    t.claude.reply("recut", longer, longer);
+    await t.tg.text(t.editor, "أطول", { replyTo: t.preview.id });
+    await t.app.settled();
+    expect(last(t).text).toBe(M.recutRefused(1, { why: "too_long", maxSec: 20 }));
+    expect(last(t).text).toContain("0:20");
   });
 
   it("asks back in words when a change can be read two ways, and says when nothing changed", async () => {
@@ -413,6 +446,64 @@ describe("the material of a montage", () => {
     expect(last(t).text).toContain("مقابلة الوزير.mp4");
   });
 
+  it("is taken without a file Telegram will not hand out, and that one is named", async () => {
+    for (const description of [
+      "Bad Request: file is too big",
+      "Bad Request: wrong file_id or the file is temporarily unavailable",
+    ]) {
+      const t = await makeApp();
+      await t.tg.text(t.editor, "/montage");
+      await t.tg.document(t.editor, { file: clip, mime: "video/mp4", name: "مقابلة الوزير.mp4" });
+      await t.tg.video(t.editor, { file: clip });
+      t.clock.advance(t.config.albumWaitMs);
+      await t.app.settled();
+      t.tg.failNext("getFile", { code: 400, description });
+      await t.tg.press(t.editor, last(t), B.beginMontage);
+      await t.app.settled();
+      expect(t.store.getJob(1)?.state).toBe("proposed");
+      expect(last(t).text).toContain("مقابلة الوزير.mp4");
+      expect(scouts(t)).toEqual([["m2"]]);
+    }
+  });
+
+  it("ends the request when Telegram hands out none of it", async () => {
+    const t = await begunMontage({
+      setup: ({ tg }) => {
+        for (let i = 0; i < 2; i++)
+          tg.failNext("getFile", { code: 400, description: "Bad Request: file is too big" });
+      },
+    });
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("failed");
+    expect(last(t).text).toBe(M.nothingToShow(1));
+  });
+
+  it("leaves documents unread that are larger than any article, and names them", async () => {
+    const { readFileSync } = await import("node:fs");
+    const inFolder = "folder-of-the-day";
+    const google = await fakeDrive([
+      folder(inFolder, "اليوم"),
+      driveFile("clip-number-1", "01.mp4", "video/mp4", inFolder, { content: readFileSync(clip) }),
+      driveFile("archive", "أرشيف.txt", "text/plain", inFolder, { content: Buffer.alloc(41_000_000, "a") }),
+      driveFile("notes", "ملاحظات.txt", "text/plain", inFolder, {
+        content: Buffer.from("السوق أُغلق ستة أشهر"),
+      }),
+    ]);
+    const credentials = readDriveCredentials(google.account);
+    if (credentials === undefined) throw new Error("no credentials");
+    const t = await makeApp({
+      drive: createDrive({ credentials, baseUrl: google.url, pause: async () => {} }),
+    });
+    await t.tg.text(t.editor, `افتتاح السوق https://drive.google.com/drive/folders/${inFolder}`);
+    await t.app.settled();
+    t.clock.advance(t.config.albumWaitMs);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("proposed");
+    expect(last(t).text).toContain(M.unreadFiles(["أرشيف.txt"]));
+    expect(t.claude.inputs("story")[0]?.notes).toBe("### ملاحظات.txt\n\nالسوق أُغلق ستة أشهر");
+    expect(google.calls.some((call) => call.path.endsWith("/archive"))).toBe(false);
+  });
+
   it("ends the request when none of it can be read", async () => {
     const t = await begunMontage({
       setup: ({ renderer }) => {
@@ -500,6 +591,29 @@ describe("the material of a montage", () => {
     expect(scouts(t)).toEqual([["m1", "m2"]]);
     expect(t.claude.inputs("story")[0]).toMatchObject({ editorText: "افتتاح السوق" });
     expect(t.claude.inputs("story")[0]?.notes).toContain("السوق أُغلق ستة أشهر");
+  });
+
+  it("offers no story when the disk has no room to put its video together", async () => {
+    const GB = 1024 ** 3;
+    let held: { release(): void } | undefined;
+    const t = await begunMontage({
+      env: { RELSPOT_MIN_FREE_MB: "1024" },
+      setup: ({ claude }) => {
+        held = claude.hold("story");
+      },
+    });
+    await until(() => t.claude.inputs("story").length === 1);
+    // Room for the files themselves, and not for the scenes cut out of them.
+    t.disk.freeBytes = GB + 60 * 1024 ** 2;
+    held?.release();
+    await t.app.settled();
+    expect(t.store.getJob(1)).toMatchObject({ state: "failed", failure: { code: "no_room" } });
+    expect(last(t).text).toBe(M.noRoom);
+    expect(labels(last(t))).toEqual([B.retry]);
+    t.disk.freeBytes = 50 * GB;
+    await t.tg.press(t.editor, last(t), B.retry);
+    await t.app.settled();
+    expect(t.store.getJob(1)?.state).toBe("proposed");
   });
 
   it("is not fetched when the disk has no room for it", async () => {

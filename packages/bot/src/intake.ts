@@ -1,11 +1,11 @@
 import type { Bot, Context } from "grammy";
 import type { Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
-import { type Card, gatheringCard } from "./cards.ts";
+import { type Card, gatheringCard, gatheringOverCard } from "./cards.ts";
 import { isDocument } from "./documents.ts";
 import { driveLinks, withoutDriveLinks } from "./drive.ts";
 import { answered, callsBot, isShared, itself, mayAnswer, withoutCall } from "./groups.ts";
-import { M } from "./messages.ts";
+import { type Gathered, M } from "./messages.ts";
 import {
   canBeApart,
   GATHERING_MS,
@@ -346,7 +346,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     split.delete(job.id);
     const moved = store.moveJob(
       job.id,
-      "collecting",
+      job.state === "expired" ? "expired" : "collecting",
       "understanding",
       { actor: `user:${by}`, now: clock.now() },
       { pending: null },
@@ -505,7 +505,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   /**
    * Ends the wait of a job whose text is overdue, or of a montage nobody has added to for
-   * long. Nothing is said: the editor has moved on.
+   * long. Nothing is said of a job without its text: the editor has moved on. What a montage
+   * has gathered may be an hour's work: that it waits no more is said, with the button that
+   * begins it as it is.
    */
   function expired(job: JobRow): boolean {
     const byButton = gatheringNotes(job)?.kind === "button";
@@ -513,12 +515,24 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const limit =
       job.kind === "montage" ? Math.max(GATHERING_MS, config.pendingTextMs) : config.pendingTextMs;
     if (clock.now() - job.updatedAt <= limit) return false;
-    store.moveJob(job.id, "collecting", "expired", {
+    const moved = store.moveJob(job.id, "collecting", "expired", {
       actor: "bot",
-      note: "no text in time",
+      note: job.kind === "montage" ? "nothing more came in time" : "no text in time",
       now: clock.now(),
     });
+    const has = gathered(store, job);
+    if (moved && job.kind === "montage" && hasFootage(has)) deps.track(sayOver(job, has));
     return true;
+  }
+
+  async function sayOver(job: JobRow, has: Gathered): Promise<void> {
+    const { text, buttons } = gatheringOverCard(has);
+    try {
+      const sent = await bot.api.sendMessage(job.chatId, text, { ...addressOf(job), reply_markup: buttons });
+      store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
+    } catch (error) {
+      deps.log.warn("nobody could be told that a montage waits no more", { jobId: job.id, error });
+    }
   }
 
   /** The person's job that still gathers, unless its text is overdue: then it expires. */
@@ -625,9 +639,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     if (job.kind !== "montage" && (clips < 2 || gatheringNotes(job)?.apart === true)) {
       return media.length < MAX_MEDIA ? undefined : { text: M.tooMany(MAX_MEDIA), noRoom: false };
     }
-    // A document is words, and takes none of the places of the footage.
-    if (file.kind === "text") return undefined;
     const { maxFiles, maxBytes } = config.montage;
+    // A document is words, and takes none of the places of the footage.
+    if (file.kind === "text") {
+      const full = store.listDocuments(job.id).length >= maxFiles;
+      return full ? { text: M.montageFull(maxFiles), noRoom: false } : undefined;
+    }
     if (media.length >= maxFiles) return { text: M.montageFull(maxFiles), noRoom: false };
     const bytes = media.reduce((sum, { bytes: own }) => sum + (own ?? 0), file.bytes ?? 0);
     if (bytes > maxBytes) return { text: M.montageHeavy(Math.round(maxBytes / MB)), noRoom: false };
@@ -801,7 +818,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     if (await giveText(where, text, raw.length, repliedRequest(msg))) return;
     // Someone the bot waits for, who did not speak to it: most likely they spoke to the others.
     if (isGroup(msg.chat.id) && !callsBot(msg, itself(ctx), config.groupNames)) return;
-    await answerIn(ctx, M.sendMedia);
+    const unread = deps.drive === undefined && driveLinks(text).length > 0;
+    await answerIn(ctx, unread ? M.driveOff : M.sendMedia);
   }
 
   /**
@@ -830,6 +848,11 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
         return false;
     }
     if (deps.drive === undefined) {
+      const words = withoutDriveLinks(text);
+      const gathers = (named === undefined ? own : store.getJob(named))?.kind === "montage";
+      // In the words of a story a link is a part of them: they go where every text goes.
+      if (words !== "" && !gathers) return false;
+      if (words !== "") await giveText(where, words, rawLength, named);
       await answerIn(ctx, M.driveOff);
       return true;
     }
@@ -882,7 +905,7 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   async function begin(jobId: number, by: number): Promise<"begun" | "empty" | "gone"> {
     const job = store.getJob(jobId);
-    if (job?.state !== "collecting" || job.kind !== "montage") return "gone";
+    if (job?.kind !== "montage" || (job.state !== "collecting" && job.state !== "expired")) return "gone";
     if (reading.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId)) {
       store.patchJob(jobId, { pending: { kind: "begun" } }, clock.now());
       return "begun";

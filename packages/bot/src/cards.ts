@@ -45,6 +45,12 @@ export function gatheringCard(g: Gathered, opts: { apart?: boolean; notes?: stri
   return { text: [...(opts.notes ?? []), M.gathering(g)].join("\n\n"), buttons };
 }
 
+/** A montage that waits no more, with the button that begins it with what it has. */
+export const gatheringOverCard = (g: Gathered): Required<Card> => ({
+  text: M.gatheringOver(g),
+  buttons: new InlineKeyboard().text(B.beginMontage, `j:${g.jobId}:begin`),
+});
+
 /** The proposal: what the design will say and look like, before anything is rendered. */
 export function proposalCard(jobId: number, draft: Draft, spec: JobSpec, manifest: TemplateManifest): Card {
   return {

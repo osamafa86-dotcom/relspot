@@ -120,6 +120,42 @@ describe("a story becomes a cut", () => {
     expect(cutIssues(made.cut, log.files)).toEqual([]);
   });
 
+  it("follows what moves through a long scene by the few points that matter most", () => {
+    const at = (sec: number): { x: number; y: number } => ({
+      // Still, then across, then back half the way: with a tremble all along.
+      x: sec < 10 ? 0.2 : sec < 20 ? 0.2 + (sec - 10) * 0.06 : 0.8 - (sec - 20) * 0.03,
+      y: 0.5 + (sec % 4 === 0 ? 0.01 : 0),
+    });
+    const long = logOf([clip("m1", [0, 40])]);
+    (long.shots[0] as (typeof long.shots)[0]).focus = Array.from({ length: 20 }, (_, i) => ({
+      at: i * 2,
+      ...at(i * 2),
+    }));
+    const made = toCut(rawStory([rawScene(1, 0, 36)]), long, rules);
+    if (!made.ok) throw new Error(made.problems.join());
+    const path = made.cut.scenes[0]?.focus ?? [];
+    expect(path.length).toBeGreaterThan(3);
+    expect(path.length).toBeLessThanOrEqual(8);
+    expect(cutIssues(made.cut, long.files)).toEqual([]);
+    for (const sec of [0, 9, 14, 20, 28, 34]) {
+      const b = path.findIndex((point) => point.at >= sec);
+      const [from, to] = [path[Math.max(0, b - 1)], path[b]] as [(typeof path)[0], (typeof path)[0]];
+      const part = to.at > from.at ? (sec - from.at) / (to.at - from.at) : 1;
+      expect(from.x + (to.x - from.x) * part).toBeCloseTo(at(sec).x, 1);
+    }
+  });
+
+  it("says by what a story fails", () => {
+    const why = (story: RawStory, over: Partial<CutRules> = {}) =>
+      toCut(story, log, { ...rules, ...over }).why;
+    expect(why(rawStory(twenty))).toBeUndefined();
+    expect(why(rawStory([...twenty, rawScene(99, 0, 3)]))).toBe("no_shot");
+    expect(why(rawStory([rawScene(99, 0, 3)]))).toBe("no_shot");
+    expect(why(rawStory([]))).toBe("nothing_left");
+    expect(why(rawStory([rawScene(6, 0, 0.6)]))).toBeUndefined();
+    expect(why(rawStory(twenty), { maxSec: 10 })).toBe("too_long");
+  });
+
   it("takes the shake out of a shaking shot", () => {
     const shaking = {
       ...log,

@@ -51,7 +51,8 @@ describe("job states", () => {
   });
 
   it("lets a job start over only where that makes sense", () => {
-    expect(MOVES.expired).toEqual([]);
+    // A montage that waited too long for more begins with what it has, when it is told to.
+    expect(MOVES.expired).toEqual(["understanding"]);
     expect(MOVES.delivered).toEqual(["preview_queued"]);
     expect(MOVES.cancelled).toEqual(["preview_queued"]);
     expect(MOVES.delivering).not.toContain("cancelled");

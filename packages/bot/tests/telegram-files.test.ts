@@ -84,7 +84,9 @@ describe("downloading from the cloud Bot API", () => {
       apiRoot: tg.apiRoot,
       fetch: tg.fetch,
     });
-    expect((await failure(files.fetch("no-such-file", dest))).code).toBe("failed");
+    expect((await failure(files.fetch("no-such-file", dest))).code).toBe("gone");
+    tg.failNext("getFile", { code: 500, description: "Internal Server Error" });
+    expect((await failure(files.fetch("any", dest))).code).toBe("failed");
     tg.failNext("getFile", { code: 400, description: "Bad Request: file is too big" });
     expect((await failure(files.fetch("any", dest))).code).toBe("too_big");
   });

@@ -1,6 +1,7 @@
 import type { AiPreset } from "./ai/routes.ts";
 import type { AiStep } from "./ai/steps.ts";
 import type { JobState } from "./job-states.ts";
+import type { CutFault } from "./montage/story.ts";
 
 /**
  * Everything an editor or an admin reads, in one place. The button labels are fixed by the
@@ -127,6 +128,15 @@ const nameList = (names: string[], most = 5): string =>
     ...(names.length > most ? [`و${names.length - most} غيرها`] : []),
   ].join("، ");
 
+/** What a montage has, kind by kind. */
+const whatCame = (g: Gathered): string[] => [
+  ...(g.clips > 0 ? [count(g.clips, CLIPS)] : []),
+  ...(g.pictures > 0 ? [count(g.pictures, PICTURES)] : []),
+  ...(g.sounds > 0 ? [count(g.sounds, SOUNDS)] : []),
+  ...(g.documents > 0 ? [count(g.documents, DOCUMENTS)] : []),
+  ...(g.text ? ["النص"] : []),
+];
+
 /** What has come for a montage so far. */
 export interface Gathered {
   jobId: number;
@@ -249,13 +259,7 @@ export const M = {
 
   // ----- gathering a montage
   gathering: (g: Gathered): string => {
-    const came = [
-      ...(g.clips > 0 ? [count(g.clips, CLIPS)] : []),
-      ...(g.pictures > 0 ? [count(g.pictures, PICTURES)] : []),
-      ...(g.sounds > 0 ? [count(g.sounds, SOUNDS)] : []),
-      ...(g.documents > 0 ? [count(g.documents, DOCUMENTS)] : []),
-      ...(g.text ? ["النص"] : []),
-    ];
+    const came = whatCame(g);
     const answer = g.inGroup === true ? " ردًّا على هذه الرسالة" : "";
     const shown = g.clips + g.pictures > 0;
     const next =
@@ -268,6 +272,9 @@ export const M = {
             : `بقيت المادة المصورة: أرسل${answer} مقطعاً أو صورة على الأقل.`;
     return [`مونتاج #${g.jobId}${came.length === 0 ? "" : ` · وصل: ${came.join("، ")}`}`, next].join("\n");
   },
+  /** Something else came long after the last of it: a montage does not wait for ever. */
+  gatheringOver: (g: Gathered): string =>
+    `لم يعد المونتاج #${g.jobId} ينتظر مواد: مرّ وقت طويل على آخر ما وصله. وصل: ${whatCame(g).join("، ")}. ليبدأ بها اضغط «${B.beginMontage}»، وما ترسله الآن طلب جديد.`,
   readingDrive: (jobId: number): string => `مونتاج #${jobId} · أقرأ رابط Google Drive…`,
   montageEmpty: "أرسل مقطعاً أو صورة أولاً.",
   montageFull: (max: number): string => `يتسع المونتاج الواحد لـ ${max} ملفاً، فلم يُضف هذا الملف.`,
@@ -381,6 +388,18 @@ export const M = {
   documentsCut: (names: string[]): string => `قرأت أول النص فقط من: ${nameList(names)}.`,
   /** To a look asked for while there is no video to give it to. */
   chooseStoryFirst: (jobId: number): string => `اختر قصة للمونتاج #${jobId} أولاً، ثم نغيّر شكلها.`,
+  /** A change that cannot be made, twice over, for a reason the editor can do something about. */
+  recutRefused: (
+    jobId: number,
+    { why, shots = 0, maxSec = 0 }: { why: CutFault; shots?: number; maxSec?: number },
+  ): string =>
+    `المونتاج #${jobId}: ${
+      {
+        no_shot: `التعديل يحتاج لقطة غير موجودة. اللقطات مرقّمة على الصور من 1 إلى ${shots}: اكتب رقم اللقطة التي تريدها.`,
+        too_long: `الفيديو بهذا التعديل أطول من ${playerTime(maxSec)}، وهو أقصى طول له. اطلب معه حذف مشهد أو تقصيره.`,
+        nothing_left: "التعديل لا يبقي شيئاً يُعرض: يلزم مشهد واحد على الأقل من ثلاث ثوانٍ.",
+      }[why]
+    } الفيديو باقٍ كما هو.`,
   /** Above a preview: part of a change had no ground in the material, or no room. */
   recutPartly: "تركت جزءاً من المطلوب: نص لا يسنده شيء في المادة، أو لا يتسع له وقت المشهد.",
   /** The video a montage makes does not fit in one file. */

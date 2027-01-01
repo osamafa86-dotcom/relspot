@@ -409,7 +409,8 @@ async function carryOut(
         if (job.state === "understanding") {
           return yes(`Nothing had to be done for this: montage #${job.id} has begun. ${stands(job.id)}`);
         }
-        switch (job.state === "collecting" ? await ops.begin(job.id, turn.by) : "gone") {
+        const gathers = job.state === "collecting" || job.state === "expired";
+        switch (gathers ? await ops.begin(job.id, turn.by) : "gone") {
           case "begun":
             return yes(
               `Montage #${job.id} begins. Its footage is read first, which takes minutes; the bot then posts its stories for the person to choose from.`,

@@ -10,10 +10,11 @@ import { type Api, GrammyError } from "grammy";
 /**
  * too_big: Telegram does not hand the file out, or sent more than it announced.
  * outside: the path Telegram gave leads out of where its files live.
+ * gone: Telegram knows no such file any more, or will not hand it out.
  * failed: anything else; a retry may work.
  */
 export class DownloadError extends Error {
-  code: "too_big" | "outside" | "failed";
+  code: "too_big" | "gone" | "outside" | "failed";
   constructor(code: DownloadError["code"], message: string) {
     super(message);
     this.name = "DownloadError";
@@ -137,9 +138,10 @@ export function createTelegramFiles(opts: {
       try {
         file = await opts.api.getFile(fileId);
       } catch (error) {
-        const tooBig = error instanceof GrammyError && /too big/i.test(error.description);
+        const refused = error instanceof GrammyError && error.error_code === 400;
+        const tooBig = refused && /too big/i.test(error.description);
         throw new DownloadError(
-          tooBig ? "too_big" : "failed",
+          tooBig ? "too_big" : refused ? "gone" : "failed",
           `Telegram did not hand out the file: ${reason(error)}`,
         );
       }

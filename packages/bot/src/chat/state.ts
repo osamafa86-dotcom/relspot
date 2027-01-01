@@ -131,6 +131,7 @@ const MONTAGE_PHRASES: Partial<Record<JobState, string>> = {
   preview_queued: "a montage waiting in the queue for its video to be put together",
   previewing: "a montage whose video is being put together for its preview",
   preview_ready: "a montage whose video is shown as a preview: it waits for the person",
+  expired: "a montage that waited too long for more and takes nothing more: it can begin with what it has",
 };
 
 /** Where a job stands, in the words the model is told it in. */
@@ -148,6 +149,8 @@ function doableMontage(store: AppDeps["store"], job: JobRow, view: MontageView):
   switch (job.state) {
     case "collecting":
       return [...(hasFootage(gathered(store, job)) ? (["go"] as const) : []), ...apart, "cancel"];
+    case "expired":
+      return hasFootage(gathered(store, job)) ? ["go"] : [];
     case "understanding":
       return [...apart, "cancel"];
     case "asking":
