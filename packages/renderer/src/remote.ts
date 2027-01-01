@@ -1,4 +1,5 @@
 import { JobCancelledError, JobError, type JobResult, type RenderProgress } from "./job-runner.ts";
+import type { KitReading } from "./kit.ts";
 import type { Inspection, RendererService, ScoutProgress, TemplateInfo } from "./port.ts";
 import type { Scouting } from "./scout/scout.ts";
 import type { Sheet } from "./scout/sheets.ts";
@@ -176,6 +177,8 @@ export async function connectRenderer(opts: {
       ),
     sheets: async (jobDir, cells, name) =>
       (await call<{ sheets: Sheet[] }>("/v1/sheets", { jobDir, cells, name })).sheets,
+    kit: async (jobDir, files) =>
+      (await call<{ readings: KitReading[] }>("/v1/kit", { jobDir, files })).readings,
     render: (jobDir, quality, { maxFileBytes, ...options } = {}) =>
       stream<JobResult, RenderProgress>(
         "/v1/render",

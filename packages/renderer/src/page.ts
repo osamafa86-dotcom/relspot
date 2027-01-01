@@ -143,6 +143,8 @@ export async function openTemplatePage(
     template: LoadedTemplate;
     brand: Brand;
     brandDir: string;
+    /** The folder of the job's own brand, when it has one: its files are found beside the built-in's. */
+    ownBrandDir?: string | undefined;
     sharedDir: string;
     data: PageData;
     /** Media id to the absolute path of its prepared file. */
@@ -169,6 +171,7 @@ export async function openTemplatePage(
         ...(template.builtin ? {} : { headers: UNTRUSTED_PAGE_HEADERS }),
       },
       { prefix: "/shared/", dir: opts.sharedDir },
+      ...(opts.ownBrandDir === undefined ? [] : [{ prefix: "/brand/own/", dir: opts.ownBrandDir }]),
       {
         prefix: "/brand/",
         dir: opts.brandDir,

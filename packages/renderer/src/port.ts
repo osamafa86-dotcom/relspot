@@ -10,6 +10,7 @@ import {
   type RenderProgress,
   renderJob,
 } from "./job-runner.ts";
+import { type KitFile, type KitReading, readKit } from "./kit.ts";
 import { mapLimited } from "./limited.ts";
 import { inspectImage, MediaError, type MediaErrorCode } from "./media.ts";
 import { writePreview } from "./previews.ts";
@@ -93,6 +94,12 @@ export interface RendererPort {
   scout(jobDir: string, media: MediaItem[], opts?: ScoutOptions): Promise<Scouting[]>;
   /** Lays pictures out on numbered sheets, `work/scout/<name>-1.jpg` and on. */
   sheets(jobDir: string, cells: SheetCell[], name: string): Promise<Sheet[]>;
+  /**
+   * Reads the logos, sample pictures and font files someone sent for an identity, from the
+   * folder's input. In the order given; a file that cannot be read is an answer among the
+   * others. What it writes lies in the folder's `work/kit/`.
+   */
+  kit(jobDir: string, files: KitFile[]): Promise<KitReading[]>;
   /** Renders the folder's job.json into output/<quality>/. Rejects with JobCancelledError once `signal` is aborted. */
   render(jobDir: string, quality: Quality, opts?: RenderOptions): Promise<JobResult>;
   /** Finals are this multiple of the base size. */
@@ -272,6 +279,7 @@ export async function createLocalRenderer(
       });
     },
     sheets: (jobDir, cells, name) => drawSheets(deps, jobDir, cells, name),
+    kit: (jobDir, files) => readKit(deps, jobDir, files),
     render: (jobDir, quality, options = {}) => renderJob(deps, jobDir, { quality, ...options }),
     close: () => deps.pool.close(),
   };

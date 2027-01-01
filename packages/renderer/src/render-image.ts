@@ -32,7 +32,10 @@ import type { Turns } from "./turns.ts";
 export interface RenderDeps {
   pool: BrowserPool;
   catalog: Map<string, LoadedTemplate>;
+  /** The brand the pages are drawn in: the built-in one, or the job's own over it. */
   brand: Brand;
+  /** The folder the job's own brand lies in, when it has one. */
+  ownBrandDir?: string;
   config: RendererConfig;
   /** Clips take turns: each uses the whole machine. */
   clipTurns: Turns;
@@ -221,6 +224,7 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
       template,
       brand: deps.brand,
       brandDir: deps.config.brandDir,
+      ownBrandDir: deps.ownBrandDir,
       sharedDir: deps.config.sharedDir,
       data,
       mediaFiles,

@@ -58,7 +58,7 @@ body {
   inset-inline-start: var(--edge);
   top: var(--logo-top);
   z-index: 1;
-  width: var(--logo-width);
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
   height: auto;
 }
 

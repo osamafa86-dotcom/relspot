@@ -31,6 +31,7 @@ export async function rendererService(
     inspect: async () => [],
     scout: async () => [],
     sheets: async () => [],
+    kit: async () => [],
     render: async () => {
       throw new Error("this service draws nothing");
     },

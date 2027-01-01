@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { MediaItem } from "@relspot/core";
 import { QUALITIES, type Quality } from "./job-runner.ts";
+import type { KitFile } from "./kit.ts";
 import type { RendererService } from "./port.ts";
 import type { SheetCell } from "./scout/sheets.ts";
 
@@ -181,6 +182,23 @@ export async function startRendererServer(opts: {
     json(res, 200, { sheets: await service.sheets(jobDir, cells, name) });
   }
 
+  async function kit(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req);
+    const jobDir = await jobFolder(body.jobDir);
+    if (!Array.isArray(body.files)) throw new BadRequest("files must be a list");
+    for (const file of body.files as Partial<KitFile>[]) {
+      if (typeof file?.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(file.id)) {
+        throw new BadRequest("each file must have a short lowercase id");
+      }
+      if (file.kind !== "picture" && file.kind !== "font") {
+        throw new BadRequest("a file's kind must be picture or font");
+      }
+      if (typeof file.file !== "string") throw new BadRequest("each file must be named");
+      await insideJob(jobDir, path.join("input", file.file));
+    }
+    json(res, 200, { readings: await service.kit(jobDir, body.files as KitFile[]) });
+  }
+
   async function inspect(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readBody(req);
     const jobDir = await jobFolder(body.jobDir);
@@ -218,6 +236,7 @@ export async function startRendererServer(opts: {
     if (route === "POST /v1/inspect") return inspect(req, res);
     if (route === "POST /v1/scout") return scout(req, res);
     if (route === "POST /v1/sheets") return sheets(req, res);
+    if (route === "POST /v1/kit") return kit(req, res);
     if (route === "POST /v1/render") return render(req, res);
     json(res, 404, { error: { name: "NotFound", message: `the renderer has no ${route}` } });
   }

@@ -28,6 +28,8 @@ import {
 } from "@relspot/renderer";
 import type {
   Inspection,
+  KitFile,
+  KitReading,
   RendererPort,
   RenderOptions,
   TemplateInfo,
@@ -107,7 +109,14 @@ export class FakeRenderer implements RendererPort {
   readonly brandDir = path.join(repoRoot, "brand");
   readonly calls: RendererCall[] = [];
   /** Every render asked for, with the job description it was given. */
-  readonly renders: { jobDir: string; quality: Quality; spec: JobSpec; maxFileBytes?: number }[] = [];
+  readonly renders: {
+    jobDir: string;
+    quality: Quality;
+    spec: JobSpec;
+    /** The brand.json of the job's own brand, when its folder held one. */
+    brand?: Record<string, unknown>;
+    maxFileBytes?: number;
+  }[] = [];
   closed = false;
 
   #templates = repositoryTemplates();
@@ -380,14 +389,69 @@ export class FakeRenderer implements RendererPort {
     return sheets;
   }
 
+  #kit = new Map<string, Partial<KitReading>>();
+
+  /** What is found in the file of this name besides, or instead of, what is found in every other. */
+  kitOf(file: string, found: Partial<KitReading>): void {
+    this.#kit.set(file, found);
+  }
+
+  /** Every file of an identity it was given to read. */
+  readonly kitAsked: KitFile[] = [];
+
+  /** As the real one reads them: a see-through logo of one blue, and a typeface with every letter. */
+  async kit(jobDir: string, files: KitFile[]): Promise<KitReading[]> {
+    await mkdir(path.join(jobDir, "work", "kit"), { recursive: true });
+    const readings: KitReading[] = [];
+    for (const { id, kind, file } of files) {
+      this.kitAsked.push({ id, kind, file });
+      if (!existsSync(path.join(jobDir, "input", file))) throw new Error(`no ${file} in ${jobDir}/input`);
+      const over = this.#kit.get(file) ?? {};
+      if (kind === "font") {
+        const font = { family: path.parse(file).name, latin: true, turkish: true, arabic: true };
+        readings.push({ id, ok: true, kind, ...font, ...over } as KitReading);
+        continue;
+      }
+      const written: Record<string, string> = {};
+      for (const name of ["look.jpg", "logo.png", "white.png", "black.png"]) {
+        const to = `work/kit/${id}-${name}`;
+        // Each of its own bytes: what was kept can be told from what was not.
+        await writeFile(
+          path.join(jobDir, to),
+          Buffer.concat([readFileSync(tiny), Buffer.from(`${file} ${name}`)]),
+        );
+        written[name] = to;
+      }
+      readings.push({
+        id,
+        ok: true,
+        kind,
+        width: 1200,
+        height: 600,
+        transparent: true,
+        tone: "mixed",
+        plain: true,
+        colors: [{ hex: "#0057B8", share: 1 }],
+        snapshot: written["look.jpg"],
+        logo: written["logo.png"],
+        white: written["white.png"],
+        black: written["black.png"],
+        ...over,
+      } as KitReading);
+    }
+    return readings;
+  }
+
   async render(jobDir: string, quality: Quality, opts: RenderOptions = {}): Promise<JobResult> {
     if (opts.signal?.aborted) throw new JobCancelledError();
     const spec = parseJobSpec(JSON.parse(await readFile(path.join(jobDir, "job.json"), "utf8")));
     this.calls.push({ method: "render", jobDir, quality });
+    const brand = path.join(jobDir, "brand", "brand.json");
     this.renders.push({
       jobDir,
       quality,
       spec,
+      ...(existsSync(brand) ? { brand: JSON.parse(readFileSync(brand, "utf8")) } : {}),
       ...(opts.maxFileBytes === undefined ? {} : { maxFileBytes: opts.maxFileBytes }),
     });
 

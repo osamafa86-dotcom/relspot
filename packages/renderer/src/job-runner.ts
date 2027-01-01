@@ -13,7 +13,7 @@ import {
   type SizeId,
   validatePiece,
 } from "@relspot/core";
-import { loadBrand } from "./brand.ts";
+import { type Brand, BrandError, loadBrand, loadJobBrand } from "./brand.ts";
 import { BrowserPool } from "./browser.ts";
 import { JobCancelledError } from "./cancel.ts";
 import type { RendererConfig } from "./config.ts";
@@ -74,6 +74,7 @@ export type JobFailureCode =
   | "invalid_piece"
   | "unknown_template"
   | "invalid_template"
+  | "invalid_brand"
   | "unsupported_media_kind"
   | "media_error"
   | "overflow"
@@ -147,6 +148,31 @@ async function ownTemplate(
     return await loadTemplate(dir, false, deps.config.templateLimits);
   } catch (error) {
     if (error instanceof TemplateError) return new OwnTemplateError(error.problem.message);
+    throw error;
+  }
+}
+
+/** The name of the folder a job's own brand lies in. */
+const OWN_BRAND = "brand";
+
+/**
+ * The brand in the job's own folder over the built-in one, when it has one. One that cannot be
+ * used is an error for every piece: nothing is drawn in an identity that is not the request's.
+ */
+async function ownBrand(
+  jobDir: string,
+  base: Brand,
+): Promise<{ brand: Brand; ownBrandDir: string } | BrandError | undefined> {
+  const dir = path.join(jobDir, OWN_BRAND);
+  try {
+    await stat(dir);
+  } catch {
+    return undefined;
+  }
+  try {
+    return { brand: await loadJobBrand(dir, base), ownBrandDir: dir };
+  } catch (error) {
+    if (error instanceof BrandError) return error;
     throw error;
   }
 }
@@ -229,6 +255,9 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
   if (error instanceof TemplatePageError) return { code: "template_error", message };
   if (error instanceof UnknownTemplateError) return { code: "unknown_template", message };
   if (error instanceof OwnTemplateError) return { code: "invalid_template", message };
+  if (error instanceof BrandError) {
+    return { code: "invalid_brand", message: `the request's own brand cannot be used: ${message}` };
+  }
   return { code: "internal", message };
 }
 
@@ -242,7 +271,8 @@ function describeFailure(error: unknown): Pick<JobFailure, "code" | "message" | 
  * rendered one after another.
  *
  * A job folder may hold a template of its own, in `custom/`: the job's pieces that name
- * the id "custom" are drawn with it, and no other job sees it.
+ * the id "custom" are drawn with it, and no other job sees it. In the same way it may hold a
+ * brand of its own, in `brand/`: what that says holds over the built-in brand.
  *
  * A preview takes its place in the browser pool ahead of finals. `onProgress` hears of each
  * finished file, and of how far a clip has come. Once `signal` is aborted no further file is
@@ -273,7 +303,8 @@ export async function renderJob(
   // The catalogue as it is now, with the job's own template: a reload does not reach this render.
   const catalog = new Map(deps.catalog);
   if (own !== undefined && !(own instanceof Error)) catalog.set(OWN_TEMPLATE_ID, own);
-  deps = { ...deps, catalog };
+  const branded = await ownBrand(jobDir, deps.brand);
+  deps = { ...deps, catalog, ...(branded instanceof Error ? {} : branded) };
   const mediaById = new Map(spec.media.map((item) => [item.id, item]));
   const cuts = new Map((spec.cuts ?? []).map((cut) => [cut.id, cut]));
   /** The clips a piece places: a file, or a cut, which is a clip once it is put together. */
@@ -394,6 +425,7 @@ export async function renderJob(
       return { outputs: [], failures: [{ pieceId: piece.id, ...failure }] };
     };
     try {
+      if (branded instanceof Error) return failed(describeFailure(branded));
       if (piece.templateId === OWN_TEMPLATE_ID && own instanceof Error) return failed(describeFailure(own));
       const template = deps.catalog.get(piece.templateId);
       if (!template) return failed(describeFailure(new UnknownTemplateError(piece.templateId)));

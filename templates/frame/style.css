@@ -47,7 +47,7 @@ body {
 
 .logo {
   flex: none;
-  width: var(--logo-width);
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
   height: auto;
 }
 

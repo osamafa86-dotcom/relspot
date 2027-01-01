@@ -90,7 +90,7 @@ html[data-size="16x9"][dir="rtl"] .photo > img:not(.rs-blur) {
 
 .logo {
   display: block;
-  width: var(--logo-width);
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
   height: auto;
   /* Keeps the white mark readable on a bright sky without drawing a shape behind it. */
   --near: drop-shadow(0 0 26px color-mix(in srgb, var(--shade) 55%, transparent))

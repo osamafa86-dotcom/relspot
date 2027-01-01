@@ -5,7 +5,9 @@ export {
   type FontFace,
   type FontFamily,
   type FontRole,
+  type JobBrand,
   loadBrand,
+  loadJobBrand,
 } from "./brand.ts";
 export { BrowserPool, launchChromium } from "./browser.ts";
 export { captureOverlay, type OverlayFrames } from "./capture.ts";
@@ -31,6 +33,7 @@ export {
   type RenderProgress,
   renderJob,
 } from "./job-runner.ts";
+export type { KitColor, KitFile, KitReading } from "./kit.ts";
 export { limitsFrom, machineLimits } from "./machine.ts";
 export {
   HEIF_TOOLS,

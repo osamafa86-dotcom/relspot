@@ -93,6 +93,8 @@ function fakeService(over: Partial<RendererService> = {}) {
     sheets: async (_jobDir, cells, name) => [
       { file: `work/scout/${name}-1.jpg`, labels: cells.map((cell) => cell.label) },
     ],
+    kit: async (_jobDir, files) =>
+      files.map((file) => ({ id: file.id, ok: false as const, message: `"${file.file}" is damaged` })),
     render: async (jobDir, quality, opts) => {
       renders.push({ jobDir, quality });
       opts?.onProgress?.({ done: 1, total: 2 });
@@ -377,6 +379,22 @@ describe("a renderer service", () => {
       );
     }
     await expect(remote.sheets(jobDir, [cell], "../x")).rejects.toThrow(/name must be/);
+  });
+
+  it("reads the files of an identity from the folder's input, and no others", async () => {
+    const { dataDir, jobDir } = await dataFolder();
+    await writeFile(path.join(jobDir, "input", "logo.png"), "picture");
+    await writeFile(path.join(jobDir, "job.json"), "{}");
+    const server = await serve(fakeService().service, dataDir);
+    const remote = await connectRenderer({ url: server.url, version: "1.0.0" });
+    const logo = { id: "logo", kind: "picture", file: "logo.png" } as const;
+    expect(await remote.kit(jobDir, [logo])).toEqual([
+      { id: "logo", ok: false, message: '"logo.png" is damaged' },
+    ]);
+    for (const file of ["../../../other.png", "none.png"]) {
+      await expect(remote.kit(jobDir, [{ ...logo, file }])).rejects.toThrow(/not a file of the job/);
+    }
+    await expect(remote.kit(jobDir, [{ ...logo, id: "../x" }])).rejects.toThrow(/short lowercase id/);
   });
 
   it("rejects with RendererUnreachableError when nothing listens", async () => {

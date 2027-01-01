@@ -98,6 +98,7 @@ export async function captureStillOverlay(
         template,
         brand: deps.brand,
         brandDir: deps.config.brandDir,
+        ownBrandDir: deps.ownBrandDir,
         sharedDir: deps.config.sharedDir,
         data,
         mediaFiles: Object.fromEntries(
@@ -191,6 +192,7 @@ export async function captureOverlay(
       template,
       brand: deps.brand,
       brandDir: deps.config.brandDir,
+      ownBrandDir: deps.ownBrandDir,
       sharedDir: deps.config.sharedDir,
       data,
       mediaFiles,

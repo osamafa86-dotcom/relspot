@@ -3,6 +3,8 @@
 export {
   createLocalRenderer,
   type Inspection,
+  type KitFile,
+  type KitReading,
   type RendererPort,
   type RendererService,
   type RenderOptions,

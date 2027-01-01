@@ -141,12 +141,14 @@ async function folderDigest(dir: string): Promise<string> {
 
 /**
  * Everything a clip's file follows from, in one string: the piece, the footage and pictures,
- * the design's own files, and how it is drawn and encoded. The brand and the shared runtime
- * are read once by a process, as its code is, and are the same for all it writes.
+ * the design's own files, the job's own brand, and how it is drawn and encoded. The built-in
+ * brand and the shared runtime are read once by a process, as its code is, and are the same
+ * for all it writes.
  */
 async function madeFrom(
   input: VideoRequest & { maxFileBytes?: number },
   how: { encode: EncodeSettings; maxFps: number; scale: number },
+  brandDir: string | undefined,
 ): Promise<string> {
   const identity = async (item: CutSource): Promise<unknown> => {
     if (item.kind === "video" && item.from !== undefined) {
@@ -163,7 +165,11 @@ async function madeFrom(
   };
   const media = await Promise.all(input.media.map(identity));
   const { piece, size, template, maxFileBytes } = input;
-  return JSON.stringify([piece, size, media, await folderDigest(template.dir), how, maxFileBytes ?? null]);
+  const design = [
+    await folderDigest(template.dir),
+    brandDir === undefined ? null : await folderDigest(brandDir),
+  ];
+  return JSON.stringify([piece, size, media, design, how, maxFileBytes ?? null]);
 }
 
 /**
@@ -222,7 +228,8 @@ export async function renderVideo(
     ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
   };
   const maxFps = final ? settings.maxFps : settings.previewMaxFps;
-  const from = (scale: number): Promise<string> => madeFrom(input, { encode, maxFps, scale });
+  const from = (scale: number): Promise<string> =>
+    madeFrom(input, { encode, maxFps, scale }, deps.ownBrandDir);
   /** The final at this scale, when it is the preview that was made. */
   const previewed = async (scale: number): Promise<RenderedClip | undefined> => {
     if (!final) return undefined;

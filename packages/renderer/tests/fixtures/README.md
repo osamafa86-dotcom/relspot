@@ -20,6 +20,8 @@ Both were encoded once, in an `ubuntu:26.04` container with `libheif-examples` a
   heif-enc -q 95 sideways.jpg -o sideways.heic
   ```
 
+- `fonts/blocks.ttf`: a typeface made for the tests with fontTools. Every Latin letter and
+  digit is a full block, and it has no Arabic: what it draws cannot be mistaken for another's.
 - `two.heic`: one file that holds two pictures, the 512×512 quarters first and the sideways
   picture second. libheif's tool writes one numbered file for each.
 

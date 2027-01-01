@@ -161,6 +161,7 @@ describe("a reload over HTTP", () => {
       inspect: async () => [],
       scout: async () => [],
       sheets: async () => [],
+      kit: async () => [],
       render: async () => ({ ok: true, quality: "preview", outputs: [], failures: [] }),
       close: async () => {},
     };
