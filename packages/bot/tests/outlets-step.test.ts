@@ -58,7 +58,7 @@ describe("which outlets a text is for", () => {
       log: quiet,
       ask: async (input) => {
         asked.push(input.text);
-        if (answer === null) throw new ClaudeError("unavailable", "down");
+        if (answer === null) throw new ClaudeError("unavailable", "down", []);
         return { outlets: answer };
       },
     });
