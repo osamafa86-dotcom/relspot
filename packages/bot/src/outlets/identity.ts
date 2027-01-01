@@ -14,6 +14,8 @@ export interface Identity {
   profile: OutletProfile;
   /** The outlet's name where people have to be told it: while there are several. */
   shownName: string | undefined;
+  /** There are several outlets: a request can be taken to another. */
+  several: boolean;
   sizes: SizeId[];
   networks: Platform[];
   /** The longest a video may be: the shorter of the outlet's limit and the settings'. */
@@ -33,10 +35,12 @@ export function identityOf(
     job.outletId === null ? undefined : store.outlet(job.outletId, job.outletVersion ?? undefined);
   const profile = outlet?.profile ?? plainProfile("-");
   const limits = [profile.maxVideoSec, config.montage.maxSec].filter((sec) => sec != null);
+  const several = store.outlets().length > 1;
   return {
     outlet,
     profile,
-    shownName: outlet !== undefined && store.outlets().length > 1 ? profile.name : undefined,
+    shownName: several ? outlet?.profile.name : undefined,
+    several,
     sizes: profile.sizes.length > 0 ? profile.sizes : config.defaultSizes,
     networks:
       profile.networks.length > 0 ? profile.networks.flatMap((id) => PLATFORMS[id] ?? []) : config.platforms,

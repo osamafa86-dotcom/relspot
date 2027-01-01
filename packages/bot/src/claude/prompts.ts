@@ -35,6 +35,8 @@ export interface UnderstandInput {
   pinnedTemplateId?: string;
   /** The one question and its answer. No further question is allowed. */
   exchange?: { question: string; answer: string };
+  /** What the editor wrote when they were asked which outlet it is for, where they said more than its name. */
+  aside?: string;
   /** What the outlet the work is for holds to, in words. */
   outlet?: string;
   /** What was wrong with the previous draft. */
@@ -424,6 +426,14 @@ export const refused = (problems: string[] | undefined, what: string): string[] 
       ]
     : [];
 
+/** Words that came with the answer to the program's own question, and are not to be lost. */
+export const asideOf = (aside: string | undefined): string[] =>
+  aside === undefined
+    ? []
+    : [
+        `The program asked the editor which outlet this is for, which is settled. Their answer says more than that: follow what it asks of the work, as you would in their text.\n${sealed("editor_answer", aside)}`,
+      ];
+
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** The first step: from the editor's pictures or clips and text to a draft. */
@@ -439,6 +449,7 @@ export function understandRequest(input: UnderstandInput): StepRequest {
           `You asked the editor: ${JSON.stringify(input.exchange.question)}\nThe editor answered:\n${sealed("editor_answer", input.exchange.answer)}\nNo further question may be asked: return a proposal.`,
         ]
       : []),
+    ...asideOf(input.aside),
     ...outletRules(input.outlet),
     ...refused(input.problems, "your previous draft"),
     sealed("editor_text", input.editorText),

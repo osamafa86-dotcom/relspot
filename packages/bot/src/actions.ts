@@ -130,6 +130,19 @@ export function registerJobActions(
       case "tpl":
         done = await engine.showTemplates(jobId);
         break;
+      case "outlets":
+        done = await engine.showOutlets(jobId);
+        break;
+      case "for": {
+        const ids = arg === "all" ? store.outlets().map((outlet) => outlet.id) : [Number(arg)];
+        const outcome = await engine.chooseOutlets(jobId, ids, by);
+        if (outcome === "gone") {
+          await ctx.answerCallbackQuery({ text: M.outletGone });
+          return;
+        }
+        done = outcome === "done";
+        break;
+      }
       case "back":
         done = await engine.showProposal(jobId);
         break;
@@ -177,7 +190,10 @@ export function registerJobActions(
 }
 
 /** The buttons that wait while their request is being designed. [إلغاء] and [إيقاف التصميم] do not. */
-const WAITS_FOR_DESIGN = new Set(["go", "edit", "ok", "tpl", "back", "set", "style", "story", "stories"]);
+const WAITS_FOR_DESIGN = new Set([
+  ...["go", "edit", "ok", "tpl", "back", "set", "style", "story", "stories"],
+  ...["outlets", "for"],
+]);
 
 /** What a text is answered with when its job cannot take it now. */
 const TURNED_AWAY: Partial<Record<Said, (jobId: number) => string>> = {

@@ -1,6 +1,7 @@
 import type { SceneTextRules, SizeId, TemplateManifest } from "@relspot/core";
 import {
   type AudioBlock,
+  asideOf,
   catalogue,
   image,
   outletRules,
@@ -44,6 +45,8 @@ export interface StoryInput extends StoryRules {
   templates: TemplateManifest[];
   /** The one question and its answer. No further question is allowed. */
   exchange?: { question: string; answer: string };
+  /** What the editor wrote when they were asked which outlet it is for, where they said more than its name. */
+  aside?: string;
   problems?: string[];
 }
 
@@ -224,6 +227,7 @@ export const storyRequest = (input: StoryInput): StepRequest => ({
               `You asked the editor: ${JSON.stringify(input.exchange.question)}\nThe editor answered:\n${sealed("editor_answer", input.exchange.answer)}\nNo further question may be asked: return stories.`,
             ]
           : []),
+        ...asideOf(input.aside),
         ...refused(input.problems, "your previous stories"),
         ...material(input),
       ].join("\n\n"),

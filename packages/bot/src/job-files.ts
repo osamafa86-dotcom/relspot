@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { JobSpec } from "@relspot/core";
 
@@ -114,6 +114,27 @@ export async function writeJobSpec(dir: string, spec: JobSpec): Promise<void> {
   } catch (error) {
     await rm(temp, { force: true });
     throw error;
+  }
+}
+
+/**
+ * Gives one job's folder files of another's, without taking disk for them where the disk can
+ * hold one file under two names. Each name is relative to both folders. False for a file that
+ * is not there to be given.
+ */
+export async function shareFile(from: string, to: string, name: string): Promise<boolean> {
+  const source = path.join(from, name);
+  const target = path.join(to, name);
+  await mkdir(path.dirname(target), { recursive: true });
+  try {
+    await link(source, target);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "EEXIST") return true;
+    if (code === "ENOENT") return false;
+    await copyFile(source, target);
+    return true;
   }
 }
 

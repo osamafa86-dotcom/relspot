@@ -21,10 +21,14 @@ import type {
   RecutOutcome,
   StoryOutcome,
 } from "../../src/montage/schemas.ts";
+import { outletsNamedIn } from "../../src/outlets/names.ts";
+import type { OutletsInput } from "../../src/outlets/prompts.ts";
+import type { OutletsMeant } from "../../src/outlets/schemas.ts";
 import type { StepUsage } from "../../src/store/store.ts";
 
 type Texts = { platform: string; text: string }[];
 interface Steps {
+  outlets: { input: OutletsInput; output: OutletsMeant };
   understand: { input: UnderstandInput; output: Draft };
   edit: { input: EditInput; output: EditOutcome };
   texts: { input: TextsInput; output: Texts };
@@ -78,7 +82,8 @@ export const plainScene = (shot: number, fromSec: number, toSec: number): RawSce
 });
 
 export const usageEntry = (step: FakeStep): StepUsage => ({
-  step,
+  // Whom a request is for is asked as a part of understanding it.
+  step: step === "outlets" ? "understand" : step,
   model: "claude-opus-5-6",
   servedModel: "claude-opus-5-6",
   inputTokens: 100,
@@ -100,6 +105,7 @@ export class FakeClaude implements ClaudePort {
   /** The signal each designer request came with, call by call. */
   readonly designSignals: (AbortSignal | undefined)[] = [];
   #script: { [S in FakeStep]: Answer<S>[] } = {
+    outlets: [],
     understand: [],
     edit: [],
     texts: [],
@@ -195,6 +201,11 @@ export class FakeClaude implements ClaudePort {
         placements: [],
       };
     });
+  }
+
+  /** Every outlet the text names is meant, unless a test says otherwise. */
+  outletsMeant(input: OutletsInput): Promise<StepResult<OutletsMeant>> {
+    return this.#answer("outlets", input, () => ({ outlets: outletsNamedIn(input.text, input.outlets) }));
   }
 
   edit(input: EditInput): Promise<StepResult<EditOutcome>> {

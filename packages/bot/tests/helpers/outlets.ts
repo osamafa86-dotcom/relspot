@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { type OutletProfile, plainProfile } from "../../src/outlets/profile.ts";
 import type { OutletRow, Store } from "../../src/store/store.ts";
+import { tiny } from "./paths.ts";
 
 /** An outlet made up for the tests: a page with a logo, two colours and a name in two spellings. */
 export const northProfile = (over: Partial<OutletProfile> = {}): OutletProfile => ({
@@ -33,6 +35,16 @@ export function onlyNorth(
   return north;
 }
 
+/** The two made-up outlets as the pages there are, with pictures for logos. */
+export function northAndSouth(
+  store: Store,
+  over: { north?: Partial<OutletProfile>; south?: Partial<OutletProfile> } = {},
+): { north: OutletRow; south: OutletRow } {
+  const logo = readFileSync(tiny);
+  const north = onlyNorth(store, over.north, { "logo.png": logo, "logo-on-dark.png": logo });
+  return { north, south: addSouth(store, over.south) };
+}
+
 /** A second one, with nothing of the first's. */
 export const addSouth = (store: Store, over: Partial<OutletProfile> = {}): OutletRow =>
   store.addOutlet(
@@ -44,7 +56,7 @@ export const addSouth = (store: Store, over: Partial<OutletProfile> = {}): Outle
         logo: { file: "logo.png", fileOnDark: "logo.png" },
         ...over,
       },
-      files: { "logo.png": Buffer.from("the south's logo") },
+      files: { "logo.png": readFileSync(tiny) },
       by: 1001,
     },
     2000,

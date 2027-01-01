@@ -559,6 +559,48 @@ export class Store {
     return this.getJob(create()) as JobRow;
   }
 
+  /**
+   * A request like this one, for the same person and place: its text, its kind and its files,
+   * which are not fetched yet. Of Telegram's messages each brings one file to one request, so
+   * these stand under numbers of their own, as files of a link do. It is `collecting`: whoever
+   * asked for it sends it on.
+   */
+  copyRequest(id: number, now: number): JobRow {
+    return this.#db
+      .transaction((): JobRow => {
+        const from = this.getJob(id);
+        if (from === undefined) throw new Error(`there is no job ${id}`);
+        const { ownerId, chatId, threadId, replyTo, kind, editorText } = from;
+        const copy = this.createJob({ ownerId, chatId, threadId, replyTo, kind, now });
+        this.patchJob(copy.id, { editorText }, now);
+        const files = [
+          ...this.listMedia(id),
+          ...this.listDocuments(id).map((row) => ({
+            ...row,
+            kind: "text" as const,
+            sentAsFile: true,
+            width: null,
+            height: null,
+          })),
+        ].sort((a, b) => a.messageId - b.messageId);
+        let messageId = this.#lastUnsent(chatId);
+        for (const file of files) {
+          messageId += 1;
+          this.addMedia({ ...file, jobId: copy.id, chatId, messageId, file: null });
+        }
+        return this.getJob(copy.id) as JobRow;
+      })
+      .immediate();
+  }
+
+  /** The highest number below zero a file of this chat has: no message of Telegram brought those. */
+  #lastUnsent(chatId: number): number {
+    const { last } = this.#db
+      .prepare("SELECT MAX(message_id) AS last FROM job_media WHERE chat_id = ? AND message_id < 0")
+      .get(chatId) as Row;
+    return (last as number | null) ?? -1_000_000_000_000;
+  }
+
   getJob(id: number): JobRow | undefined {
     const row = this.#db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Row | undefined;
     return row === undefined ? undefined : toJob(row);
@@ -933,10 +975,7 @@ export class Store {
         const known = new Set(
           [...this.listMedia(jobId), ...this.listDocuments(jobId)].map((m) => m.source?.drive),
         );
-        const last = this.#db
-          .prepare("SELECT MAX(message_id) AS last FROM job_media WHERE chat_id = ? AND message_id < 0")
-          .get(chatId) as Row;
-        let messageId = (last.last as number | null) ?? -1_000_000_000_000;
+        let messageId = this.#lastUnsent(chatId);
         let added = 0;
         for (const file of files) {
           if (known.has(file.source.drive)) continue;

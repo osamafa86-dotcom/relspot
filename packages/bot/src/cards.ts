@@ -3,6 +3,7 @@ import { InlineKeyboard } from "grammy";
 import type { Draft } from "./claude/schemas.ts";
 import { shownFields } from "./draft.ts";
 import { B, type Design, type Gathered, M, type StoriesShown } from "./messages.ts";
+import type { OutletRow } from "./store/store.ts";
 
 /** What a message of the bot shows: its text, and the buttons under it when it has any. */
 export interface Card {
@@ -17,9 +18,11 @@ export const clipIds = (spec: Pick<JobSpec, "media" | "cuts">): Set<string> =>
     ...(spec.cuts ?? []).map((cut) => cut.id),
   ]);
 
-/** `outlet`: the page it is for, where there are several. */
 interface About {
+  /** The page it is for, where there are several. */
   outlet?: string | undefined;
+  /** There are several, so it can be taken to another. */
+  several?: boolean;
 }
 
 const design = (
@@ -71,14 +74,15 @@ export function proposalCard(
   manifest: TemplateManifest,
   about: About = {},
 ): Card {
+  const buttons = new InlineKeyboard()
+    .text(B.go, `j:${jobId}:go`)
+    .text(B.otherTemplate, `j:${jobId}:tpl`)
+    .row()
+    .text(B.newStyle, `j:${jobId}:style`);
+  if (about.several === true) buttons.text(B.outlet, `j:${jobId}:outlets`).row();
   return {
     text: M.proposal(design(jobId, draft, spec, manifest, about)),
-    buttons: new InlineKeyboard()
-      .text(B.go, `j:${jobId}:go`)
-      .text(B.otherTemplate, `j:${jobId}:tpl`)
-      .row()
-      .text(B.newStyle, `j:${jobId}:style`)
-      .text(B.cancel, `j:${jobId}:cancel`),
+    buttons: buttons.text(B.cancel, `j:${jobId}:cancel`),
   };
 }
 
@@ -138,13 +142,14 @@ export function readingCard(jobId: number, text: string, apart: boolean): Card {
 }
 
 /** The stories of a montage to choose from: what stands in the place of a proposal. */
-export function storiesCard(shown: StoriesShown, apart: boolean): Card {
+export function storiesCard(shown: StoriesShown, apart: boolean, several = false): Card {
   const { jobId } = shown;
   const buttons = new InlineKeyboard();
   shown.stories.forEach((_, index) => {
     buttons.text(B.story(index + 1), `j:${jobId}:story:${index + 1}`);
   });
   buttons.row();
+  if (several) buttons.text(B.outlet, `j:${jobId}:outlets`);
   if (apart) buttons.text(B.apart, `j:${jobId}:apart`);
   return { text: M.stories(shown), buttons: buttons.text(B.cancel, `j:${jobId}:cancel`) };
 }
@@ -159,6 +164,32 @@ export function templateMenu(jobId: number, templates: TemplateManifest[]): Card
   buttons.row().text(B.back, `j:${jobId}:back`);
   return { text: M.chooseTemplate(jobId), buttons };
 }
+
+/** One button for each page, two to a row, and one for all of them. The one it is for is marked. */
+function outletButtons(
+  jobId: number,
+  outlets: readonly OutletRow[],
+  current?: number | null,
+): InlineKeyboard {
+  const buttons = new InlineKeyboard();
+  outlets.forEach(({ id, profile: { name } }, index) => {
+    buttons.text(id === current ? `✓ ${name}` : name, `j:${jobId}:for:${id}`);
+    if (index % 2 === 1) buttons.row();
+  });
+  return buttons.row().text(B.allOutlets, `j:${jobId}:for:all`);
+}
+
+/** The question which page a request is for. A reply with its name answers it as well. */
+export const whichOutletCard = (jobId: number, outlets: readonly OutletRow[], inGroup = false): Card => ({
+  text: M.whichOutlet(jobId, inGroup),
+  buttons: outletButtons(jobId, outlets).text(B.cancel, `j:${jobId}:cancel`),
+});
+
+/** The pages a request can be taken to, and a way back. */
+export const outletMenu = (jobId: number, outlets: readonly OutletRow[], current: number | null): Card => ({
+  text: M.chooseOutlet(jobId),
+  buttons: outletButtons(jobId, outlets, current).text(B.back, `j:${jobId}:back`),
+});
 
 /** `inGroup`: whoever is there can answer it, by a reply. */
 export function questionCard(jobId: number, question: string, inGroup = false): Card {
@@ -203,13 +234,18 @@ export function styleQuestion(jobId: number): Card {
 }
 
 /** The buttons under a preview. [اعتماد] names the revision it approves. `stories`: it has others to offer. */
-export function previewButtons(jobId: number, rev: number, opts: { stories?: boolean } = {}): InlineKeyboard {
+export function previewButtons(
+  jobId: number,
+  rev: number,
+  opts: { stories?: boolean; several?: boolean } = {},
+): InlineKeyboard {
   const buttons = new InlineKeyboard()
     .text(B.approve, `j:${jobId}:ok:${rev}`)
     .text(B.edit, `j:${jobId}:edit`)
     .row();
   if (opts.stories === true) buttons.text(B.otherStory, `j:${jobId}:stories`).row();
-  return buttons.text(B.otherTemplate, `j:${jobId}:tpl`).text(B.newStyle, `j:${jobId}:style`);
+  buttons.text(B.otherTemplate, `j:${jobId}:tpl`).text(B.newStyle, `j:${jobId}:style`);
+  return opts.several === true ? buttons.row().text(B.outlet, `j:${jobId}:outlets`) : buttons;
 }
 
 /** The card with a line of news above it. */

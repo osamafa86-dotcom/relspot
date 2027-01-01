@@ -210,6 +210,24 @@ export class MontageStage {
     if (kept?.chosen !== undefined) this.#keep(jobId, { ...kept, chosen: undefined });
   }
 
+  /**
+   * Gives another job with the same files what is known of this one's: its log, its stories and
+   * which of them was chosen. `give` hands a file over, and says whether it was there. Nothing
+   * is given of material that is not read to the end.
+   */
+  async share(from: number, to: number, give: (name: string) => Promise<boolean>): Promise<void> {
+    const { store, clock } = this.#deps;
+    const kept = this.footage(from);
+    if (kept?.read !== "seen") return;
+    // The pictures the chat is shown of the shots; without them it is spared them.
+    let shown = kept.shown;
+    for (const shot of kept.log.shots) {
+      const [frame] = shot.frames;
+      if (!shown && frame !== undefined && !(await give(frame.file))) shown = true;
+    }
+    store.setFootage(to, { log: { ...kept, shown }, stories: this.stories(from) }, clock.now());
+  }
+
   /** The video is made from this story. */
   chose(jobId: number, no: number): void {
     const kept = this.footage(jobId);
@@ -547,6 +565,8 @@ export class MontageStage {
       templates: TemplateManifest[];
       pinnedTemplateId?: string;
       exchange?: { question: string; answer: string };
+      /** What was said beside the name of its outlet. */
+      aside?: string;
       words?: string;
       signal?: AbortSignal;
     },
@@ -567,7 +587,7 @@ export class MontageStage {
       catalog,
       ...limit,
       language: profile.language,
-      editorText: this.#written(job, kept, [exchange?.answer]),
+      editorText: this.#written(job, kept, [exchange?.answer, opts.aside]),
     };
     const input = {
       ...limit,
@@ -578,6 +598,7 @@ export class MontageStage {
       notes: kept.log.notes,
       templates,
       ...(exchange === undefined ? {} : { exchange }),
+      ...(opts.aside === undefined ? {} : { aside: opts.aside }),
     };
     let best: Draft[] = [];
     let problems: string[] = [];

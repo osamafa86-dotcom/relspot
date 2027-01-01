@@ -31,6 +31,7 @@ import {
   deliveredCard,
   designingCard,
   failureCard,
+  outletMenu,
   proposalCard,
   questionCard,
   readingCard,
@@ -39,6 +40,7 @@ import {
   styleQuestion,
   summaryCard,
   templateMenu,
+  whichOutletCard,
   withNote,
 } from "./cards.ts";
 import { ClaudeError, type ClaudeErrorCode, type StepResult } from "./claude/client.ts";
@@ -83,7 +85,7 @@ import {
 import { buildJobSpec, completeDraft, misfit, shownFields } from "./draft.ts";
 import { DriveError } from "./drive.ts";
 import { ANONYMOUS_ADMIN, memberName } from "./groups.ts";
-import { folderBytes, inputName, jobDir, removeJobMedia, writeJobSpec } from "./job-files.ts";
+import { folderBytes, inputName, jobDir, removeJobMedia, shareFile, writeJobSpec } from "./job-files.ts";
 import { FINISHED, JOB_STATES, type JobState, MOVES, QUEUED, type Stage } from "./job-states.ts";
 import { B, M, type MontageStep } from "./messages.ts";
 import { canBeApart } from "./montage/gather.ts";
@@ -92,10 +94,11 @@ import { CUT_ID } from "./montage/story.ts";
 import { draftProblems, type OutletNotice, roomFor, textProblems, withEnd } from "./outlets/checks.ts";
 import { type Identity, identityOf } from "./outlets/identity.ts";
 import { layOutBrand } from "./outlets/kit.ts";
+import { outletCalled, outletsAnswered, whichOutlets } from "./outlets/which.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
 import { Stop } from "./stop.ts";
-import type { JobFailure, JobMediaRow, JobRow, StepUsage } from "./store/store.ts";
+import type { JobFailure, JobMediaRow, JobRow, OutletRow, StepUsage } from "./store/store.ts";
 import {
   checkTemplateName,
   cleanTemplateName,
@@ -171,6 +174,10 @@ interface Notes {
   designNote?: string;
   /** What else the next preview is sent with, as the editor reads it. */
   remarks?: string[];
+  /** The job waits for its editor to say which outlet it is for. */
+  askedOutlet?: true;
+  /** More outlets it is for: each gets a request of its own once its material is there. */
+  alsoFor?: number[];
 }
 
 interface Designed {
@@ -191,6 +198,8 @@ type Outcome =
   | ({ kind: "proposal" } & Designed)
   | { kind: "stories"; stories: Draft[] }
   | { kind: "question"; question: string }
+  /** Nobody can tell which outlet it is for: the editor is asked. */
+  | { kind: "which" }
   | Failed;
 
 /**
@@ -286,9 +295,15 @@ const MB = 1024 * 1024;
 const TELL_AGAIN_MS = 6 * 3_600_000;
 /** The key under which a round records that it said a clip was held under Telegram's limit. */
 const LIMITED_NOTE = "note:limited";
+/** How the log of a job calls the choice of a template by its editor. */
+const ANOTHER_TEMPLATE = "another template";
 /** And of the word that its posts have words the outlet never uses. */
 const BANNED_NOTE = "note:banned";
 /** While a job is here, its design can still be changed in words. */
+/** Here a request can be taken to another outlet. */
+const RETARGETABLE: JobState[] = ["asking", "proposed", "preview_ready"];
+/** Here it is settled what it is: another outlet gets a request of its own beside it. */
+const SETTLED: JobState[] = ["final_queued", "rendering_final", "delivering", "delivered"];
 const EDITABLE: JobState[] = ["proposed", "preview_queued", "previewing", "preview_ready"];
 
 /** What is remembered of a job that was left unfinished. */
@@ -346,6 +361,9 @@ const UNFINISHED = JOB_STATES.filter((state) => state !== "collecting" && !FINIS
 /** Only the engine writes these notes, so they are read back as they were written. */
 const notesOf = (job: JobRow): Notes =>
   job.pending !== null && typeof job.pending === "object" ? (job.pending as Notes) : {};
+
+/** The language of a tag, without its country or script. */
+const primary = (tag: string): string => tag.split("-")[0]?.toLowerCase() ?? "";
 
 /** Telegram no longer has the message, or no longer lets it change: the card goes into a new one. */
 const gone = (error: unknown): boolean =>
@@ -580,7 +598,10 @@ export class JobEngine {
   /** What a conversation is told of a job. */
   view(job: JobRow): JobView {
     const design = this.#design(job);
-    const { question } = notesOf(job);
+    const {
+      askedOutlet,
+      question = askedOutlet === true ? M.whichOutlet(job.id, isGroup(job.chatId)) : undefined,
+    } = notesOf(job);
     const clips = design === undefined ? new Set<string>() : clipIds(design.spec);
     const pieces = design?.spec.pieces ?? [];
     return {
@@ -726,10 +747,14 @@ export class JobEngine {
 
   /** The answer to the one question, from the editor or, in a group, from whoever gave it. False when the job was not waiting for one. */
   async answer(jobId: number, text: string, by?: number): Promise<boolean> {
-    const { store, clock, api, log } = this.#deps;
+    const { store, clock } = this.#deps;
     const job = store.getJob(jobId);
     if (job?.state !== "asking") return false;
-    const { question, pinnedTemplateId } = notesOf(job);
+    const { question, pinnedTemplateId, askedOutlet } = notesOf(job);
+    if (askedOutlet === true) {
+      this.#outletAnswered(job, text, by ?? job.ownerId);
+      return true;
+    }
     const moved = store.moveJob(
       jobId,
       "asking",
@@ -742,16 +767,278 @@ export class JobEngine {
       { pending: pinnedTemplateId === undefined ? null : { pinnedTemplateId } },
     );
     if (!moved) return false;
-    store.clearAwaiting(jobId);
-    // The question keeps its words and loses its button; the work is acknowledged below the answer.
+    await this.#goOn(job);
+    return true;
+  }
+
+  /** The job's question was answered: it keeps its words and loses its buttons, and the work is acknowledged below the answer. */
+  async #goOn(job: JobRow): Promise<void> {
+    const { store, clock, api, log } = this.#deps;
+    store.clearAwaiting(job.id);
     if (job.receiptMessageId !== null) {
       await api
         .editMessageReplyMarkup(job.chatId, job.receiptMessageId)
-        .catch((error: unknown) => log.warn("a question's button could not be removed", { jobId, error }));
-      store.patchJob(jobId, { receiptMessageId: null }, clock.now());
+        .catch((error: unknown) =>
+          log.warn("a question's button could not be removed", { jobId: job.id, error }),
+        );
+      store.patchJob(job.id, { receiptMessageId: null }, clock.now());
     }
-    await this.accept(jobId);
+    await this.accept(job.id);
+  }
+
+  // ----- which outlet a request is for
+
+  /**
+   * What a person answered to «which outlet?». A bare name is taken at once; of other words
+   * the model says whom they name, and what else they say goes with the request.
+   */
+  #outletAnswered(job: JobRow, text: string, by: number): void {
+    const { store, claude, log, track } = this.#deps;
+    const outlets = store.outlets();
+    const called = outletCalled(text, outlets);
+    track(
+      this.exclusive(job.id, async () => {
+        const meant =
+          called === undefined
+            ? await outletsAnswered(text, {
+                outlets,
+                ask: (input) => this.#ask(job.id, () => claude.outletsMeant(input)),
+                log,
+              })
+            : [called];
+        // A button may have answered it in the meantime.
+        if (store.getJob(job.id)?.state !== "asking") return;
+        if (meant.length === 0) {
+          const names = outlets.map((outlet) => outlet.profile.name);
+          const sent = await this.#tell(job, M.outletNotNamed(job.id, names));
+          store.linkMessage(job.chatId, sent.message_id, job.id, "status", job.specRev);
+          return;
+        }
+        await this.chooseOutlets(job.id, meant, by, called === undefined ? text.trim() : undefined);
+      }).catch((error: unknown) => log.error("an answer could not be taken", { jobId: job.id, error })),
+    );
+  }
+
+  /** Shows the outlets a request can be taken to: in place of the proposal, or below a preview. */
+  async showOutlets(jobId: number): Promise<boolean> {
+    const { store } = this.#deps;
+    const job = store.getJob(jobId);
+    const outlets = store.outlets();
+    if ((job?.state !== "proposed" && job?.state !== "preview_ready") || outlets.length < 2) return false;
+    await this.#show(jobId, outletMenu(jobId, outlets, job.outletId));
     return true;
+  }
+
+  /**
+   * These are the outlets the request is for: the answer to the question about them, or a
+   * change of mind. It goes on, or starts over, in the identity of one of them as that is now:
+   * its own when that is among them. Each of the others gets a request like it. `said` is what
+   * the editor wrote, where that is more than a name.
+   */
+  async chooseOutlets(
+    jobId: number,
+    outletIds: readonly number[],
+    by: number,
+    said?: string,
+  ): Promise<"done" | "stale" | "gone"> {
+    const { store, clock } = this.#deps;
+    const job = store.getJob(jobId);
+    const wanted = store.outlets().filter(({ id }) => outletIds.includes(id));
+    if (wanted.length === 0 || wanted.length < new Set(outletIds).size) return "gone";
+    if (job === undefined) return "stale";
+    const own = wanted.find(({ id }) => id === job.outletId);
+    const event = {
+      actor: `user:${by}`,
+      now: clock.now(),
+      note: "for an outlet",
+      data: { outlets: wanted.map(({ id }) => id), ...(said === undefined ? {} : { said }) },
+    };
+    if (SETTLED.includes(job.state)) {
+      const more = wanted.filter((outlet) => outlet !== own);
+      for (const outlet of more) await this.#copyFor(job, outlet);
+      return more.length > 0 ? "done" : "stale";
+    }
+    const target = own ?? wanted[0];
+    if (!RETARGETABLE.includes(job.state) || target === undefined) return "stale";
+    const others = wanted.filter((outlet) => outlet !== target);
+    const outlet = { outletId: target.id, outletVersion: target.version };
+    const pinned = this.#chosenTemplate(job) ?? this.#pinned(job);
+    const notes: Notes = pinned === undefined ? {} : { pinnedTemplateId: pinned };
+    if (job.state === "asking") {
+      const alsoFor = others.map(({ id }) => id);
+      const pending = alsoFor.length === 0 ? notes : { ...notes, alsoFor };
+      if (!store.moveJob(jobId, "asking", "understanding", event, { ...outlet, pending })) return "stale";
+      await this.#goOn(job);
+      return "done";
+    }
+    if (target.id === job.outletId && target.version === job.outletVersion) {
+      // It is that already: the menu goes, and the card or the preview stands as it was.
+      await this.showProposal(jobId);
+    } else {
+      const draft = this.#redrawable(job, target.profile.language);
+      const moved =
+        draft === undefined
+          ? store.moveJob(jobId, job.state, "understanding", event, {
+              ...outlet,
+              pending: notes,
+              // A design the editor has left is not what a later failure goes back to.
+              designBefore: null,
+              ...(job.kind === "montage" ? { draft: null } : {}),
+            })
+          : store.moveJob(jobId, job.state, "preview_queued", event, {
+              ...outlet,
+              specRev: job.specRev + 1,
+              pending: null,
+              designBefore: null,
+            });
+      if (!moved) return "stale";
+      await this.#movedOn(jobId);
+      // A preview in the other identity can no longer be approved.
+      await this.#disarmPreviews(jobId);
+      if (draft === undefined) {
+        await this.#show(jobId, this.#workingCard({ ...job, ...outlet }));
+        this.#deps.track(this.begin(jobId));
+      } else await this.#enqueued(jobId, "preview");
+    }
+    for (const other of others) await this.#copyFor(job, other, pinned);
+    return "done";
+  }
+
+  /** The template the editor chose for the job by its button. Undefined when none was, or it is gone. */
+  #chosenTemplate(job: JobRow): string | undefined {
+    const chosen = this.#deps.store
+      .events(job.id)
+      .filter((event) => event.note === ANOTHER_TEMPLATE)
+      .at(-1);
+    const { templateId } = (chosen?.data ?? {}) as { templateId?: unknown };
+    const manifest = this.#manifests().find((candidate) => candidate.id === templateId);
+    return manifest !== undefined && this.#suits(job, manifest) ? manifest.id : undefined;
+  }
+
+  /**
+   * What can be drawn for another outlet as it is: the video of a montage, and a post in a
+   * design of its own. Both took work to agree on. What it has against that outlet's rules is
+   * said above its preview. One whose words are in another language than the outlet's begins anew.
+   */
+  #redrawable(job: JobRow, language: string | null): Draft | undefined {
+    const draft = keptDraftSchema.safeParse(job.draft).data;
+    if (draft?.cut === undefined && draft?.templateId !== OWN_TEMPLATE_ID) return undefined;
+    return language === null || primary(language) === primary(draft.language) ? draft : undefined;
+  }
+
+  /**
+   * Makes a request like this one for another outlet: with its files, with what was seen and
+   * heard in those of a montage, and with its design where that can be drawn for it as it is.
+   */
+  async #copyFor(job: JobRow, outlet: OutletRow, pinned?: string): Promise<void> {
+    const { store, clock, admit, track, config, log } = this.#deps;
+    if (admit !== undefined && (await admit(0)) !== "ok") {
+      await this.#tell(job, M.noRoomForOutlet(outlet.profile.name));
+      return;
+    }
+    // Nothing is awaited before it is on its way: as `collecting` it would be open to more files.
+    const { id } = store.copyRequest(job.id, clock.now());
+    const event = { actor: "bot", now: clock.now(), note: `like #${job.id}, for another outlet` };
+    store.moveJob(id, "collecting", "understanding", event, {
+      outletId: outlet.id,
+      outletVersion: outlet.version,
+      pending: pinned === undefined ? null : { pinnedTemplateId: pinned },
+    });
+    const from = jobDir(config.dataDir, job.id);
+    const to = jobDir(config.dataDir, id);
+    const draft = this.#redrawable(job, outlet.profile.language);
+    const ownTemplate = store.ownTemplate(job.id);
+    const work = this.exclusive(id, async () => {
+      let drawable = false;
+      try {
+        for (const row of store.listMedia(job.id)) {
+          if (row.file === null || !(await shareFile(from, to, path.join("input", row.file)))) continue;
+          const { mediaId, file, width, height } = row;
+          store.setMediaFile(id, mediaId, {
+            file,
+            ...(width === null ? {} : { width }),
+            ...(height === null ? {} : { height }),
+          });
+        }
+        if (job.kind === "montage") {
+          await this.#montage.share(job.id, id, (name) => shareFile(from, to, name));
+        }
+        const copy = store.getJob(id);
+        if (draft !== undefined && copy !== undefined) {
+          // What is no longer on the disk comes from where it came from the first time.
+          if (copy.kind === "montage") {
+            const { lost } = await this.#montage.fetch(copy);
+            drawable = lost.size === 0 && this.#montage.footage(id) !== undefined;
+          } else {
+            await this.#download(copy);
+            drawable = true;
+          }
+        }
+      } catch (error) {
+        // What could not be given is fetched and read anew.
+        log.warn("a request could not be given the files of another", { jobId: id, from: job.id, error });
+      }
+      await this.#announce(id);
+      if (draft !== undefined && drawable) {
+        const event = { actor: "bot", now: clock.now(), note: `as #${job.id} is` };
+        const patch = {
+          draft,
+          specRev: 1,
+          pending: null,
+          ...(ownTemplate === undefined ? {} : { ownTemplate }),
+        };
+        if (store.moveJob(id, "understanding", "preview_queued", event, patch)) {
+          await this.#enqueued(id, "preview");
+          return;
+        }
+      }
+      await this.#understand(id);
+    });
+    track(work);
+  }
+
+  /** The further outlets a request is for get a request each. */
+  async #spread(job: JobRow): Promise<JobRow> {
+    const { store, clock } = this.#deps;
+    const { alsoFor = [], ...notes } = notesOf(job);
+    if (alsoFor.length === 0) return job;
+    // Taken off the job first: cut off here, it is not made twice.
+    const pending = Object.keys(notes).length === 0 ? null : notes;
+    store.patchJob(job.id, { pending }, clock.now());
+    const outlets = store.outlets().filter(({ id }) => alsoFor.includes(id));
+    for (const outlet of outlets) await this.#copyFor(job, outlet, notes.pinnedTemplateId);
+    return { ...job, pending };
+  }
+
+  /**
+   * Finds out which outlet a new request is for: by its words, by the place it was asked for
+   * in, or because there is one only. Undefined: nobody can tell, and the editor is asked.
+   */
+  async #whichOutlet(job: JobRow): Promise<JobRow | undefined> {
+    const { store, clock, claude, log } = this.#deps;
+    if (job.outletId !== null) return job;
+    const outlets = store.outlets();
+    const home = isGroup(job.chatId) ? store.groupOf(job)?.outletId : undefined;
+    const ids =
+      outlets.length < 2
+        ? outlets.map(({ id }) => id)
+        : await whichOutlets(job.editorText, {
+            outlets,
+            home: outlets.find(({ id }) => id === home)?.id,
+            ask: (input) => this.#ask(job.id, () => claude.outletsMeant(input)),
+            log,
+          });
+    const [first, ...alsoFor] = ids;
+    const outlet = outlets.find(({ id }) => id === first);
+    // Without any outlet at all there is nothing to choose: the work is done as the settings say.
+    if (outlet === undefined) return outlets.length === 0 ? job : undefined;
+    const patch = {
+      outletId: outlet.id,
+      outletVersion: outlet.version,
+      ...(alsoFor.length === 0 ? {} : { pending: { ...notesOf(job), alsoFor } }),
+    };
+    store.patchJob(job.id, patch, clock.now());
+    return { ...job, ...patch };
   }
 
   /**
@@ -821,7 +1108,7 @@ export class JobEngine {
       jobId,
       ["proposed", "preview_ready"],
       "understanding",
-      { actor: `user:${by}`, now: clock.now(), note: "another template", data: { templateId } },
+      { actor: `user:${by}`, now: clock.now(), note: ANOTHER_TEMPLATE, data: { templateId } },
       // A design the editor has left is not what a later failure goes back to.
       { pending: { pinnedTemplateId: templateId }, designBefore: null },
     );
@@ -1844,8 +2131,10 @@ export class JobEngine {
         this.#waitsAgain(job);
         return false;
       case "asking": {
-        const { question } = notesOf(job);
-        if (job.receiptMessageId === null && question !== undefined) {
+        const { question, askedOutlet } = notesOf(job);
+        if (job.receiptMessageId !== null) return false;
+        if (askedOutlet === true) await this.#show(job.id, this.#whichCard(job));
+        else if (question !== undefined) {
           await this.#show(job.id, questionCard(job.id, question, isGroup(job.chatId)));
         }
         return false;
@@ -1898,12 +2187,17 @@ export class JobEngine {
     let stage: Stage = "download";
     let outcome: Outcome;
     try {
-      job = this.#pinOutlet(job);
-      this.#pinGroupStyle(job);
-      const media = await this.#download(job);
-      const briefs = await this.#inspect(job, media);
-      stage = "understanding";
-      outcome = await this.#draft(job, media.items, briefs);
+      // Whom it is for comes first: nothing is fetched or paid for before that is known.
+      const known = await this.#whichOutlet(job);
+      if (known === undefined) outcome = { kind: "which" };
+      else {
+        job = await this.#spread(known);
+        this.#pinGroupStyle(job);
+        const media = await this.#download(job);
+        const briefs = await this.#inspect(job, media);
+        stage = "understanding";
+        outcome = await this.#draft(job, media.items, briefs);
+      }
     } catch (error) {
       outcome = this.#failed(job, stage, error);
     }
@@ -1954,13 +2248,19 @@ export class JobEngine {
         void status.set(M.montageStep(job.id, at));
       };
       try {
-        job = this.#pinOutlet(job);
+        const known = await this.#whichOutlet(job);
+        if (known === undefined) return { kind: "which" };
+        job = known;
         this.#pinGroupStyle(job);
         const footage = await this.#montage.read(job, { signal, onStep });
+        // The others need not read what was read here.
+        job = await this.#spread(job);
         onStep({ step: "telling" });
         const pinned = this.#pinned(job);
         const exchange = this.#exchange(job.id);
+        const aside = this.#aside(job.id);
         return await this.#montage.tell(job, footage, {
+          ...(aside === undefined ? {} : { aside }),
           templates: this.#offered(job, this.#videoTemplates(), ["video"], pinned),
           ...(pinned === undefined ? {} : { pinnedTemplateId: pinned }),
           ...(exchange === undefined ? {} : { exchange }),
@@ -1978,16 +2278,6 @@ export class JobEngine {
   /** What the job is made by: its outlet, in the version it has, over the settings. */
   #identity(job: Pick<JobRow, "outletId" | "outletVersion">): Identity {
     return identityOf(job, this.#deps);
-  }
-
-  /** A request that is for no outlet yet is for the only one, where there is only one. */
-  #pinOutlet(job: JobRow): JobRow {
-    const { store, clock } = this.#deps;
-    const [only, ...others] = store.outlets();
-    if (job.outletId !== null || only === undefined || others.length > 0) return job;
-    const outlet = { outletId: only.id, outletVersion: only.version };
-    store.patchJob(job.id, outlet, clock.now());
-    return { ...job, ...outlet };
   }
 
   /** The templates a request is first put into: those of its outlet. One that was chosen for it goes before them. */
@@ -2123,6 +2413,7 @@ export class JobEngine {
     const templates = this.#offered(job, this.#manifests(), kinds, pinnedTemplateId);
     const catalog = new Map(templates.map((manifest) => [manifest.id, manifest]));
     const exchange = this.#exchange(job.id);
+    const aside = this.#aside(job.id);
     const input: UnderstandInput = {
       editorText: job.editorText,
       media: briefs,
@@ -2131,6 +2422,7 @@ export class JobEngine {
       ...rules("design"),
       ...(pinnedTemplateId === undefined ? {} : { pinnedTemplateId }),
       ...(exchange === undefined ? {} : { exchange }),
+      ...(aside === undefined ? {} : { aside }),
     };
 
     let problems: string[] | undefined;
@@ -2236,6 +2528,16 @@ export class JobEngine {
       : undefined;
   }
 
+  /** What the editor wrote beside the name when they were asked which outlet it is for. */
+  #aside(jobId: number): string | undefined {
+    const said = this.#deps.store
+      .events(jobId)
+      .filter((event) => event.from === "asking" && event.to === "understanding")
+      .map((event) => ((event.data ?? {}) as Record<string, unknown>).said)
+      .findLast((words) => typeof words === "string");
+    return typeof said === "string" ? said : undefined;
+  }
+
   // ----- endings
 
   /** Turns whatever was thrown into what the editor is told and what the job records. */
@@ -2312,6 +2614,18 @@ export class JobEngine {
         await this.#measure(jobId);
         moved = await this.#offer(job, outcome.stories);
         break;
+      case "which": {
+        await this.#show(jobId, this.#whichCard(job));
+        moved = store.moveJob(
+          jobId,
+          "understanding",
+          "asking",
+          { actor: "bot", now: clock.now(), note: "which outlet" },
+          { pending: { ...notesOf(job), askedOutlet: true } },
+        );
+        if (moved) this.#await(job, job.ownerId, "answer");
+        break;
+      }
       case "question": {
         await this.#show(jobId, questionCard(jobId, outcome.question, isGroup(job.chatId)));
         moved = store.moveJob(
@@ -2684,9 +2998,11 @@ export class JobEngine {
       ...(shortening === undefined ? [] : [M.shortened]),
       ...this.#outletNotices(job, result).map(M.outletNotice),
     ];
+    const { shownName, several } = this.#identity(job);
     const ids = await sendPreview(api, job, result, {
       dir: jobDir(config.dataDir, job.id),
-      outlet: this.#identity(job).shownName,
+      outlet: shownName,
+      several,
       lowRes,
       shown: stills.length > 0,
       stories: job.kind === "montage" && this.#montage.stories(job.id).length > 1,
@@ -4000,19 +4316,26 @@ export class JobEngine {
   }
 
   #proposalCard(job: JobRow, { draft, spec, manifest }: Designed): Card {
-    return proposalCard(job.id, draft, spec, manifest, { outlet: this.#identity(job).shownName });
+    const { shownName, several } = this.#identity(job);
+    return proposalCard(job.id, draft, spec, manifest, { outlet: shownName, several });
+  }
+
+  #whichCard(job: JobRow): Card {
+    return whichOutletCard(job.id, this.#deps.store.outlets(), isGroup(job.chatId));
   }
 
   /** The proposal as the stored draft gives it; of a montage, the stories it offers. */
   #proposal(job: JobRow): Card | undefined {
     if (job.kind !== "montage") return this.#designCard(job, "proposal");
     const offer = this.#montage.offerOf(job);
-    return offer === undefined ? undefined : storiesCard(offer, canBeApart(this.#deps.store, job));
+    return offer === undefined
+      ? undefined
+      : storiesCard(offer, canBeApart(this.#deps.store, job), this.#identity(job).several);
   }
 
   /** Says that the job is being worked on. Only the reading of a montage is long enough to be given up by a button. */
   #workingCard(job: JobRow, lead = ""): Card {
-    const text = `${lead}${M.receiptWorking(job.id)}`;
+    const text = `${lead}${M.receiptWorking(job.id, this.#identity(job).shownName)}`;
     return job.kind === "montage" ? readingCard(job.id, text, canBeApart(this.#deps.store, job)) : { text };
   }
 

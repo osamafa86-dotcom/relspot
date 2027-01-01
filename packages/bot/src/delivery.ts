@@ -97,6 +97,8 @@ export async function sendPreview(
     stories?: boolean;
     /** The page it is for, where there are several. */
     outlet?: string | undefined;
+    /** There are several, so it can be taken to another. */
+    several?: boolean;
   },
 ): Promise<number[]> {
   const notes = [
@@ -104,7 +106,10 @@ export async function sendPreview(
     ...(opts.lowRes === "photo" ? [M.sendAsFile] : opts.lowRes === "file" ? [M.lowResFile] : []),
   ];
   const text = M.preview(job.id, notes, opts.outlet);
-  const buttons = previewButtons(job.id, job.specRev, { stories: opts.stories === true });
+  const buttons = previewButtons(job.id, job.specRev, {
+    stories: opts.stories === true,
+    several: opts.several === true,
+  });
   const picture = (file: string): InputFile => new InputFile(path.join(opts.dir, file));
 
   const pictures = result.outputs.filter((output) => output.kind !== "video");

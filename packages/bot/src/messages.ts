@@ -13,6 +13,10 @@ export const B = {
   go: "تنفيذ",
   otherTemplate: "قالب آخر",
   newStyle: "نمط جديد",
+  /** Takes a request to another of the team's pages. */
+  outlet: "المنصة",
+  /** A request of its own for every page. */
+  allOutlets: "كل المنصات",
   saveStyle: "حفظ النمط كقالب",
   deleteTemplate: "حذف",
   cancel: "إلغاء",
@@ -433,7 +437,19 @@ export const M = {
     }`,
 
   // ----- understanding and the proposal
-  receiptWorking: (jobId: number): string => `استلمت الطلب #${jobId}. أعمل عليه…`,
+  receiptWorking: (jobId: number, outlet?: string): string =>
+    `استلمت الطلب #${jobId}${forOutlet(outlet)}. أعمل عليه…`,
+  /** Asked before the work begins: nothing in the request says which of the pages it is for. */
+  whichOutlet: (jobId: number, inGroup: boolean): string =>
+    `الطلب #${jobId}: لأي منصة؟\n${inGroup ? "اضغطوا اسمها، أو ردّوا على هذه الرسالة به." : "اضغط اسمها، أو اكتبه لي."}`,
+  /** An answer to that which names none of them. */
+  outletNotNamed: (jobId: number, names: string[]): string =>
+    `الطلب #${jobId}: لم أعرف المنصة من هذا. المنصات عندي: ${guillemets(names)}.`,
+  chooseOutlet: (jobId: number): string => `الطلب #${jobId}: لأي منصة؟ يُعاد بهويتها.`,
+  outletGone: "هذه المنصة لم تعد موجودة.",
+  /** A request for one more page could not be made. */
+  noRoomForOutlet: (name: string): string =>
+    `لا تتوفر الآن مساحة على الخادم لنسخة «${short(name, 40)}» من هذا الطلب. اطلبها بعد انتهاء الطلبات الجارية.`,
   /** What is proposed, before anything is rendered. */
   proposal: (design: Design): string =>
     described(
