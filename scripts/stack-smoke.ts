@@ -1072,17 +1072,17 @@ async function main(): Promise<void> {
       look,
     ),
   ) as { names: string[]; version: string; jobs: number; templates: string[]; groups: number[] };
-  // The six requests above, the style that was saved, and the group that was linked.
+  // The seven requests above, the style that was saved, and the group that was linked.
   const complete =
     found.names.length === 1 &&
-    found.jobs === 6 &&
+    found.jobs === 7 &&
     found.templates.join() === STYLE_NAME &&
     found.groups.join() === String(GROUP.id);
   if (!complete) {
     fail(`the backup holds: ${JSON.stringify(found)}`);
   }
   ok(
-    `${found.names[0]} is a whole database (schema version ${found.version}) with the six requests, the template the team saved and the group that was linked`,
+    `${found.names[0]} is a whole database (schema version ${found.version}) with the seven requests, the template the team saved and the group that was linked`,
   );
 
   const status = await relspot("status");
