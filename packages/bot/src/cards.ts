@@ -172,7 +172,8 @@ function outletButtons(
   current?: number | null,
 ): InlineKeyboard {
   const buttons = new InlineKeyboard();
-  outlets.forEach(({ id, profile: { name } }, index) => {
+  // Telegram takes a hundred buttons under a message. An outlet beyond that is chosen by its name.
+  outlets.slice(0, 96).forEach(({ id, profile: { name } }, index) => {
     buttons.text(id === current ? `✓ ${name}` : name, `j:${jobId}:for:${id}`);
     if (index % 2 === 1) buttons.row();
   });

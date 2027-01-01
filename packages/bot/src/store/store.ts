@@ -1476,6 +1476,20 @@ export class Store {
     return row === undefined ? undefined : toGroup(row);
   }
 
+  /**
+   * The outlet a place is for: the topic's own, else the whole group's. Undefined when it is
+   * for none, or for one that was deleted: the group's is not put in the place of a topic's.
+   */
+  outletOf(place: Place): OutletRow | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT outlet_id FROM groups WHERE chat_id = ? AND thread_id IN (0, ?) AND outlet_id IS NOT NULL
+         ORDER BY thread_id DESC LIMIT 1`,
+      )
+      .get(place.chatId, place.threadId) as Row | undefined;
+    return this.outlets().find(({ id }) => id === row?.outlet_id);
+  }
+
   groups(): GroupRow[] {
     const rows = this.#db.prepare("SELECT * FROM groups ORDER BY title, chat_id, thread_id").all() as Row[];
     return rows.map(toGroup);

@@ -90,6 +90,9 @@ const described = (head: string[], design: Design): string => {
 
 const guillemets = (words: string[]): string => words.map((word) => `«${word}»`).join("، ");
 /** The page something is for, after what names it. Nothing while there is one page only. */
+/** The page a group belongs to, before its style. */
+const placeOutlet = (name: string | undefined): string =>
+  name === undefined ? "" : `المنصة: «${short(name, 40)}». `;
 const forOutlet = (name: string | undefined): string => (name === undefined ? "" : ` · ${short(name, 40)}`);
 /** A language as an Arabic reader calls it. */
 const languageName = (tag: string): string =>
@@ -922,20 +925,26 @@ export const M = {
   chatBusy: "وصلتني رسائل كثيرة دفعة واحدة. انتظر ردّي على ما سبق، ثم أعد إرسال هذه الرسالة.",
 
   // ----- groups
-  /** `current` is the style the place is linked to now. */
-  groupChoose: (at: { topic: boolean; current?: string }): string =>
+  /**
+   * `current` is the style the place is linked to now, and `outlet` its page. `outlets`: there
+   * are several pages to choose from as well.
+   */
+  groupChoose: (at: { topic: boolean; current?: string; outlets?: boolean; outlet?: string }): string =>
     [
-      at.topic
-        ? "اختاروا نمط هذا الموضوع: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط."
-        : "اختاروا نمط هذا الجروب: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط.",
+      at.outlets === true
+        ? `اختاروا منصة ${at.topic ? "هذا الموضوع" : "هذا الجروب"} ثم نمطه: كل ما يُرسل فيه مع نص يُصمَّم بهوية المنصة وبهذا النمط.`
+        : at.topic
+          ? "اختاروا نمط هذا الموضوع: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط."
+          : "اختاروا نمط هذا الجروب: كل ما يُرسل فيه مع نص يُصمَّم بهذا النمط.",
+      ...(at.outlet === undefined ? [] : [`المنصة الآن: «${short(at.outlet, 40)}».`]),
       ...(at.current === undefined ? [] : [`النمط الآن: «${at.current}».`]),
       "الاختيار لمشرفي البوت. ولمشاهدة القوالب بالصور اكتبوا /templates للبوت في محادثة خاصة.",
     ].join("\n"),
   /** In place of a style's name, where the bot chooses for each request. */
   anyStyle: "يختاره البوت لكل طلب",
-  groupLinked: (at: { topic: boolean; style: string; username: string }): string =>
+  groupLinked: (at: { topic: boolean; style: string; outlet?: string; username: string }): string =>
     [
-      `✅ ${at.topic ? "هذا الموضوع مربوط" : "الجروب مربوط"}. النمط: «${at.style}».`,
+      `✅ ${at.topic ? "هذا الموضوع مربوط" : "الجروب مربوط"}. ${placeOutlet(at.outlet)}النمط: «${at.style}».`,
       M.groupUse(at.username),
     ].join("\n\n"),
   /** How a linked group works with the bot. */
@@ -945,11 +954,11 @@ export const M = {
       `لأي كلام آخر معي ردّوا على رسالة لي، أو اكتبوا @${username}. ما عدا ذلك لا أقرؤه.`,
     ].join("\n\n"),
   /** /help in a group. */
-  groupHelp: (at: { style: string; username: string }): string =>
+  groupHelp: (at: { style: string; outlet?: string; username: string }): string =>
     [
-      `النمط هنا: «${at.style}».`,
+      `${placeOutlet(at.outlet)}النمط هنا: «${at.style}».`,
       M.groupUse(at.username),
-      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير النمط أو إلغاء الربط (لمشرفي البوت)",
+      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير المنصة أو النمط، أو إلغاء الربط (لمشرفي البوت)",
     ].join("\n\n"),
   groupMakeAdmin:
     "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",
@@ -993,8 +1002,14 @@ export const M = {
   privateOnly: "هذا الأمر في المحادثة الخاصة مع البوت.",
   noGroups:
     "لا جروبات مربوطة بعد. أضف البوت إلى الجروب واجعله مشرفًا فيه، ثم اختر النمط من الأزرار التي يعرضها، أو اكتب هناك /link.",
-  groups: (linked: { title: string; style: string }[]): string =>
-    ["الجروبات المربوطة:", ...linked.map((g) => `• ${short(g.title, 64)} — «${g.style}»`)].join("\n"),
+  groups: (linked: { title: string; style: string; outlet?: string }[]): string =>
+    [
+      "الجروبات المربوطة:",
+      ...linked.map(
+        (g) =>
+          `• ${short(g.title, 64)} — ${g.outlet === undefined ? "" : `منصة «${short(g.outlet, 40)}» — `}«${g.style}»`,
+      ),
+    ].join("\n"),
   unlinkButton: (title: string): string => `${B.unlink}: ${short(title)}`,
   topicNumber: (threadId: number): string => `موضوع ${threadId}`,
 

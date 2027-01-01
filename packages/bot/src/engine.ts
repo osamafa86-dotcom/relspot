@@ -1018,13 +1018,12 @@ export class JobEngine {
     const { store, clock, claude, log } = this.#deps;
     if (job.outletId !== null) return job;
     const outlets = store.outlets();
-    const home = isGroup(job.chatId) ? store.groupOf(job)?.outletId : undefined;
     const ids =
       outlets.length < 2
         ? outlets.map(({ id }) => id)
         : await whichOutlets(job.editorText, {
             outlets,
-            home: outlets.find(({ id }) => id === home)?.id,
+            home: isGroup(job.chatId) ? store.outletOf(job)?.id : undefined,
             ask: (input) => this.#ask(job.id, () => claude.outletsMeant(input)),
             log,
           });

@@ -1,5 +1,5 @@
 import { type Bot, type Context, GrammyError, InlineKeyboard } from "grammy";
-import type { Message } from "grammy/types";
+import type { Chat, Message } from "grammy/types";
 import type { AppDeps } from "./app.ts";
 import { B, M } from "./messages.ts";
 import { answerIn, isGroup, notModified, type Place, threadOf, whereOf } from "./places.ts";
@@ -24,6 +24,8 @@ export function memberName(store: Pick<Store, "personName">, userId: number): st
 
 /** Telegram shows this many buttons under one message, and the last two are no styles. */
 const STYLES_OFFERED = 98;
+/** Of those, how many pages may take at most. */
+const OUTLETS_OFFERED = 40;
 
 /** An edit that changes nothing is not a failure. */
 const unchanged = (error: unknown): boolean => error instanceof GrammyError && notModified(error.description);
@@ -220,12 +222,29 @@ export function registerGroups(
     return link?.threadId === place.threadId ? link : undefined;
   };
 
+  /** The page a place is for, as it is told there: nothing while there is no other to tell it from. */
+  const outletName = (place: Place): { outlet?: string } => {
+    const outlet = store.outlets().length > 1 ? store.outletOf(place) : undefined;
+    return outlet === undefined ? {} : { outlet: outlet.profile.name };
+  };
+
   function offer(place: Place): { text: string; keyboard: InlineKeyboard } {
     const current = ownLink(place);
     const listed = renderer.templates();
     const styles = [...listed.filter((t) => t.builtin), ...listed.filter((t) => !t.builtin)];
     const keyboard = new InlineKeyboard();
-    for (const { manifest } of styles.slice(0, STYLES_OFFERED)) {
+    const outlets = store.outlets();
+    const several = outlets.length > 1;
+    if (several) {
+      const own = store.outletOf(place)?.id;
+      outlets.slice(0, OUTLETS_OFFERED).forEach(({ id, profile: { name } }, index) => {
+        keyboard.text(id === own ? `✓ ${name}` : name, `g:${place.threadId}:for:${id}`);
+        if (index % 2 === 1) keyboard.row();
+      });
+      keyboard.row();
+    }
+    const room = STYLES_OFFERED - (several ? Math.min(outlets.length, OUTLETS_OFFERED) : 0);
+    for (const { manifest } of styles.slice(0, room)) {
       keyboard.text(manifest.name, `g:${place.threadId}:set:${manifest.id}`).row();
     }
     keyboard.text(B.anyTemplate, `g:${place.threadId}:any`).row();
@@ -234,6 +253,7 @@ export function registerGroups(
       text: M.groupChoose({
         topic: place.threadId !== 0,
         ...(current === undefined ? {} : { current: styleName(current.templateId) }),
+        ...(several ? { outlets: true, ...outletName(place) } : {}),
       }),
       keyboard,
     };
@@ -268,6 +288,14 @@ export function registerGroups(
       log.warn("the bot's place in a group could not be read", { chatId, error });
       return true;
     }
+  }
+
+  /** What an admin should know of a group that was just linked. */
+  async function warnings(ctx: Context, chat: Chat): Promise<string[]> {
+    return [
+      ...((await seesAll(ctx, chat.id)) ? [] : [M.groupMakeAdmin]),
+      ...(chat.type === "supergroup" && chat.username !== undefined ? [M.groupPublic] : []),
+    ];
   }
 
   /** What is said once a place has no link of its own any more. */
@@ -371,7 +399,7 @@ export function registerGroups(
     offerMade(place, (await answerIn(ctx, text, { reply_markup: keyboard })).message_id);
   });
 
-  bot.callbackQuery(/^g:(\d+):(set|any|off)(?::(.+))?$/, async (ctx) => {
+  bot.callbackQuery(/^g:(\d+):(set|any|off|for)(?::(.+))?$/, async (ctx) => {
     const chat = ctx.chat;
     if (chat === undefined || chat.type === "private" || chat.type === "channel") {
       await ctx.answerCallbackQuery({ text: M.stale });
@@ -381,11 +409,11 @@ export function registerGroups(
       await ctx.answerCallbackQuery({ text: M.adminsOnly });
       return;
     }
-    const [, thread, action, templateId] = ctx.match;
+    const [, thread, action, chosenId] = ctx.match;
     const place = { chatId: chat.id, threadId: Number(thread) };
-    const show = async (text: string): Promise<void> => {
+    const show = async (text: string, keyboard?: InlineKeyboard): Promise<void> => {
       try {
-        await ctx.editMessageText(text);
+        await ctx.editMessageText(text, keyboard === undefined ? {} : { reply_markup: keyboard });
       } catch (error) {
         if (!unchanged(error)) throw error;
       }
@@ -401,31 +429,50 @@ export function registerGroups(
       await ctx.answerCallbackQuery();
       return;
     }
-    const style = renderer.templates().find((t) => t.manifest.id === templateId);
+    const before = ownLink(place);
+    const link = (to: Pick<GroupRow, "templateId" | "outletId">): void => {
+      store.linkGroup({
+        ...place,
+        ...to,
+        title: chat.title,
+        topic: place.threadId === 0 ? null : (store.getMeta(topicKey(place)) ?? null),
+        linkedBy: ctx.from.id,
+        linkedAt: clock.now(),
+      });
+      offerMade(place, 0);
+      log.info("a group was linked", { ...place, ...to, by: ctx.from.id });
+    };
+    if (action === "for") {
+      const outlet = store.outlets().find(({ id }) => id === Number(chosenId));
+      if (outlet === undefined) {
+        await ctx.answerCallbackQuery({ text: M.outletGone });
+        return;
+      }
+      // A topic that gets a page of its own goes on in the style it followed until now.
+      const style = (before ?? store.groupOf(place))?.templateId ?? null;
+      link({ templateId: style, outletId: outlet.id });
+      const { text, keyboard } = offer(place);
+      await show([text, ...(await warnings(ctx, chat))].join("\n\n"), keyboard);
+      await ctx.answerCallbackQuery();
+      return;
+    }
+    const style = renderer.templates().find((t) => t.manifest.id === chosenId);
     if (action === "set" && style === undefined) {
       await ctx.answerCallbackQuery({ text: M.stale });
       return;
     }
-    const chosen = action === "set" ? (templateId ?? null) : null;
-    store.linkGroup({
-      ...place,
-      templateId: chosen,
-      title: chat.title,
-      topic: place.threadId === 0 ? null : (store.getMeta(topicKey(place)) ?? null),
-      linkedBy: ctx.from.id,
-      linkedAt: clock.now(),
-    });
-    offerMade(place, 0);
-    log.info("a group was linked", { ...place, templateId: chosen, by: ctx.from.id });
+    const chosen = action === "set" ? (chosenId ?? null) : null;
+    // A topic without a page of its own keeps to the group's, whichever that becomes.
+    link({ templateId: chosen, ...(before?.outletId === undefined ? {} : { outletId: before.outletId }) });
     await show(
       [
         M.groupLinked({
           topic: place.threadId !== 0,
           style: styleName(chosen),
+          ...outletName(place),
           username: itself(ctx).username,
         }),
-        ...((await seesAll(ctx, chat.id)) ? [] : [M.groupMakeAdmin]),
-        ...(chat.type === "supergroup" && chat.username !== undefined ? [M.groupPublic] : []),
+        ...(await warnings(ctx, chat)),
       ].join("\n\n"),
     );
     await ctx.answerCallbackQuery();
@@ -452,7 +499,13 @@ export function registerGroups(
       text:
         groups.length === 0
           ? M.noGroups
-          : M.groups(groups.map((group) => ({ title: titleOf(group), style: styleName(group.templateId) }))),
+          : M.groups(
+              groups.map((group) => ({
+                title: titleOf(group),
+                style: styleName(group.templateId),
+                ...outletName(group),
+              })),
+            ),
       keyboard,
     };
   }
@@ -464,11 +517,17 @@ export function registerGroups(
   });
 
   bot.command(["start", "help"], async (ctx, next) => {
-    const link = isGroup(ctx.chat.id)
-      ? store.groupOf({ chatId: ctx.chat.id, threadId: threadOf(ctx.msg) })
-      : undefined;
+    const place = { chatId: ctx.chat.id, threadId: threadOf(ctx.msg) };
+    const link = isGroup(ctx.chat.id) ? store.groupOf(place) : undefined;
     if (link === undefined) return next();
-    await answerIn(ctx, M.groupHelp({ style: styleName(link.templateId), username: itself(ctx).username }));
+    await answerIn(
+      ctx,
+      M.groupHelp({
+        style: styleName(link.templateId),
+        ...outletName(place),
+        username: itself(ctx).username,
+      }),
+    );
   });
 
   bot.command("groups", async (ctx, next) => {
