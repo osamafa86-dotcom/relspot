@@ -1,5 +1,5 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
@@ -138,6 +138,26 @@ CREATE TABLE IF NOT EXISTS outlet_usage (
 `;
 
 /**
+ * What version 8 added, beside the wish of a request: the team's glossary. A word of the
+ * material and the one word that stands for it in a language. `spelled` is the word in the
+ * one spelling it is found by. What is proposed is used only once an admin has approved it.
+ */
+const TERM_TABLES = `
+CREATE TABLE IF NOT EXISTS terms (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  source     TEXT NOT NULL,
+  spelled    TEXT NOT NULL,
+  language   TEXT NOT NULL,
+  target     TEXT NOT NULL,
+  status     TEXT NOT NULL CHECK (status IN ('proposed', 'approved')),
+  by_user    INTEGER NOT NULL,
+  job_id     INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS terms_by_word ON terms (language, spelled);
+`;
+
+/**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
@@ -172,6 +192,10 @@ ALTER TABLE jobs ADD COLUMN outlet_id INTEGER;
 ALTER TABLE jobs ADD COLUMN outlet_version INTEGER;
 ALTER TABLE groups ADD COLUMN outlet_id INTEGER;
 ${OUTLET_TABLES}`,
+  // Translation: what a request asks of language and subtitles, and the glossary.
+  7: `
+ALTER TABLE jobs ADD COLUMN wish TEXT;
+${TERM_TABLES}`,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -221,7 +245,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   kind               TEXT NOT NULL DEFAULT 'post',
   -- The page it is made for, and the version of its identity it began with.
   outlet_id          INTEGER,
-  outlet_version     INTEGER
+  outlet_version     INTEGER,
+  -- What it asks of language and subtitles. Null until somebody has looked.
+  wish               TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs (owner_id, id);
@@ -295,4 +321,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
+${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${TERM_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;

@@ -1,3 +1,4 @@
+import type { SubtitleLook } from "@relspot/core";
 import type { AiPreset } from "./ai/routes.ts";
 import type { AiStep } from "./ai/steps.ts";
 import type { JobState } from "./job-states.ts";
@@ -169,6 +170,9 @@ const whatCame = (g: Gathered): string[] => [
   ...(g.text ? ["النص"] : []),
 ];
 
+/** The two looks of the subtitles, as the team knows them. */
+export const LOOK_NAMES: Record<SubtitleLook, string> = { line: "شرطة الشعار", headline: "المانشيت" };
+
 const COLOR_NAMES: Record<BrandColor, string> = {
   primary: "الأرضية الداكنة",
   onPrimary: "النص عليها",
@@ -245,6 +249,11 @@ function identityLines(profile: OutletProfile, names: IdentityNames): Map<Outlet
   );
   put("signature", "آخر كل منشور", profile.signature);
   put("hashtags", "الهاشتاقات", brief(profile.hashtags.join(" "), 300));
+  put(
+    "subtitles",
+    "السبتايتل",
+    profile.subtitleLook === null ? undefined : `شكل «${LOOK_NAMES[profile.subtitleLook]}»`,
+  );
   put("style", "الأسلوب", brief(profile.style, 700));
   put("notes", "ملاحظات", brief(profile.notes, 700));
   return lines;

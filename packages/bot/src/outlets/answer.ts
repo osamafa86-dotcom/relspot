@@ -65,6 +65,7 @@ const PARTS_OF: Record<OutletPart, readonly (keyof OutletAnswer)[]> = {
   maxVideoSec: ["maxVideoSec"],
   signature: ["signature"],
   hashtags: ["hashtags"],
+  subtitles: ["subtitles"],
   style: ["style"],
   notes: ["notes"],
 };
@@ -202,6 +203,7 @@ export function settleAnswer(
       10,
     ),
     signature: raw.signature.trim().slice(0, 300).trim(),
+    subtitleLook: raw.subtitles || null,
   }) as OutletProfile;
 
   const lacks = lacksOf(profile, others, builtin);
@@ -303,6 +305,7 @@ export function answerOf(profile: OutletProfile, idOf: (file: string) => string)
     style: profile.style,
     hashtags: profile.hashtags,
     signature: profile.signature,
+    subtitles: profile.subtitleLook ?? "",
     said: [],
     remarks: [],
   };

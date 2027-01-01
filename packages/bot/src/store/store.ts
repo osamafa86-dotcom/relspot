@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { FileKind } from "@relspot/core";
+import type { FileKind, SubtitleLook } from "@relspot/core";
 import Database from "better-sqlite3";
 import type { AiProvider, AiStep } from "../ai/steps.ts";
 import type { ChatDone } from "../claude/prompts.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
+import { oneSpelling } from "../outlets/names.ts";
 import { filesOf, type OutletProfile, outletProfileSchema, plainProfile } from "../outlets/profile.ts";
 import type { OutletSession } from "../outlets/session.ts";
 import { type Place, seatOf, type Where } from "../places.ts";
@@ -27,6 +28,33 @@ export interface JobFailure {
 }
 
 export type JobKind = "post" | "montage";
+
+/** What a request asks of language and subtitles. */
+export interface Wish {
+  /** The language its texts are written in. Null: the editor's own. */
+  language: string | null;
+  /** What is said in its clips is written under them. */
+  subtitles: boolean;
+  /** The look of them that was named. Null: the page's, or the usual one. */
+  look: SubtitleLook | null;
+  /** The clip and its subtitles alone, with nothing of a template's. */
+  bare: boolean;
+}
+
+/** A word of the glossary: what stands for it in one language. */
+export interface TermRow {
+  id: number;
+  /** As the material writes it. */
+  source: string;
+  language: string;
+  target: string;
+  /** Only what an admin approved is used. */
+  status: "proposed" | "approved";
+  byId: number;
+  /** The request whose correction it was learned from. */
+  jobId: number | null;
+  createdAt: number;
+}
 
 export interface JobRow {
   /** The request number the editor sees. */
@@ -65,6 +93,8 @@ export interface JobRow {
   /** The page it is made for, and the version of its identity it began with. Null until that is known. */
   outletId: number | null;
   outletVersion: number | null;
+  /** What it asks of language and subtitles. Null until somebody has looked. */
+  wish: Wish | null;
 }
 
 /** Where a file is that did not come through Telegram. */
@@ -141,6 +171,7 @@ export type JobPatch = Partial<
     | "bytes"
     | "outletId"
     | "outletVersion"
+    | "wish"
   >
 > & {
   /** The files of the template written for this job. Null takes them away. */
@@ -274,6 +305,7 @@ const PATCH_COLUMNS: Record<Exclude<keyof JobPatch, BesideTheRow>, { column: str
   bytes: { column: "bytes", json: false },
   outletId: { column: "outlet_id", json: false },
   outletVersion: { column: "outlet_version", json: false },
+  wish: { column: "wish", json: true },
 };
 
 const json = (value: unknown): string | null =>
@@ -311,6 +343,20 @@ function toJob(row: Row): JobRow {
     bytes: row.bytes as number,
     outletId: row.outlet_id as number | null,
     outletVersion: row.outlet_version as number | null,
+    wish: parsed(row.wish) as Wish | null,
+  };
+}
+
+function toTerm(row: Row): TermRow {
+  return {
+    id: row.id as number,
+    source: row.source as string,
+    language: row.language as string,
+    target: row.target as string,
+    status: row.status as TermRow["status"],
+    byId: row.by_user as number,
+    jobId: row.job_id as number | null,
+    createdAt: row.created_at as number,
   };
 }
 
@@ -1436,6 +1482,76 @@ export class Store {
     const there = this.#db.prepare("SELECT 1 FROM outlets WHERE builtin = 1").get();
     if (there === undefined)
       this.addOutlet({ profile: plainProfile(name), files: {}, builtin: true, by: null }, now);
+  }
+
+  // ----- the glossary
+
+  /** Its words, in the order they were added. */
+  terms(of: { language?: string; status?: TermRow["status"] } = {}): TermRow[] {
+    const rows = this.#db.prepare("SELECT * FROM terms ORDER BY id").all() as Row[];
+    return rows
+      .map(toTerm)
+      .filter(
+        (term) =>
+          (of.language === undefined || term.language === of.language) &&
+          (of.status === undefined || term.status === of.status),
+      );
+  }
+
+  term(id: number): TermRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM terms WHERE id = ?").get(id) as Row | undefined;
+    return row === undefined ? undefined : toTerm(row);
+  }
+
+  /**
+   * Adds a word, or gives back the one that says the same already. An approved word takes the
+   * place of whatever stood for the same one in its language.
+   */
+  addTerm(t: Omit<TermRow, "id" | "createdAt">, now: number): TermRow {
+    return this.#db
+      .transaction((): TermRow => {
+        const spelled = oneSpelling(t.source);
+        const same = this.terms({ language: t.language }).find(
+          (one) =>
+            oneSpelling(one.source) === spelled &&
+            one.target === t.target &&
+            (one.status === "approved" || t.status === "proposed"),
+        );
+        if (same !== undefined) return same;
+        const id = this.#db
+          .prepare(
+            `INSERT INTO terms (source, spelled, language, target, status, by_user, job_id, created_at)
+             VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?)`,
+          )
+          .run(t.source, spelled, t.language, t.target, t.byId, t.jobId, now).lastInsertRowid as number;
+        if (t.status === "approved") this.approveTerm(id);
+        return this.term(id) as TermRow;
+      })
+      .immediate();
+  }
+
+  /** False when it is gone, or was approved already. */
+  approveTerm(id: number): boolean {
+    const approve = this.#db.transaction((): boolean => {
+      const done = this.#db
+        .prepare("UPDATE terms SET status = 'approved' WHERE id = ? AND status = 'proposed'")
+        .run(id);
+      if (done.changes === 0) return false;
+      this.#db
+        .prepare(
+          `DELETE FROM terms WHERE id <> @id
+             AND (language, spelled) = (SELECT language, spelled FROM terms WHERE id = @id)
+             AND (status = 'approved' OR target = (SELECT target FROM terms WHERE id = @id))`,
+        )
+        .run({ id });
+      return true;
+    });
+    return approve();
+  }
+
+  /** False when it was gone already. */
+  removeTerm(id: number): boolean {
+    return this.#db.prepare("DELETE FROM terms WHERE id = ?").run(id).changes === 1;
   }
 
   // ----- what a person's next text is for

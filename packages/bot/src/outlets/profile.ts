@@ -1,4 +1,4 @@
-import { SIZE_IDS } from "@relspot/core";
+import { SIZE_IDS, SUBTITLE_LOOKS } from "@relspot/core";
 import { z } from "zod";
 import { PLATFORMS } from "../platforms.ts";
 
@@ -72,6 +72,8 @@ export const outletProfileSchema = z.strictObject({
     .max(10)
     .default([]),
   signature: z.string().trim().max(300).default(""),
+  /** How what is said in its clips is written under them. */
+  subtitleLook: z.enum(SUBTITLE_LOOKS).nullable().default(null),
 });
 
 type Parsed = z.output<typeof outletProfileSchema>;

@@ -118,7 +118,7 @@ const PAGE_IDENTITY = {
   // The first file the admin sends is its logo.
   ...{ logo: "f1", logoOnDark: "", headingFont: "", headingWeight: 0, bodyFont: "", bodyWeight: 0 },
   ...{ templates: [], sizes: ["1:1"], networks: [], headlineMax: 0, sourceRequired: false, banned: [] },
-  ...{ maxVideoSec: 0, notes: "", style: "", hashtags: [], signature: "" },
+  ...{ maxVideoSec: 0, notes: "", style: "", hashtags: [], signature: "", subtitles: "" },
   ...{ said: ["name", "language"], remarks: [] },
 };
 const PAGE_LOGO = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360"><rect x="40" y="40" width="280" height="280" rx="60" fill="#F2C200"/><rect x="380" y="120" width="460" height="120" fill="#F2C200"/></svg>`;

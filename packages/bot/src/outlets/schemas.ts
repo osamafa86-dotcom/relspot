@@ -1,4 +1,4 @@
-import { SIZE_IDS } from "@relspot/core";
+import { SIZE_IDS, SUBTITLE_LOOKS } from "@relspot/core";
 import { z } from "zod";
 import { PLATFORMS } from "../platforms.ts";
 
@@ -14,7 +14,7 @@ export type OutletsMeant = z.output<typeof outletsMeantSchema>;
 export const OUTLET_PARTS = [
   ...(["name", "aliases", "language", "logo", "colors", "fonts", "templates", "sizes", "networks"] as const),
   ...(["headlineMax", "sourceRequired", "banned", "maxVideoSec", "signature", "hashtags"] as const),
-  ...(["style", "notes"] as const),
+  ...(["subtitles", "style", "notes"] as const),
 ] as const;
 export type OutletPart = (typeof OUTLET_PARTS)[number];
 
@@ -67,6 +67,11 @@ export const outletAnswerSchema = z.strictObject({
     .describe("How it writes, in two to six short lines of the admin's language. Empty: unknown."),
   hashtags: z.array(z.string()).describe("Hashtags that stand in every post of it, each with its #."),
   signature: z.string().describe("The line every post of it ends with, word for word. Empty: none."),
+  subtitles: z
+    .enum([...SUBTITLE_LOOKS, ""])
+    .describe(
+      'The look of the subtitles under its clips, when the admin names one: "line" (شرطة الشعار) or "headline" (المانشيت). Empty: as usual.',
+    ),
   said: z
     .array(z.enum(OUTLET_PARTS))
     .describe("The parts the admin's own words state, not read off a picture."),

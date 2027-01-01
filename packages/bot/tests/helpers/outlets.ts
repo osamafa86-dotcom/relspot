@@ -75,6 +75,7 @@ export const identityAnswer = (over: Partial<OutletAnswer> = {}): OutletAnswer =
   style: "عناوين قصيرة تبدأ بالفعل.",
   hashtags: [],
   signature: "",
+  subtitles: "",
   said: ["name", "language"],
   remarks: [],
   ...over,

@@ -54,6 +54,17 @@ const settled = (
 };
 const codes = (made: ReturnType<typeof settled>): string[] => made.notices.map(({ code }) => code);
 
+describe("the look of a page's subtitles", () => {
+  it("is kept when it is said, goes back into the answer, and is as usual when it is not", () => {
+    const said = settled({ subtitles: "headline", said: ["name", "subtitles"] });
+    expect(said.profile.subtitleLook).toBe("headline");
+    expect(said.answer.subtitles).toBe("headline");
+    expect(settled().profile.subtitleLook).toBeNull();
+    // What an admin was gathering before there was such a part has none.
+    expect(settled({ subtitles: undefined } as never).profile.subtitleLook).toBeNull();
+  });
+});
+
 describe("colours", () => {
   it("are read however they are written", () => {
     expect(hexOf("#0a7a4b")).toBe("#0A7A4B");

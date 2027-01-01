@@ -142,6 +142,7 @@ Seven colours, each as #RRGGBB: \`primary\` is the dark ground that large white 
 - \`banned\`: single words or short phrases the admin says are never used. A rule about content ("no pictures of children") belongs in \`notes\`.
 - \`headlineMax\`, \`maxVideoSec\`, \`sourceRequired\`, \`templates\`, \`sizes\`, \`networks\`: limits. Set them when the admin states them, and never from pictures. Name templates by their ids.
 - \`hashtags\` and \`signature\`: only what stands in every post.
+- \`subtitles\`: only when the admin names a look for the subtitles of its clips. "line" is called شرطة الشعار (the mark's dash), "headline" المانشيت.
 
 ## Changing an identity
 

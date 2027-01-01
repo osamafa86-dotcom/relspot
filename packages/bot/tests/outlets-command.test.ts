@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ADMIN_COMMANDS, COMMANDS, GROUP_COMMANDS } from "../src/commands.ts";
-import { B, M } from "../src/messages.ts";
+import { B, LOOK_NAMES, M } from "../src/messages.ts";
 import { makeApp, type TestApp } from "./helpers/app.ts";
 import type { Sent } from "./helpers/fake-telegram.ts";
 import { labels, last, now } from "./helpers/flow.ts";
@@ -70,13 +70,14 @@ describe("/outlets", () => {
       signature: "الشمال بوست",
       hashtags: ["#الشمال"],
       language: "ar",
+      subtitleLook: "headline",
       notes: "ن".repeat(3000),
       style: "س".repeat(3000),
     });
     const list = await listed(t);
     await t.tg.press(t.admin, list, "الشمال بوست");
     const card = now(t, list);
-    for (const part of ["كارثة", "#062B1C", "60", "#الشمال", "العربية", "North Post"]) {
+    for (const part of ["كارثة", "#062B1C", "60", "#الشمال", "العربية", "North Post", LOOK_NAMES.headline]) {
       expect(card.text, part).toContain(part);
     }
     expect(card.text?.length).toBeLessThan(4096);
