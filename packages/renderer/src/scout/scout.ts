@@ -145,6 +145,11 @@ interface Run {
   onProgress?: (part: number) => void;
 }
 
+export interface ScoutRun extends Run {
+  /** A clip is only heard: none of its frames is read, and no shot of it is told. */
+  soundOnly?: true;
+}
+
 /** Reads every frame of a clip once: how they differ and move, and a few of them to look at. */
 async function watch(
   video: PreparedVideo,
@@ -367,11 +372,25 @@ async function scoutVideo(
   jobDir: string,
   item: MediaItem,
   settings: ScoutSettings,
-  run: Run,
+  { soundOnly, ...run }: ScoutRun,
 ): Promise<Scouting> {
   const video = await probeVideo(jobDir, item, settings);
   const { signal } = run;
   const source = { id: item.id, source: video.file, durationSec: video.durationSec };
+  const known = {
+    ...{ id: item.id, ok: true as const, kind: "video" as const },
+    ...{ width: video.width, height: video.height, hasAudio: video.hasAudio },
+    fps: outputFps(video.fps, 240, video.clockFps),
+  };
+  const soundOf = async (heard: Awaited<ReturnType<typeof hear>> | undefined): Promise<SoundFacts> => {
+    const { pauses, loudness } = heard ?? { pauses: [], loudness: null };
+    const speech = loudness === null ? [] : await writeSpeech(jobDir, source, pauses, settings, signal);
+    return { pauses, loudness, speech };
+  };
+  if (soundOnly) {
+    const heard = video.hasAudio ? await hear(source, settings, run) : undefined;
+    return { ...known, durationSec: video.durationSec, shots: [], ...(await soundOf(heard)) };
+  }
   const [seen, heard] = await Promise.all([
     watch(video, settings, run),
     video.hasAudio ? hear(source, settings, signal ? { signal } : {}) : undefined,
@@ -399,21 +418,7 @@ async function scoutVideo(
       frames,
     });
   }
-  const loudness = heard?.loudness ?? null;
-  return {
-    id: item.id,
-    ok: true,
-    kind: "video",
-    width: video.width,
-    height: video.height,
-    durationSec,
-    hasAudio: video.hasAudio,
-    fps: outputFps(video.fps, 240, video.clockFps),
-    shots,
-    pauses,
-    loudness,
-    speech: loudness === null ? [] : await writeSpeech(jobDir, source, pauses, settings, signal),
-  };
+  return { ...known, durationSec, shots, ...(await soundOf(heard)) };
 }
 
 async function scoutImage(jobDir: string, item: MediaItem, settings: ScoutSettings): Promise<Scouting> {
@@ -495,13 +500,13 @@ export async function scoutFile(
   jobDir: string,
   item: MediaItem,
   settings: ScoutSettings,
-  run: Run = {},
+  { soundOnly, ...run }: ScoutRun = {},
 ): Promise<Scouting> {
   await mkdir(path.join(jobDir, "work", "scout"), { recursive: true });
   try {
     if (item.kind === "image") return await scoutImage(jobDir, item, settings);
     if (item.kind === "audio") return await scoutSound(jobDir, item, settings, run);
-    return await scoutVideo(jobDir, item, settings, run);
+    return await scoutVideo(jobDir, item, settings, { ...run, ...(soundOnly ? { soundOnly } : {}) });
   } catch (error) {
     if (error instanceof JobCancelledError) throw error;
     if (error instanceof MediaError)

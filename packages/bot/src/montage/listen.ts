@@ -36,8 +36,9 @@ export function sentencesOf(words: readonly TimedWord[]): Said[] {
     ) {
       close();
     }
-    open ??= { fromSec: word.from, toSec: word.to, speaker: word.speaker, text: "" };
+    open ??= { fromSec: word.from, toSec: word.to, speaker: word.speaker, text: "", words: [] };
     open.text += word.text;
+    open.words?.push([word.text.trim(), word.from, word.to]);
     open.toSec = word.to;
     if (/[.!?؟…]["»”]?$/.test(word.text.trim())) close();
   }
@@ -79,12 +80,14 @@ function placed(lines: readonly Said[], part: LogFile["speech"][number]): Said[]
     const fromSec = Math.max(0, line.fromSec);
     const toSec = Math.min(lasts, line.toSec);
     if (text === "" || toSec <= fromSec) return [];
+    const at = (sec: number): number => round(part.fromSec + Math.min(toSec, Math.max(fromSec, sec)));
     return [
       {
-        fromSec: round(part.fromSec + fromSec),
-        toSec: round(part.fromSec + toSec),
+        fromSec: at(fromSec),
+        toSec: at(toSec),
         speaker: line.speaker.trim() || "speaker 1",
         text,
+        ...(line.words ? { words: line.words.map(([word, from, to]) => [word, at(from), at(to)]) } : {}),
       },
     ];
   });

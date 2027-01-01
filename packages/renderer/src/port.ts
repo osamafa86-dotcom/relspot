@@ -65,6 +65,8 @@ export interface ScoutOptions {
   signal?: AbortSignal;
   /** Seconds of clips that are read at most. A clip that goes beyond it is left out, and named. */
   maxSec?: number;
+  /** For whoever needs only what is said: clips are heard and not looked at, and have no shots. */
+  soundOnly?: true;
 }
 
 /**
@@ -223,7 +225,7 @@ export async function createLocalRenderer(
           throw error;
         }
       }),
-    scout: async (jobDir, media, { onProgress, signal, maxSec } = {}) => {
+    scout: async (jobDir, media, { onProgress, signal, maxSec, soundOnly } = {}) => {
       const leftOut = new Set<string>();
       if (maxSec !== undefined) {
         const clips = media.filter((item) => item.kind === "video");
@@ -268,6 +270,7 @@ export async function createLocalRenderer(
             }
           : await scoutFile(jobDir, item, scoutSettings(config), {
               ...(signal ? { signal } : {}),
+              ...(soundOnly ? { soundOnly } : {}),
               onProgress: (part) => {
                 parts[index] = Math.min(0.99, part);
                 tell();

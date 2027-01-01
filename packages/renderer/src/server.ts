@@ -156,7 +156,7 @@ export async function startRendererServer(opts: {
     const jobDir = await jobFolder(body.jobDir);
     if (!Array.isArray(body.media)) throw new BadRequest("media must be a list");
     const media = body.media as MediaItem[];
-    const { maxSec } = body;
+    const { maxSec, soundOnly } = body;
     if (maxSec !== undefined && !(typeof maxSec === "number" && maxSec > 0)) {
       throw new BadRequest("maxSec must be a number of seconds");
     }
@@ -165,6 +165,7 @@ export async function startRendererServer(opts: {
         signal,
         onProgress: (progress) => line({ progress }),
         ...(maxSec === undefined ? {} : { maxSec }),
+        ...(soundOnly === true ? { soundOnly } : {}),
       }),
     );
   }

@@ -169,10 +169,14 @@ export async function connectRenderer(opts: {
       });
       return inspections;
     },
-    scout: (jobDir, media, { maxSec, ...options } = {}) =>
+    scout: (jobDir, media, { maxSec, soundOnly, ...options } = {}) =>
       stream<Scouting[], ScoutProgress>(
         "/v1/scout",
-        { jobDir, media, ...(maxSec === undefined ? {} : { maxSec }) },
+        {
+          ...{ jobDir, media },
+          ...(maxSec === undefined ? {} : { maxSec }),
+          ...(soundOnly ? { soundOnly } : {}),
+        },
         options,
       ),
     sheets: async (jobDir, cells, name) =>

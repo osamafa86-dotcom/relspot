@@ -41,6 +41,8 @@ export interface Said {
   toSec: number;
   speaker: string;
   text: string;
+  /** Its words with their times, where a speech service wrote it out: text, from, to. */
+  words?: [text: string, fromSec: number, toSec: number][];
 }
 
 export interface LogFile {

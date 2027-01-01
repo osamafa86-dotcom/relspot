@@ -328,16 +328,19 @@ describe("a renderer service", () => {
     const limited = await serve(
       fakeService({
         scout: async (_jobDir, _media, opts) => {
-          limits.push(opts?.maxSec);
+          limits.push([opts?.maxSec, opts?.soundOnly]);
           return [];
         },
       }).service,
       dataDir,
     );
-    await (await connectRenderer({ url: limited.url, version: "1.0.0" })).scout(jobDir, media, {
-      maxSec: 90,
-    });
-    expect(limits).toEqual([90]);
+    const asked = await connectRenderer({ url: limited.url, version: "1.0.0" });
+    await asked.scout(jobDir, media, { maxSec: 90 });
+    await asked.scout(jobDir, media, { soundOnly: true });
+    expect(limits).toEqual([
+      [90, undefined],
+      [undefined, true],
+    ]);
 
     let reached: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {

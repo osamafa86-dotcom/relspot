@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { MediaItem } from "@relspot/core";
 import sharp from "sharp";
@@ -130,6 +130,37 @@ describe("scouting a clip", () => {
       { file: "work/scout/m1-speech-1.mp3", fromSec: 0, toSec: expect.closeTo(24, 1) },
     ]);
     expect((await readFile(path.join(dir, "work/scout/m1-speech-1.mp3"))).length).toBeLessThan(110_000);
+  });
+
+  it("only hears a clip when asked to: its words' sound and its pauses, and no picture of it", async () => {
+    const dir = await tempDir("relspot-scout-");
+    await mkdir(path.join(dir, "input"));
+    const sound = speaking([
+      [0.5, 3],
+      [4, 7.5],
+    ]);
+    await makeFootage(path.join(dir, "input", "talk.mp4"), [{ scene: 7, seconds: 8 }], { sound });
+    await makeClip(path.join(dir, "input", "mute.mp4"), { audio: false, seconds: 1 });
+    const progress: number[] = [];
+    const renderer = await createLocalRenderer(loadRendererConfig({}));
+    const media: MediaItem[] = [
+      { id: "m1", kind: "video", file: "talk.mp4" },
+      { id: "m2", kind: "video", file: "mute.mp4" },
+    ];
+    const [talk, mute] = await renderer.scout(dir, media, {
+      soundOnly: true,
+      onProgress: ({ part }) => progress.push(part),
+    });
+    await renderer.close();
+    if (!talk || !mute) throw new Error("no answer");
+    const { pauses, speech, ...facts } = video(talk);
+    expect(facts).toMatchObject({ width: 1280, height: 720, hasAudio: true, shots: [] });
+    expect(facts.durationSec).toBeCloseTo(8, 1);
+    expect(pauses.some(([from, to]) => Math.abs(from - 3) < 0.15 && Math.abs(to - 4) < 0.15)).toBe(true);
+    expect(speech).toEqual([{ file: "work/scout/m1-speech-1.mp3", fromSec: 0, toSec: expect.closeTo(8, 1) }]);
+    expect(video(mute)).toMatchObject({ hasAudio: false, loudness: null, speech: [], shots: [] });
+    expect((await readdir(path.join(dir, "work", "scout"))).sort()).toEqual(["m1-speech-1.mp3"]);
+    expect(progress.at(-1)).toBe(1);
   });
 
   it("reads a clip turned on its side, one of uneven frames, one in HDR colours and one of silence", async () => {

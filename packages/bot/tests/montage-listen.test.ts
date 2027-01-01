@@ -56,9 +56,15 @@ describe("writing out what is said", () => {
       { text: "صحيح", from: 4, to: 4.5, speaker: "b" },
     ]);
     expect(lines).toEqual([
-      { fromSec: 1, toSec: 2, speaker: "a", text: "عدنا اليوم." },
-      { fromSec: 2.1, toSec: 2.4, speaker: "b", text: "نعم" },
-      { fromSec: 4, toSec: 4.5, speaker: "b", text: "صحيح" },
+      {
+        ...{ fromSec: 1, toSec: 2, speaker: "a", text: "عدنا اليوم." },
+        words: [
+          ["عدنا", 1, 1.3],
+          ["اليوم.", 1.4, 2],
+        ],
+      },
+      { fromSec: 2.1, toSec: 2.4, speaker: "b", text: "نعم", words: [["نعم", 2.1, 2.4]] },
+      { fromSec: 4, toSec: 4.5, speaker: "b", text: "صحيح", words: [["صحيح", 4, 4.5]] },
     ]);
   });
 
@@ -76,7 +82,14 @@ describe("writing out what is said", () => {
       language: "ar",
       said: [
         { fromSec: 1, toSec: 2, text: "أهلاً بكم." },
-        { fromSec: 301, toSec: 302, text: "أهلاً بكم." },
+        {
+          ...{ fromSec: 301, toSec: 302, text: "أهلاً بكم." },
+          // Each word keeps its own time, for whoever writes under the picture what is said.
+          words: [
+            ["أهلاً", 301, 301.5],
+            ["بكم.", 301.6, 302],
+          ],
+        },
       ],
     });
     // Nobody writes out music.
