@@ -4,14 +4,14 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Cut, cutFrames, cutSec, DISSOLVE_SEC, type Scene, sceneFrames } from "@relspot/core";
 import { JobCancelledError } from "../cancel.ts";
-import { runFfmpeg } from "../ffmpeg.ts";
+import { FfmpegError, runFfmpeg } from "../ffmpeg.ts";
 import { mapLimited } from "../limited.ts";
 import type { CutSource, PreparedImage, PreparedVideo } from "../media.ts";
 import { MIX_RATE, mixCut } from "./mix.ts";
-import { type Frame, reading, type Taken } from "./scene-file.ts";
+import { type Frame, memoryOf, reading, type Taken } from "./scene-file.ts";
 
 /** Said anew when the same scene would come out otherwise: what an older version made is not used. */
-const RECIPE = 1;
+const RECIPE = 2;
 /** Near lossless: what the final encode makes of it is what it would make of the source. */
 const QUALITY = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-bf", "0"] as const;
 const BT709 = [
@@ -31,6 +31,8 @@ export interface AssembleOptions extends Frame {
   /** How many scenes are made at the same time, and the threads the encoder has for each. */
   jobs: number;
   threads: number;
+  /** How much memory the scenes made at the same time may take together, in MiB. */
+  memoryMiB?: number;
   timeoutMs: number;
   signal?: AbortSignal;
   onProgress?: (part: number) => void;
@@ -42,6 +44,8 @@ export interface Assembled {
   /** Scenes that were made now, and those that lay there from before. */
   made: number;
   kept: number;
+  /** What was wrong with the scenes that were made only at a second attempt. */
+  again: string[];
   /** The files it stands on, by name, in the folder of scenes. */
   files: string[];
 }
@@ -110,14 +114,15 @@ async function makeScene(
   frame: Frame,
   fps: Cut["fps"],
   threads: number,
-  run: Run & { onProgress?: (part: number) => void },
+  run: Run & { onProgress?: (part: number) => void; asFilmed?: boolean },
 ): Promise<void> {
   const { taken, before } = work;
-  const { onProgress, ...rest } = run;
+  const { onProgress, asFilmed, ...rest } = run;
   const ffmpeg = { mediaId: taken.scene.mediaId, ...rest };
   const shaken = `${file}.partial.trf`;
   const partial = `${file}.partial`;
-  const steady = taken.scene.steady === true && taken.source.kind === "video" && taken.scene.whole !== true;
+  const { steady: shakes, whole } = taken.scene;
+  const steady = shakes === true && asFilmed !== true && taken.source.kind === "video" && whole !== true;
   try {
     if (steady) {
       const look = reading(taken, frame, fps, { pass: "measure", file: shaken });
@@ -158,7 +163,9 @@ async function makeScene(
  * Makes the clip a cut stands for, at the size of the place it goes to: each scene into a
  * file of its own, several at a time, then all of them one after another without encoding
  * them again, with one sound under the whole. A scene that lies there from an earlier time
- * is used as it is, so a small change costs a small part of the work.
+ * is used as it is, so a small change costs a small part of the work. One that could not be
+ * made is tried once more after the others, by itself: a machine that had no room for it
+ * beside them has room for it alone.
  */
 export async function assembleCut(
   jobDir: string,
@@ -188,16 +195,36 @@ export async function assembleCut(
   const missing = [...new Map(works.map((work) => [work.name, work])).values()].filter(
     (work) => !existsSync(path.join(folder, work.name)),
   );
+  const make = (work: Work, asFilmed: boolean): Promise<void> =>
+    makeScene(path.join(folder, work.name), work, frame, cut.fps, opts.threads, {
+      ...run,
+      asFilmed,
+      onProgress: (part) => {
+        parts[works.indexOf(work)] = part;
+        tell();
+      },
+    });
+  const again: string[] = [];
+  const makeAll = async (): Promise<void> => {
+    const failed: { work: Work; error: FfmpegError }[] = [];
+    const first = async (work: Work): Promise<void> => {
+      try {
+        await make(work, false);
+      } catch (error) {
+        if (!(error instanceof FfmpegError)) throw error;
+        failed.push({ work, error });
+      }
+    };
+    const room = opts.memoryMiB ?? Number.POSITIVE_INFINITY;
+    await mapLimited(missing, opts.jobs, first, { of: (work) => memoryOf(work, frame), room });
+    for (const { work, error } of failed) {
+      // Steadying is a finish: a scene that cannot be given it is shown as it was filmed.
+      await make(work, !error.killed);
+      again.push(`scene ${work.taken.scene.id}: ${error.message}`);
+    }
+  };
   try {
-    const making = mapLimited(missing, opts.jobs, (work) =>
-      makeScene(path.join(folder, work.name), work, frame, cut.fps, opts.threads, {
-        ...run,
-        onProgress: (part) => {
-          parts[works.indexOf(work)] = part;
-          tell();
-        },
-      }),
-    );
+    const making = makeAll();
     const mixing = soundOf(folder, cut, sources, run);
     let first: unknown;
     const settled = await Promise.allSettled(
@@ -224,6 +251,7 @@ export async function assembleCut(
         ...{ hasAudio: sound !== undefined, hdr: false, matrix: "bt709" },
       },
       made: missing.length,
+      again,
       kept: works.length - missing.length,
       files: [...new Set([...names, ...(sound === undefined ? [] : [sound]), joined])],
     };

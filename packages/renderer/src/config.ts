@@ -57,8 +57,9 @@ export interface VideoSettings {
   patience: number;
   /** How many clips are rendered at the same time. */
   parallel: number;
-  /** How many scenes of a montage are made at the same time. */
+  /** How many scenes of a montage are made at the same time, and the memory for them together, in MiB. */
   scenes: number;
+  scenesMiB: number;
   /**
    * The least a picture of 1080x1920 is worth sending at, in kbit/s; other sizes by their
    * pixels. A clip that a limit on its file would leave less is refused, not written.
@@ -133,6 +134,7 @@ function preset(env: Env, name: string, fallback: string): string {
 
 function videoSettings(env: Env, cores: number, memoryBytes: number): VideoSettings {
   const scale = integer(env, "RELSPOT_VIDEO_SCALE", 1, 1, 2);
+  const parallel = integer(env, "RELSPOT_VIDEO_PARALLEL", 1, 1, 16);
   const video: VideoSettings = {
     scale: scale === 2 ? 2 : 1,
     maxFps: integer(env, "RELSPOT_VIDEO_MAX_FPS", 60, 1, 240),
@@ -154,14 +156,16 @@ function videoSettings(env: Env, cores: number, memoryBytes: number): VideoSetti
     maxPixels: integer(env, "RELSPOT_VIDEO_MAX_PIXELS", 7680 * 4320, 1),
     patience: integer(env, "RELSPOT_VIDEO_PATIENCE", 600, 1),
     // One clip already uses every core, and a 4K encode a good part of the memory.
-    parallel: integer(env, "RELSPOT_VIDEO_PARALLEL", 1, 1, 16),
-    // A scene read from 4K footage takes about two cores and 1.2 GiB.
-    scenes: integer(
+    parallel,
+    // A scene read from 4K footage takes about two cores.
+    scenes: integer(env, "RELSPOT_VIDEO_SCENES", Math.max(2, Math.floor(cores / 2)), 1, 64),
+    // The design is drawn at the same time: the browser and the service have their share.
+    scenesMiB: integer(
       env,
-      "RELSPOT_VIDEO_SCENES",
-      Math.max(2, Math.floor(Math.min(cores / 2, memoryBytes / (1.2 * GiB)))),
+      "RELSPOT_VIDEO_SCENES_MIB",
+      Math.max(512, Math.floor((memoryBytes - 1.25 * GiB) / parallel / MB)),
       1,
-      64,
+      1024 * 1024,
     ),
     minKbps: integer(env, "RELSPOT_VIDEO_MIN_KBPS", 2500, 1, 1_000_000),
   };

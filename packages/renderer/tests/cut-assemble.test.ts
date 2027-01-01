@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type Cut, cutFrames, type Scene } from "@relspot/core";
@@ -8,7 +8,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { JobCancelledError } from "../src/cancel.ts";
 import { assembleCut, cutPicture } from "../src/cut/assemble.ts";
 import { along, cropPath, growthOf } from "../src/cut/framing.ts";
-import { type CutSource, prepareImage } from "../src/media.ts";
+import { memoryOf, reading, type Taken } from "../src/cut/scene-file.ts";
+import { FfmpegError } from "../src/ffmpeg.ts";
+import { type CutSource, type PreparedVideo, prepareImage } from "../src/media.ts";
 import { probeVideo } from "../src/video-probe.ts";
 import { frameAt, makeClip, probeOutput, volumeAt } from "./helpers/clips.ts";
 import { makeSound, scenePicture, speaking } from "./helpers/footage.ts";
@@ -280,6 +282,22 @@ describe("assembling a cut", () => {
     expect(b1 - g1).toBeGreaterThan(b0 - g0 + 8);
   });
 
+  it("steadies footage of any size, also where the size that covers the frame is an odd number", async () => {
+    const file = "chat.mp4";
+    // What a chat app makes of a telephone's clip: 360 pixels across, it is 641 high.
+    await makeClip(path.join(input, file), { width: 478, height: 850, seconds: 2, fps: "25", audio: false });
+    const clip = await probeVideo(jobDir, { id: "m7", kind: "video", file }, limits);
+    const scenes = [
+      scene("a", "m7", 0.1, 0.9, { steady: true }),
+      scene("b", "m7", 1, 1.8, { steady: true, join: "dissolve" }),
+    ];
+    const { video, again } = await assembleCut(jobDir, { id: "cut", fps, scenes }, new Map([["m7", clip]]), {
+      ...{ ...frame, jobs: 2, threads: 2, timeoutMs: 60_000 },
+    });
+    expect((await probeOutput(video.file)).frames).toBe(40);
+    expect(again).toEqual([]);
+  });
+
   it("gives one picture of a cut without making the rest", async () => {
     const cut: Cut = {
       id: "cut",
@@ -359,6 +377,94 @@ describe("assembling a cut", () => {
     await expect(working).rejects.toBeInstanceOf(JobCancelledError);
     const left = await readdir(path.join(dir, "work", "scenes"), { recursive: true });
     expect(left.filter((name) => /\.partial|cut-/.test(name))).toEqual([]);
+  });
+});
+
+describe("what a cut takes of the machine", () => {
+  const phone = (width: number, height: number, hdr: boolean): PreparedVideo => ({
+    ...{ id: "m1", kind: "video", file: "/a.mov", width, height, durationSec: 9, fps: { num: 30, den: 1 } },
+    ...{ hasAudio: true, hdr, matrix: hdr ? "bt2020" : "bt709" },
+  });
+  const slot = { width: 1080, height: 1920 };
+  const taken = (source: PreparedVideo): Taken => ({
+    ...{ scene: scene("a", "m1", 0, 2), source, whole: 50, from: 0, frames: 50 },
+  });
+
+  it("tone-maps HDR footage at the size it is shown in, not at the size it was filmed in", () => {
+    const graph = reading(taken(phone(2160, 3840, true)), slot, fps)
+      .graph(0, "[v]")
+      .join(";");
+    expect(graph.indexOf("scale=1080:1920")).toBeGreaterThan(0);
+    expect(graph.indexOf("scale=1080:1920")).toBeLessThan(graph.indexOf("tonemap"));
+  });
+
+  it("knows a 4K scene from a small one, and a dissolve reads two", () => {
+    const large = memoryOf({ taken: taken(phone(2160, 3840, true)) }, slot);
+    const small = memoryOf({ taken: taken(phone(720, 1280, false)) }, slot);
+    const two = memoryOf(
+      { taken: taken(phone(2160, 3840, true)), before: taken(phone(2160, 3840, true)) },
+      slot,
+    );
+    expect(small).toBeLessThan(450);
+    expect(large).toBeGreaterThan(600);
+    expect(two).toBeGreaterThan(large * 1.5);
+  });
+
+  /** An ffmpeg before the real one: what it does is up to `script`. */
+  const standIn = async (script: string, work: (dir: string) => Promise<void>): Promise<void> => {
+    const dir = await tempDir("relspot-ffmpeg-");
+    const { stdout } = await run("which", ["ffmpeg"]);
+    const body = script.replaceAll("REAL", stdout.trim()).replaceAll("DIR", dir);
+    await writeFile(path.join(dir, "ffmpeg"), `#!/bin/bash\n${body}\n`);
+    await chmod(path.join(dir, "ffmpeg"), 0o755);
+    const before = process.env.PATH;
+    process.env.PATH = `${dir}:${before}`;
+    try {
+      await work(dir);
+    } finally {
+      process.env.PATH = before;
+    }
+  };
+  const makesScene = '[[ "$*" == *filter_complex* && "$*" == *libx264* ]]';
+
+  it("makes a scene again by itself when the machine had no room for it", async () => {
+    // Each scene is stopped the first time, as the system stops what takes too much memory.
+    const script = `if ${makesScene}; then
+  echo start >> DIR/log
+  if mkdir "DIR/$(echo "\${@: -1}" | md5sum | cut -c1-32)" 2>/dev/null; then sleep 0.2; kill -9 $$; fi
+  REAL "$@"; code=$?; echo end >> DIR/log; exit $code
+fi
+exec REAL "$@"`;
+    await standIn(script, async (dir) => {
+      const own = await tempDir("relspot-cut-");
+      const scenes = [scene("a", "m1", 0.13, 0.53), scene("b", "m1", 2.13, 2.53), scene("c", "m2", 1, 1.4)];
+      const made = await assembleCut(own, { id: "cut", fps, scenes }, sources, {
+        ...{ ...frame, jobs: 2, threads: 2, timeoutMs: 60_000 },
+      });
+      expect((await probeOutput(made.video.file)).frames).toBe(30);
+      expect(made.again).toHaveLength(3);
+      const log = (await readFile(path.join(dir, "log"), "utf8")).trim().split("\n");
+      // The second time nothing is made beside it.
+      expect(log.slice(-6)).toEqual(["start", "end", "start", "end", "start", "end"]);
+    });
+  });
+
+  it("shows a scene as it was filmed when it cannot be steadied", async () => {
+    await standIn('[[ "$*" == *vidstab* ]] && exit 1; exec REAL "$@"', async () => {
+      const cut: Cut = { id: "cut", fps, scenes: [scene("a", "m2", 0.3, 1.1, { steady: true })] };
+      const made = await assemble(cut);
+      expect((await probeOutput(made.video.file)).frames).toBe(20);
+      expect(made.again).toHaveLength(1);
+    });
+  });
+
+  it("says what was wrong with a scene that cannot be made at all", async () => {
+    await standIn(`if ${makesScene}; then echo "no such thing" >&2; exit 1; fi; exec REAL "$@"`, async () => {
+      const cut: Cut = { id: "cut", fps, scenes: [scene("a", "m2", 0.7, 1.5)] };
+      const failed = await assemble(cut).catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(FfmpegError);
+      expect((failed as Error).message).toContain("no such thing");
+    });
   });
 });
 

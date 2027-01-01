@@ -3,19 +3,25 @@ import type { Readable } from "node:stream";
 import { JobCancelledError } from "./cancel.ts";
 import { MediaError } from "./media.ts";
 
-/** FFmpeg ended with an error. `stderr` is the end of what it said. */
+/**
+ * FFmpeg ended with an error. `stderr` is the end of what it said. `killed`: something from
+ * outside stopped it, as the system does with a program there is no memory for.
+ */
 export class FfmpegError extends Error {
   stderr: string;
-  constructor(code: number | null, stderr: string) {
+  killed: boolean;
+  constructor(code: number | null, stderr: string, signal?: NodeJS.Signals | null) {
     const said = stderr
       .trim()
       .split("\n")
       .filter((line) => line.trim() !== "")
       .slice(-3)
       .join(" | ");
-    super(`ffmpeg ended with ${code === null ? "a signal" : `code ${code}`}: ${said || "it said nothing"}`);
+    const how = code === null ? (signal ?? "a signal") : `code ${code}`;
+    super(`ffmpeg ended with ${how}: ${said || "it said nothing"}`);
     this.name = "FfmpegError";
     this.stderr = stderr;
+    this.killed = signal === "SIGKILL";
   }
 }
 
@@ -110,6 +116,8 @@ export function runFfmpeg(
       else resolve({ stderr });
     };
     child.once("error", (error) => finish(error));
-    child.once("close", (code) => finish(code === 0 ? undefined : new FfmpegError(code, stderr)));
+    child.once("close", (code, signal) =>
+      finish(code === 0 ? undefined : new FfmpegError(code, stderr, signal)),
+    );
   });
 }

@@ -24,6 +24,8 @@ Design: `specs/2027-01-01-montage-design.md`. Plan: `plans/2027-01-01-montage.md
 - Ruling: assembleCut takes the cut's own fps and returns a PreparedVideo; scenes unused by a render are removed (forgetScenes), so an undo makes the changed scene again.
 - Ruling: a cut is put together while its overlay is drawn, as soon as the page says where it goes; one that fails calls off the other.
 - Ruling: RELSPOT_VIDEO_SCENES (jobs at once) is a new setting; default one per two cores within memory.
+- Ruling (after the first real trial): the memory of the scenes is counted scene by scene (RELSPOT_VIDEO_SCENES_MIB) instead of by their number — two 4K scenes beside the browser did not fit in 3 GiB, and the system stopped one of them — cost if wrong: scenes wait for each other where they need not.
+- Ruling (after the first real trial): a scene that fails is made once more by itself, and without steadying when it was not the system that stopped it — a finish must not cost the whole video — cost if wrong: a shaking scene is shown as it was filmed, which the log says.
 - Ruling: scene texts only where the template plays its "full" motion (≥14 s played); a shorter montage carries the card alone.
 - Ruling: templates without sceneTexts (team styles) show no scene texts — the README tells the designer how to offer them.
 

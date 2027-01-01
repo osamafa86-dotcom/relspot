@@ -67,7 +67,7 @@ export interface JobOutput {
    * What a clip's own work took, in seconds: drawing its design, and putting it together with
    * the footage. Both are 0 for a final that is its approved preview.
    */
-  took?: { drawSec: number; encodeSec: number };
+  took?: { drawSec: number; encodeSec: number; again?: string[] };
 }
 
 export type JobFailureCode =

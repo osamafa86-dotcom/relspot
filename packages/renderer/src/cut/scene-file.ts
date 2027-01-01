@@ -1,7 +1,7 @@
 import type { Cut, Scene, Tone } from "@relspot/core";
-import { BACKDROP, containSize, coverSize, even, quoted, SCALER, soften } from "../compose.ts";
+import { BACKDROP, containSize, coverSize, even, quoted, SCALER, soften, toneMapped } from "../compose.ts";
 import type { PreparedImage, PreparedVideo } from "../media.ts";
-import { TONEMAP, VIDEO_INPUT } from "../video-probe.ts";
+import { VIDEO_INPUT } from "../video-probe.ts";
 import { along, cropPath, growthOf, type Keyed } from "./framing.ts";
 
 export interface Frame {
@@ -32,6 +32,28 @@ export interface Steadying {
   pass: "measure" | "undo";
   /** Where what was measured lies. */
   file: string;
+}
+
+/** The size at which a clip covers a frame, in even numbers: what steadies a picture ends at an odd one. */
+function coverOf(video: PreparedVideo, frame: Frame): Frame {
+  const { width, height } = coverSize(video, frame);
+  return { width: width + (width % 2), height: height + (height % 2) };
+}
+
+const MIB = 1024 ** 2;
+
+/**
+ * About how much memory making a scene takes, in MiB: the encoder at the frame's size, the
+ * frames a decoder holds of each clip that is read, and the steps of tone mapping.
+ */
+export function memoryOf(work: { taken: Taken; before?: Taken }, frame: Frame): number {
+  const shown = frame.width * frame.height;
+  const read = ({ source }: Taken): number => {
+    const pixels = source.width * source.height;
+    if (source.kind === "image") return (pixels * 9 + shown * 30) / MIB;
+    return (pixels * 1.5 * 14 * (source.hdr ? 2 : 1) + (source.hdr ? shown * 72 : 0)) / MIB;
+  };
+  return 60 + (shown * 90) / MIB + read(work.taken) + (work.before === undefined ? 0 : read(work.before));
 }
 
 const rate = (fps: Cut["fps"]): string => `${fps.num}/${fps.den}`;
@@ -109,13 +131,14 @@ function clipReading(
   const start = Math.max(0, Math.min(scene.inSec + skipped * speed, last));
   const long = (((frames + 2) * fps.den) / fps.num) * speed + 0.2;
   const matrix = video.hdr ? "bt709" : video.matrix;
-  const cover = coverSize(video, frame);
+  const cover = coverOf(video, frame);
+  const most = scene.whole === true ? coverSize(video, frame, BACKDROP.grow) : cover;
   const scaled = (size: Frame): string =>
     `scale=${size.width}:${size.height}:in_color_matrix=${matrix}:${TO_BT709}`;
   const first = [
     ...(speed === 1 ? [] : [`setpts=PTS/${speed}`]),
     `fps=fps=${rate(fps)}:start_time=0`,
-    ...(video.hdr ? [TONEMAP] : []),
+    ...(video.hdr ? toneMapped(video, most) : []),
     // Footage that ends early stands still on its last frame.
     "tpad=stop_mode=clone:stop=-1",
     `trim=end_frame=${frames}`,

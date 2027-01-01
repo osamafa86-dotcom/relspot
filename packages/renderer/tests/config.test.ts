@@ -130,6 +130,7 @@ describe("the settings of clips", () => {
       patience: 600,
       parallel: 1,
       scenes: 8,
+      scenesMiB: 64 * 1024 - 1280,
       minKbps: 2500,
     });
   });
@@ -139,6 +140,14 @@ describe("the settings of clips", () => {
     expect(() => cfg({ RELSPOT_VIDEO_PARALLEL: "0" })).toThrow(/RELSPOT_VIDEO_PARALLEL/);
     expect(cfg({ RELSPOT_VIDEO_SCENES: "6" }).video.scenes).toBe(6);
     expect(cfg({}).video.scenes).toBeGreaterThanOrEqual(2);
+  });
+
+  it("gives the scenes of a montage the memory the browser leaves", () => {
+    const own = { cores: 4, memoryBytes: 3 * GiB };
+    expect(cfg({}, own).video).toMatchObject({ scenes: 2, scenesMiB: 1792 });
+    expect(cfg({ RELSPOT_VIDEO_PARALLEL: "2" }, own).video.scenesMiB).toBe(896);
+    expect(cfg({}, { cores: 2, memoryBytes: 1 * GiB }).video.scenesMiB).toBe(512);
+    expect(cfg({ RELSPOT_VIDEO_SCENES_MIB: "6000" }, own).video.scenesMiB).toBe(6000);
   });
 
   it("follows the container's cores", () => {

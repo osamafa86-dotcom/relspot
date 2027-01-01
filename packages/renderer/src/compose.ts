@@ -95,6 +95,17 @@ export function coverSize(video: Sized, slot: Sized, grow = 1): { width: number;
   };
 }
 
+/**
+ * The filters that bring HDR footage, which is shown no larger than `most`, to ordinary
+ * colours. They work in floating point, so they are given no more pixels than are shown: a 4K
+ * frame is a hundred megabytes at every step of it.
+ */
+export function toneMapped(video: Sized, most: Sized): string[] {
+  const by = Math.min(1, most.width / video.width);
+  const size = (edge: number): number => Math.max(2, even(Math.round(edge * by)));
+  return [...(by < 1 ? [`scale=${size(video.width)}:${size(video.height)}:flags=lanczos`] : []), TONEMAP];
+}
+
 /** The size at which footage is whole inside a slot. */
 export function containSize(video: Sized, slot: Sized): { width: number; height: number } {
   const by = Math.min(slot.width / video.width, slot.height / video.height);
@@ -165,15 +176,7 @@ export function filterGraph(input: {
   const first: string[] = [];
   if (input.fps) first.push(`fps=fps=${rate(input.fps)}:start_time=0`);
   if (video.hdr) {
-    // Tone mapping works in floating point: it is given no more pixels than the output needs.
-    const most = fit === "cover" ? cover : fit === "contain" ? whole : backdrop;
-    const by = Math.min(1, most.width / video.width);
-    if (by < 1) {
-      first.push(
-        `scale=${Math.max(2, even(Math.round(video.width * by)))}:${Math.max(2, even(Math.round(video.height * by)))}:flags=lanczos`,
-      );
-    }
-    first.push(TONEMAP);
+    first.push(...toneMapped(video, fit === "cover" ? cover : fit === "contain" ? whole : backdrop));
   }
   let source = "[0:v]";
   if (first.length > 0) {

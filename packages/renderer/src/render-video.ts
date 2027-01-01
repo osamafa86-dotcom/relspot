@@ -122,7 +122,7 @@ export interface RenderedClip {
   durationSec: number;
   lowResolution: boolean;
   limited: boolean;
-  took: { drawSec: number; encodeSec: number };
+  took: { drawSec: number; encodeSec: number; again?: string[] };
 }
 
 /** The digest of every file in a folder, with their names. */
@@ -282,6 +282,7 @@ export async function renderVideo(
     const along = (): void =>
       tell(first.part * (cut === undefined ? first.drawn : 0.35 * first.drawn + 0.65 * first.put));
     let putting: Promise<PreparedVideo> | undefined;
+    let again: string[] = [];
     let wrong: unknown;
     const spoils = (error: unknown): never => {
       wrong ??= error;
@@ -294,6 +295,7 @@ export async function renderVideo(
         width: slot.width,
         height: slot.height,
         jobs: settings.scenes,
+        memoryMiB: settings.scenesMiB,
         threads: Math.min(4, settings.threads),
         timeoutMs: patience(video.durationSec),
         signal: both.signal,
@@ -303,6 +305,7 @@ export async function renderVideo(
         },
       });
       input.onScenes?.(made.files);
+      again = made.again;
       return made.video;
     };
     let frames: OverlayFrames;
@@ -355,7 +358,11 @@ export async function renderVideo(
       durationSec: done.durationSec,
       lowResolution: enlarged(video, frames.pageSlot, delivered) > 1.001 || frames.report.lowRes.length > 0,
       limited: done.limited,
-      took: { drawSec: seconds(drawn - started), encodeSec: seconds(performance.now() - drawn) },
+      took: {
+        drawSec: seconds(drawn - started),
+        encodeSec: seconds(performance.now() - drawn),
+        ...(again.length === 0 ? {} : { again }),
+      },
     };
     // A preview of the size its final is written at may be that final.
     if (!final && delivered === scale) await deps.madeClips.keep(key, input.out, said);
