@@ -139,7 +139,7 @@ const STYLE_NAME = "إطار فوشيا";
 
 /** What the editor writes for a montage, and what they ask for at its preview. */
 const MONTAGE_TEXT = "افتتاح خط المترو الجديد: من ورشة العمل إلى أول رحلة.";
-const SHORTER = "احذف المشهد الأول";
+const SHORTER = "احذف المشهد الأول واجعله دقيقة";
 /** The shots a request names, as the log of the footage writes them: number, seconds, or a picture. */
 function shotsIn(request: ClaudeRequest): { no: number; from: number; to: number }[] {
   const content = (request.body.messages as { content: { text?: string }[] }[])[0]?.content ?? [];
@@ -184,6 +184,7 @@ const tellsStories = (request: ClaudeRequest): unknown => {
   const shots = shotsIn(request);
   return {
     question: "",
+    askedSec: 0,
     stories: [storyOf(shots, "كما جرت"), storyOf([...shots].reverse(), "من النهاية")],
   };
 };
@@ -827,6 +828,8 @@ async function main(): Promise<void> {
     question: "",
     designerBrief: "",
     note: "حذفت المشهد الأول.",
+    // Longer than this material goes: it is asked for once more, then made as it is.
+    askedSec: 60,
     story: storyOf(shots.slice(1), "كما جرت"),
   }));
   since = newest(s);
@@ -838,6 +841,11 @@ async function main(): Promise<void> {
   );
   const secondCut = await lasts(renderer, movingCut(since));
   ok(`"${SHORTER}" was written, and the new preview lasts ${secondCut.toFixed(1)} s`);
+  const recuts = s.asked.filter((request) => request.step === "recut").length;
+  if (recuts !== 2) fail(`a video far from the length that was asked for was asked for ${recuts} times`);
+  if (!s.sent.some((m) => m.id > since && /والطول المطلوب 1:00/.test(m.text ?? "")))
+    fail("nothing says that the video is not as long as was asked for");
+  ok("a minute was asked for, which the material does not fill: the bot says how long it came out");
   s.press(admin, changedCut.id, buttonOf(changedCut, "j:7:ok:"));
   const montage = await s.until(
     "the final file of the montage",
