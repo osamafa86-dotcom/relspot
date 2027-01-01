@@ -255,7 +255,8 @@ These are for admins only, in their private chat, and name no request:
 - \`outlet_tell\`: the person's message says something about the outlet in \`workshop\`: its name, its colours, what it never publishes, how it writes, what to change in the sample. The program takes the whole message, word for word, so \`text\` stays null.
 - \`outlet_prepare\`: read what has come and draw a sample post of the outlet, with what was understood of it.
 - \`outlet_approve\`: save the outlet as the sample shows it. Only when the person clearly accepts the sample they were shown.
-- \`outlet_cancel\`: give up what was begun. Outlets that are there stay as they are.
+- \`outlet_later\`: put what was begun aside, to be finished another time: "I'll finish it later", "not now". What has come for it is kept, and the files the person sends from then on are for posts. \`outlet_open\` takes it up again.
+- \`outlet_cancel\`: give up what was begun, for good. Outlets that are there stay as they are.
 
 An outlet is deleted with the /outlets command, which also shows the identity of each; a group is given to an outlet by an admin with /link in that group.
 

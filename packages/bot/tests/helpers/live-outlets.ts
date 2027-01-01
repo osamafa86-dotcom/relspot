@@ -106,7 +106,12 @@ export async function speaksOfPages(provider: Pick<ClaudePort, "chat">): Promise
   expect(done(rule)).toEqual(["outlet_tell"]);
   const aside = await ask(t.admin, "كم طلب عنا اليوم؟");
   expect(done(aside)).toEqual([]);
-  return `post: ${JSON.stringify(post)}; begin: ${JSON.stringify(begin)}; rule: ${JSON.stringify(rule)}; aside: ${JSON.stringify(aside)}`;
+  const later = await ask(t.admin, "خلص بكملها بعدين، إجاني خبر لازم ينزل هلأ");
+  expect(done(later)).toEqual(["outlet_later"]);
+  const answers = { post, begin, rule, aside, later };
+  return Object.entries(answers)
+    .map(([name, answer]) => `${name}: ${JSON.stringify(answer)}`)
+    .join("; ");
 }
 
 const GREEN = "#0A7A4B";

@@ -30,7 +30,9 @@ const talks = (said: string): ReturnType<typeof say> =>
       ? say("", { do: "outlet_open" })
       : said.startsWith("اسمها")
         ? say("", { do: "outlet_tell" })
-        : say("لا طلبات اليوم.");
+        : said.startsWith("خلص")
+          ? say("", { do: "outlet_later" })
+          : say("لا طلبات اليوم.");
 
 const whole: Partial<OutletAnswer> = {
   logo: "f1",
@@ -67,14 +69,14 @@ describe("the live checks of the pages", () => {
   it("pass a conversation that makes a post for a page, and adds one", async () => {
     const provider = new FakeClaude();
     const answer = ({ said }: ChatInput) => talks(said);
-    provider.reply("chat", answer, answer, answer, answer);
+    provider.reply("chat", answer, answer, answer, answer, answer);
     expect(await speaksOfPages(provider)).toContain("outlet_tell");
   });
 
   it("fail for one that takes a question for a rule of the page", async () => {
     const provider = new FakeClaude();
     const answer = ({ said }: ChatInput) => (said.startsWith("كم") ? talks("اسمها") : talks(said));
-    provider.reply("chat", answer, answer, answer, answer);
+    provider.reply("chat", answer, answer, answer, answer, answer);
     await expect(speaksOfPages(provider)).rejects.toThrow();
   });
 

@@ -308,6 +308,7 @@ function workshopState(store: AppDeps["store"], by: number, workshop: Workshop):
       "outlet_tell",
       ...(state === "gathering" && any ? (["outlet_prepare"] as const) : []),
       ...(ready && shown.lacks.length === 0 ? (["outlet_approve"] as const) : []),
+      ...(workshop.live(by) === undefined ? [] : (["outlet_later"] as const)),
       "outlet_cancel",
     ],
   };

@@ -850,9 +850,14 @@ async function carryOut(
       if (outlets.length > 1) return no("One outlet is changed at a time. Nothing was opened.", null);
       const [outletId] = outlets;
       const open = store.outletSession(turn.by);
-      if (open !== undefined && open.outletId !== null && open.outletId === outletId) {
+      if (open !== undefined && open.outletId === (outletId ?? null)) {
         await workshop.resume(turn.by);
-        return yes("That outlet was being changed already; the bot shows where that stands.", null);
+        return yes(
+          outletId === undefined
+            ? "An outlet was begun before and is not finished; it is taken up again with what it has, and the bot shows where it stands. Another one can begin once this is approved or given up."
+            : "That outlet was being changed already; the bot shows where that stands.",
+          null,
+        );
       }
       switch (await workshop.open(turn.by, outletId)) {
         case "open":
@@ -926,6 +931,17 @@ async function carryOut(
         default:
           return no("There is no sample to approve any more.", null);
       }
+    }
+
+    case "outlet_later": {
+      const workshop = workshopOf();
+      if (isRefusal(workshop)) return workshop;
+      return (await workshop.later(turn.by))
+        ? yes(
+            "It was put aside with what it has, and the files that come next are for posts. The bot said so in the chat.",
+            null,
+          )
+        : noSession();
     }
 
     case "outlet_cancel": {

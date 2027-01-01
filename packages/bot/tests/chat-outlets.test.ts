@@ -261,7 +261,7 @@ describe("a page added in a conversation", () => {
       outlet: null,
       live: true,
       material: { pictures: 1, fonts: [], documents: 0, words: 1 },
-      can: ["outlet_tell", "outlet_prepare", "outlet_cancel"],
+      can: ["outlet_tell", "outlet_prepare", "outlet_later", "outlet_cancel"],
     });
     expect(labels(last(t, t.admin))).toContain(B.approveOutlet);
 
@@ -270,7 +270,7 @@ describe("a page added in a conversation", () => {
     await t.app.settled();
     expect(shownTo(t.claude.inputs("chat").at(-1))).toMatchObject({
       identity: { name: "الشمال بوست", language: "ar" },
-      can: ["outlet_tell", "outlet_approve", "outlet_cancel"],
+      can: ["outlet_tell", "outlet_approve", "outlet_later", "outlet_cancel"],
     });
     expect(t.store.outlets().map(({ profile }) => profile.name)).toContain("الشمال بوست");
     expect(texts(t, t.admin)).toContain(M.outletAdded("الشمال بوست"));
@@ -287,9 +287,27 @@ describe("a page added in a conversation", () => {
     await run(t, { do: "outlet_tell" }, { as: t.admin, said: "غيّر اللون" });
     expect((await run(t, { do: "outlet_open" }, { as: t.admin })).done).toBe(false);
     expect((await run(t, { do: "outlet_open", outlets: ["الشمال"] }, { as: t.admin })).done).toBe(true);
+    // Put aside, it waits with what it has, and what comes next is not for it.
+    expect((await run(t, { do: "outlet_later" }, { as: t.admin })).done).toBe(true);
+    expect(texts(t, t.admin).at(-1)).toBe(M.outletAside);
+    expect(state(t, t.admin).workshop).toMatchObject({ live: false, material: { words: 1 } });
+    expect(state(t, t.admin).workshop?.can).not.toContain("outlet_later");
+    expect((await run(t, { do: "outlet_open", outlets: ["الشمال"] }, { as: t.admin })).done).toBe(true);
+    expect(state(t, t.admin).workshop).toMatchObject({ live: true });
     expect((await run(t, { do: "outlet_cancel" }, { as: t.admin })).done).toBe(true);
     expect(state(t, t.admin)).not.toHaveProperty("workshop");
     expect((await run(t, { do: "outlet_cancel" }, { as: t.admin })).done).toBe(false);
+  });
+
+  it("is taken up again by words when it is a new one that was put aside", async () => {
+    const t = await makeApp();
+    await run(t, { do: "outlet_open" }, { as: t.admin });
+    await run(t, { do: "outlet_tell" }, { as: t.admin, said: "اسمها الشمال بوست" });
+    await run(t, { do: "outlet_later" }, { as: t.admin });
+    const again = await run(t, { do: "outlet_open" }, { as: t.admin });
+    expect(again).toMatchObject({ done: true });
+    expect(again.result).toContain("not finished");
+    expect(state(t, t.admin).workshop).toMatchObject({ outlet: null, live: true, material: { words: 1 } });
   });
 
   it("is approved only as the admin had it before them when they wrote", async () => {
@@ -318,6 +336,7 @@ describe("a page added in a conversation", () => {
       "outlet_tell",
       "outlet_prepare",
       "outlet_approve",
+      "outlet_later",
       "outlet_cancel",
     ] as const) {
       expect((await run(t, { do: act })).result).toContain("admin");

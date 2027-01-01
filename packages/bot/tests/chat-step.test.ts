@@ -78,7 +78,7 @@ describe("the shape of a conversation's answer", () => {
       outlets: ["الشمال"],
     }));
     expect(chatSchema.parse({ reply: "", actions: all }).actions.map((a) => a.do)).toEqual([...CHAT_ACTIONS]);
-    expect(CHAT_ACTIONS).toHaveLength(26);
+    expect(CHAT_ACTIONS).toHaveLength(27);
   });
 
   it("refuses an action it does not know, and a part it was not asked for", () => {

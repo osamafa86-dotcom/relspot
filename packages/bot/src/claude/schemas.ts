@@ -240,6 +240,7 @@ export const CHAT_ACTIONS = [
   "outlet_tell",
   "outlet_prepare",
   "outlet_approve",
+  "outlet_later",
   "outlet_cancel",
 ] as const;
 export type ChatDo = (typeof CHAT_ACTIONS)[number];
