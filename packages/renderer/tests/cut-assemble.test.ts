@@ -132,7 +132,7 @@ describe("assembling a cut", () => {
     const made = await assemble({
       id: "phone",
       fps,
-      scenes: [scene("a", "m6", 0.2, 1.2), scene("b", "m1", 0.1, 0.9)],
+      scenes: [scene("a", "m6", 0.2, 1.2), scene("b", "m1", 0.15, 0.95)],
     });
     expect(made.video).toMatchObject({ hdr: false, matrix: "bt709" });
     const facts = await probeOutput(made.video.file);
