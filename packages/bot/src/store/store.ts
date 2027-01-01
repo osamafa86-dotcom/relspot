@@ -7,10 +7,11 @@ import type { AiProvider, AiStep } from "../ai/steps.ts";
 import type { ChatDone } from "../claude/prompts.ts";
 import type { StoredFile } from "../design-files.ts";
 import { FINISHED, type JobState, MOVES, QUEUED, type Stage } from "../job-states.ts";
+import { plainName } from "../narration/pronounce.ts";
 import { filesOf, type OutletProfile, outletProfileSchema, plainProfile } from "../outlets/profile.ts";
 import type { OutletSession } from "../outlets/session.ts";
 import { type Place, seatOf, type Where } from "../places.ts";
-import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from "./schema.ts";
+import { MIGRATIONS, SCHEMA, SCHEMA_VERSION, SEED } from "./schema.ts";
 
 export interface UserRow {
   telegramId: number;
@@ -75,6 +76,39 @@ export interface MediaSource {
   md5?: string;
 }
 
+/** A voice a text can be read in. */
+export interface VoiceRow {
+  id: number;
+  /** What the editors call it: «مراسل جنين». */
+  name: string;
+  /** Its id at the speech service. */
+  voiceId: string;
+  /** Whose voice it is agreed to being published with it. Until then it is for trials. */
+  agreed: boolean;
+  addedBy: number;
+  addedAt: number;
+}
+
+/** How a name is said. */
+export interface PronunciationRow {
+  name: string;
+  /** With its vowel marks, as somebody wrote it. Empty: it was given in the phonetic alphabet. */
+  marked: string;
+  ipa: string;
+  /** Who wrote it. Null: it came with the bot. */
+  byUser: number | null;
+  at: number;
+}
+
+/** What a file is that the bot read aloud itself, and somebody approved. */
+export interface NarrationOf {
+  /** The voice, by its row, and what it was called. */
+  voice: number;
+  name: string;
+  /** What is said in it, and when. */
+  lines: { fromSec: number; toSec: number; text: string }[];
+}
+
 /** A file named by a link, as it is recorded before it is fetched. */
 export interface SourcedFile {
   kind: FileKind | "text";
@@ -102,6 +136,8 @@ export interface JobMediaRow {
   bytes: number | null;
   /** Of a file that came from elsewhere: its `fileId` is empty, and its number is below zero. */
   source?: MediaSource;
+  /** Of an approved narration. */
+  narration?: NarrationOf;
 }
 
 /** A document that came with a montage: what is written in it is material, and it is no media. */
@@ -420,7 +456,10 @@ export class Store {
         this.#migrate(found, version, opts.migrations ?? MIGRATIONS);
       }
       this.#db.exec(SCHEMA);
-      if (found === undefined) this.setMeta("schema_version", String(version));
+      if (found === undefined) {
+        this.#db.exec(SEED);
+        this.setMeta("schema_version", String(version));
+      }
     } catch (error) {
       this.#db.close();
       throw error;
@@ -852,6 +891,124 @@ export class Store {
       .immediate();
   }
 
+  // ----- narrations
+
+  #toVoice(row: Row): VoiceRow {
+    return {
+      id: row.id as number,
+      name: row.name as string,
+      voiceId: row.voice_id as string,
+      agreed: row.agreed === 1,
+      addedBy: row.added_by as number,
+      addedAt: row.added_at as number,
+    };
+  }
+
+  /** The voices a text can be read in, the oldest first. */
+  voices(): VoiceRow[] {
+    return (this.#db.prepare("SELECT * FROM voices ORDER BY id").all() as Row[]).map(this.#toVoice);
+  }
+
+  voice(id: number): VoiceRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM voices WHERE id = ?").get(id) as Row | undefined;
+    return row === undefined ? undefined : this.#toVoice(row);
+  }
+
+  /**
+   * Keeps a voice under a name. A name that is there gets the new id. Another voice is
+   * somebody else's: whether its owner agreed is asked anew.
+   */
+  setVoice(v: { name: string; voiceId: string; by: number }, now: number): VoiceRow {
+    return this.#db
+      .transaction((): VoiceRow => {
+        const known = this.voices().find((voice) => plainName(voice.name) === plainName(v.name));
+        if (known === undefined) {
+          const { lastInsertRowid } = this.#db
+            .prepare("INSERT INTO voices (name, voice_id, added_by, added_at) VALUES (?, ?, ?, ?)")
+            .run(v.name, v.voiceId, v.by, now);
+          return this.voice(Number(lastInsertRowid)) as VoiceRow;
+        }
+        this.#db
+          .prepare(
+            `UPDATE voices SET name = ?, agreed = CASE WHEN voice_id = ? THEN agreed ELSE 0 END, voice_id = ?
+             WHERE id = ?`,
+          )
+          .run(v.name, v.voiceId, v.voiceId, known.id);
+        return this.voice(known.id) as VoiceRow;
+      })
+      .immediate();
+  }
+
+  setVoiceAgreed(id: number, agreed: boolean): boolean {
+    return (
+      this.#db.prepare("UPDATE voices SET agreed = ? WHERE id = ?").run(agreed ? 1 : 0, id).changes === 1
+    );
+  }
+
+  deleteVoice(id: number): boolean {
+    return this.#db.prepare("DELETE FROM voices WHERE id = ?").run(id).changes === 1;
+  }
+
+  /** How names are said, by the alphabet. */
+  pronunciations(): PronunciationRow[] {
+    return (this.#db.prepare("SELECT * FROM pronunciations ORDER BY plain").all() as Row[]).map((row) => ({
+      name: row.name as string,
+      marked: row.marked as string,
+      ipa: row.ipa as string,
+      byUser: row.by_user as number | null,
+      at: row.at as number,
+    }));
+  }
+
+  /** Keeps how a name is said, in place of what was known of it. */
+  setPronunciation(p: { name: string; marked: string; ipa: string; by: number }, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO pronunciations (plain, name, marked, ipa, by_user, at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (plain) DO UPDATE SET
+           name = excluded.name, marked = excluded.marked, ipa = excluded.ipa,
+           by_user = excluded.by_user, at = excluded.at`,
+      )
+      .run(plainName(p.name), p.name, p.marked, p.ipa, p.by, now);
+  }
+
+  deletePronunciation(name: string): boolean {
+    return this.#db.prepare("DELETE FROM pronunciations WHERE plain = ?").run(plainName(name)).changes === 1;
+  }
+
+  /** What is known of the narration of a request, as it was kept. */
+  narration(jobId: number): unknown | undefined {
+    const row = this.#db.prepare("SELECT data FROM job_narrations WHERE job_id = ?").get(jobId) as
+      | Row
+      | undefined;
+    return row === undefined ? undefined : parsed(row.data);
+  }
+
+  setNarration(jobId: number, data: unknown, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO job_narrations (job_id, data, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (job_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(jobId, json(data), now);
+  }
+
+  /** Takes the approved narration out of a request's material, before another takes its place. */
+  dropNarration(jobId: number): void {
+    this.#db.prepare("DELETE FROM job_media WHERE job_id = ? AND narration IS NOT NULL").run(jobId);
+  }
+
+  /** The requests that are still gathering and have a narration of their own. */
+  narrated(): number[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT n.job_id FROM job_narrations n JOIN jobs j ON j.id = n.job_id
+         WHERE j.state IN ('collecting', 'expired') ORDER BY n.job_id`,
+      )
+      .all() as Row[];
+    return rows.map((row) => row.job_id as number);
+  }
+
   // ----- the permanent archive
 
   /** Delivered jobs whose files are on the disk and not yet in the archive, the longest delivered first. */
@@ -952,8 +1109,8 @@ export class Store {
       .prepare(
         `INSERT INTO job_media
            (chat_id, message_id, job_id, kind, file_id, file, file_name, mime, sent_as_file, width, height, bytes,
-            source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
+            source, narration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (chat_id, message_id) DO NOTHING`,
       )
       .run(
         m.chatId,
@@ -969,6 +1126,7 @@ export class Store {
         m.height,
         m.bytes,
         json(m.source),
+        json(m.narration),
       );
     return result.changes === 1;
   }
@@ -1069,6 +1227,7 @@ export class Store {
       height: row.height as number | null,
       bytes: row.bytes as number | null,
       ...sourceOf(row),
+      ...(row.narration === null ? {} : { narration: parsed(row.narration) as NarrationOf }),
     }));
   }
 

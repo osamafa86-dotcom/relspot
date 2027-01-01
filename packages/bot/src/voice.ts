@@ -56,7 +56,7 @@ const LONG_MS = 5 * 60_000;
 const REASON_SHOWN = 200;
 
 /** What a failed answer says about itself, as far as it can be read. */
-function reasonOf(body: unknown): string {
+export function reasonOf(body: unknown): string {
   if (typeof body !== "object" || body === null) return "";
   const detail = (body as { detail?: unknown }).detail;
   if (typeof detail === "string") return detail;

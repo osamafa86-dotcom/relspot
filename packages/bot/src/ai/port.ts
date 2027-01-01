@@ -19,6 +19,7 @@ import {
 } from "../claude/schemas.ts";
 import { footageRequest, listenRequest, recutRequest, storyRequest } from "../montage/prompts.ts";
 import { footageSchema, heardSchema, recutSchema, storySchema, toRecutOutcome } from "../montage/schemas.ts";
+import { readingRequest, readingSchema } from "../narration/reading.ts";
 import { outletsRequest, profileRequest } from "../outlets/prompts.ts";
 import { outletAnswerSchema, outletsMeantSchema } from "../outlets/schemas.ts";
 import type { AiStep } from "./steps.ts";
@@ -45,6 +46,7 @@ export function portOf(ask: Ask): ClaudePort {
   return {
     understand: (input) => ask("understand", understandRequest(input), draftSchema),
     outletsMeant: (input) => ask("understand", outletsRequest(input), outletsMeantSchema),
+    reading: (input) => ask("understand", readingRequest(input), readingSchema),
     outletProfile: (input, signal) => ask("design", profileRequest(input), outletAnswerSchema, until(signal)),
     async edit(input) {
       const { output, usage } = await ask("edit", editRequest(input), editSchema);

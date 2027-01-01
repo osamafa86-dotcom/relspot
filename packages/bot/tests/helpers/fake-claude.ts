@@ -21,6 +21,7 @@ import type {
   RecutOutcome,
   StoryOutcome,
 } from "../../src/montage/schemas.ts";
+import type { Reading, ReadingInput } from "../../src/narration/reading.ts";
 import { outletsNamedIn } from "../../src/outlets/names.ts";
 import type { OutletProfileInput, OutletsInput } from "../../src/outlets/prompts.ts";
 import type { OutletAnswer, OutletsMeant } from "../../src/outlets/schemas.ts";
@@ -30,6 +31,7 @@ import { identityAnswer } from "./outlets.ts";
 type Texts = { platform: string; text: string }[];
 interface Steps {
   outlets: { input: OutletsInput; output: OutletsMeant };
+  reading: { input: ReadingInput; output: Reading };
   outlet: { input: OutletProfileInput; output: OutletAnswer };
   understand: { input: UnderstandInput; output: Draft };
   edit: { input: EditInput; output: EditOutcome };
@@ -85,7 +87,7 @@ export const plainScene = (shot: number, fromSec: number, toSec: number): RawSce
 
 export const usageEntry = (step: FakeStep): StepUsage => ({
   // Whom a request is for is asked as a part of understanding it, and a page's identity of the designer.
-  step: step === "outlets" ? "understand" : step === "outlet" ? "design" : step,
+  step: step === "outlets" || step === "reading" ? "understand" : step === "outlet" ? "design" : step,
   model: "claude-opus-5-6",
   servedModel: "claude-opus-5-6",
   inputTokens: 100,
@@ -108,6 +110,7 @@ export class FakeClaude implements ClaudePort {
   readonly designSignals: (AbortSignal | undefined)[] = [];
   #script: { [S in FakeStep]: Answer<S>[] } = {
     outlets: [],
+    reading: [],
     outlet: [],
     understand: [],
     edit: [],
@@ -209,6 +212,11 @@ export class FakeClaude implements ClaudePort {
   /** Every outlet the text names is meant, unless a test says otherwise. */
   outletsMeant(input: OutletsInput): Promise<StepResult<OutletsMeant>> {
     return this.#answer("outlets", input, () => ({ outlets: outletsNamedIn(input.text, input.outlets) }));
+  }
+
+  /** All of the text is read aloud, and no name in it is hard, unless a test says otherwise. */
+  reading(input: ReadingInput): Promise<StepResult<Reading>> {
+    return this.#answer("reading", input, () => ({ script: input.text, names: [] }));
   }
 
   /** The identity as it stands, else a whole one whose logo is the first picture that was sent. */

@@ -397,12 +397,13 @@ describe("a command the bot does not know", () => {
 });
 
 describe("the command menu", () => {
-  it("lists the editors' commands, and /outlets, /groups, /users, /deltemplate and /ai for the admins only", () => {
+  it("lists the editors' commands, and /outlets, /groups, /users, /deltemplate, /voices and /ai for the admins only", () => {
     expect(COMMANDS.map((c) => c.command)).toEqual([
       "start",
       "help",
       "montage",
       "templates",
+      "names",
       "status",
       "history",
       "cancel",
@@ -413,6 +414,7 @@ describe("the command menu", () => {
       "groups",
       "users",
       "deltemplate",
+      "voices",
       "ai",
     ]);
     // Everyone in a group sees its menu: /link stands there, and nothing of the admins' own chat.
@@ -420,6 +422,7 @@ describe("the command menu", () => {
       "help",
       "montage",
       "templates",
+      "names",
       "status",
       "history",
       "cancel",

@@ -210,6 +210,8 @@ export function buildPageData(
     },
     ...(duration === undefined ? {} : { duration, motion: motionForm(motion, duration) }),
     ...(scenes.length === 0 ? {} : { scenes }),
+    // In a picture nothing is heard: only what lies over the clip carries the mark.
+    ...(opts.mode === "overlay" && clip?.from?.cut.generatedVoice ? { generatedVoice: true } : {}),
   };
 }
 

@@ -197,3 +197,51 @@ html[data-needs~="logo"][dir="rtl"] {
 .rs-line-rest {
   visibility: hidden;
 }
+
+/* «صوت مولّد»: what a viewer is told of a voice made by a machine, for as long as it is heard.
+   It stands across from the logo, at the logo's height, and carries its own ground, so that it
+   reads on any footage and in any template. */
+.rs-voice {
+  position: absolute;
+  top: var(--logo-top, 72px);
+  inset-inline-end: var(--edge, 72px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding-inline: 16px 18px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.58);
+  color: #fff;
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+html[data-size="9x16"] .rs-voice {
+  top: var(--logo-top, 288px);
+}
+
+.rs-voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.rs-voice-wave i {
+  width: 3px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.rs-voice-wave i:nth-child(2) {
+  height: 21px;
+}
+
+.rs-voice-wave i:nth-child(3) {
+  height: 14px;
+}

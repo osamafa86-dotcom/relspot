@@ -1,4 +1,4 @@
-import { runAction, shownPreviews, type TurnContext } from "../../src/chat/actions.ts";
+import { runAction, seenBy, type TurnContext } from "../../src/chat/actions.ts";
 import type { ChatDone } from "../../src/claude/prompts.ts";
 import type { ChatAction, ChatAnswer, ChatDo } from "../../src/claude/schemas.ts";
 import { createLogger } from "../../src/log.ts";
@@ -23,16 +23,25 @@ export function run(
   more: Partial<TurnContext> & { as?: FakeUser } = {},
 ): Promise<ChatDone> {
   const { as = t.editor, ...turn } = more;
+  const seen = seenBy(actionDeps(t), as.id);
   return runAction(
     actionDeps(t),
-    { ...t.app.intake, engine: t.app.engine, api: t.app.bot.api, workshop: t.app.workshop },
+    {
+      ...t.app.intake,
+      engine: t.app.engine,
+      api: t.app.bot.api,
+      workshop: t.app.workshop,
+      narration: t.app.narration,
+    },
     { jobId: null, text: null, templateId: null, outlets: [], ...action },
     {
       chatId: as.id,
       by: as.id,
       said: "كلام المحرّر",
       rawLength: 12,
-      shown: shownPreviews(actionDeps(t), as.id),
+      // A page's sample is left to the test, which says what the admin had seen of it.
+      shown: seen.shown,
+      sounds: seen.sounds,
       hurry: new AbortController().signal,
       ...turn,
     },

@@ -19,6 +19,9 @@ async function setup(over: { timeoutMs?: number; model?: string; trailingSlash?:
       model: over.model ?? "scribe_v3",
       maxSeconds: 300,
       timeoutMs: over.timeoutMs ?? 5000,
+      speechModel: "eleven_v4",
+      speechTimeoutMs: 5000,
+      speechMaxChars: 3000,
       baseUrl: over.trailingSlash === true ? `${server.url}/` : server.url,
     },
   });

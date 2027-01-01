@@ -103,6 +103,12 @@ export interface BotConfig {
     timeoutMs: number;
     /** Root of the service's API. */
     baseUrl: string;
+    /** The service's model that reads a text aloud. It has to know the phonetic alphabet. */
+    speechModel: string;
+    /** The time one reading may take. */
+    speechTimeoutMs: number;
+    /** A longer text is not read aloud. */
+    speechMaxChars: number;
   };
   /**
    * Google Drive, whose links a montage's material may come from. The key is not kept here:
@@ -481,6 +487,9 @@ export function loadBotConfig(env: Env, machine: { renderConcurrency: number }):
       maxSeconds: integer(env, "RELSPOT_VOICE_MAX_SECONDS", 300, 1, 3600),
       timeoutMs: integer(env, "RELSPOT_VOICE_TIMEOUT_MS", 120_000, 1000),
       baseUrl: voiceBaseUrl,
+      speechModel: text(env, "RELSPOT_SPEECH_MODEL") ?? "eleven_v4",
+      speechTimeoutMs: integer(env, "RELSPOT_SPEECH_TIMEOUT_MS", 180_000, 1000),
+      speechMaxChars: integer(env, "RELSPOT_SPEECH_MAX_CHARS", 3000, 50, 20_000),
     },
     drive: { baseUrl: driveBaseUrl },
     design: {

@@ -1,5 +1,6 @@
 import type { Focus } from "@relspot/core";
 import { printDistance, type Scouting, type Shot } from "@relspot/renderer";
+import type { NarrationOf } from "../store/store.ts";
 import type { RawLook } from "./schemas.ts";
 
 /** What speaks against a shot, by what was measured of it. None of them takes it away. */
@@ -61,6 +62,8 @@ export interface LogFile {
   /** Undefined while nobody has written out what is said. */
   said?: Said[];
   language?: string;
+  /** The bot read it aloud itself, in the voice of this name, and somebody approved it. */
+  narration?: string;
 }
 
 /** Everything known of a montage's material, in words and numbers. */
@@ -84,7 +87,8 @@ const MUSIC_PULSE = 0.3;
 
 const meets = (from: number, to: number, a: number, b: number): boolean => from < b && to > a;
 
-export const isMusic = (file: LogFile): boolean => file.kind === "audio" && file.pulse >= MUSIC_PULSE;
+export const isMusic = (file: LogFile): boolean =>
+  file.kind === "audio" && file.pulse >= MUSIC_PULSE && file.narration === undefined;
 
 /** What is said while a stretch of a file plays. */
 export const saidIn = (file: LogFile | undefined, fromSec: number, toSec: number): Said[] =>
@@ -95,6 +99,7 @@ export function buildLog(
   scoutings: readonly Scouting[],
   names: ReadonlyMap<string, string> = new Map(),
   notes = "",
+  narrations: ReadonlyMap<string, NarrationOf> = new Map(),
 ): ShotLog {
   const files: LogFile[] = [];
   const shots: LogShot[] = [];
@@ -109,6 +114,7 @@ export function buildLog(
       continue;
     }
     const sound = found.kind === "image" ? undefined : found;
+    const narration = narrations.get(found.id);
     files.push({
       id: found.id,
       kind: found.kind,
@@ -123,6 +129,14 @@ export function buildLog(
       beats: found.kind === "audio" ? found.beats : [],
       pulse: found.kind === "audio" ? found.pulse : 0,
       speech: sound?.speech ?? [],
+      // What is said in it is known to the letter: nobody has to write it out.
+      ...(narration === undefined
+        ? {}
+        : {
+            speech: [],
+            narration: narration.name,
+            said: narration.lines.map((line) => ({ ...line, speaker: "narrator" })),
+          }),
     });
     if (found.kind === "audio") continue;
     for (const shot of found.shots) {
@@ -216,9 +230,11 @@ export function describeLog(log: ShotLog, opts: { shots?: readonly LogShot[] } =
         ? "a picture"
         : file.kind === "video"
           ? `a clip of ${sec(file.durationSec)} s, ${file.hasAudio ? "with sound" : "silent"}`
-          : isMusic(file)
-            ? `music of ${sec(file.durationSec)} s${file.beats.length > 1 ? `, a beat every ${sec(beatOf(file))} s` : ""}`
-            : `a recording of ${sec(file.durationSec)} s, heard only`;
+          : file.narration !== undefined
+            ? `the narration, ${sec(file.durationSec)} s, heard only`
+            : isMusic(file)
+              ? `music of ${sec(file.durationSec)} s${file.beats.length > 1 ? `, a beat every ${sec(beatOf(file))} s` : ""}`
+              : `a recording of ${sec(file.durationSec)} s, heard only`;
     const size = file.kind === "audio" ? "" : `, ${file.width}×${file.height}`;
     const name = file.name === undefined ? "" : `, sent as ${JSON.stringify(file.name.slice(0, 120))}`;
     return `- ${file.id}: ${what}${size}${name}`;
@@ -283,7 +299,7 @@ function totalOf(log: ShotLog): string {
   ];
   // Where nobody wrote the words out, the stretches that were given to be written out.
   const speech = log.files
-    .filter((file) => !isMusic(file))
+    .filter((file) => !isMusic(file) && file.narration === undefined)
     .reduce(
       (total, file) =>
         total + sum((file.said ?? file.speech).map(({ fromSec, toSec }) => [fromSec, toSec] as const)),

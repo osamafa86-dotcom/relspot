@@ -106,6 +106,16 @@ const STORY_PARTS = `### A story
 - Avoid shots that are dark, blurred, shaky or a repeat, unless the picture is the news itself. The program takes the shake out of a shaky shot as far as it can, and brings light and colour of all the scenes close to each other.
 - \`whole\` is for a shot that must not be cropped.
 
+### A narration
+
+Where the list of files has "the narration", a recording was made of the team's text and approved by the team: the whole video stands under it. Without one, skip this part.
+
+- Name its file in \`voice\` for every scene, from the first to the last one, whatever you write in \`fromSec\`: the program counts where the voice has got to. It is heard whole, once and in order, and nothing of it may be left out.
+- The scenes together last as long as the narration, or a second or two longer. Add them up. This decides the length, whatever is said elsewhere about how long a video is.
+- What is said with the seconds of its file tells you when each sentence is heard. Show then what the sentence speaks of, where the material has it, and change the picture where a sentence or a part of it ends.
+- Somebody in the footage may be heard between two of its sentences when what they say matters: that scene has no \`voice\`, its \`sound\` is "full", and the narration waits. Never in the middle of a sentence. All other sound of the footage is not heard.
+- The viewer hears the words: a text on a scene gives the place, a name or a figure, and does not write out the sentence that is being said.
+
 ### The text of the scenes
 
 The template's card stands at the beginning and its end card at the end. Between them a scene may carry a text of its own, where the template offers it: \`sceneTexts\` in the catalogue says which kinds, from which second of the video (\`fromSec\`) and until how long before its end (\`untilSec\`), and how many characters. A video shorter than about fourteen seconds has room for the card only.

@@ -147,6 +147,23 @@
     return made;
   }
 
+  /** What a viewer is told of a voice that no person spoke, by the language of the piece. */
+  const GENERATED_VOICE = { ar: "صوت مولّد", tr: "Yapay ses" };
+
+  /** Says on the page that the voice in the clip was made by a machine. No template can leave it out. */
+  function addVoiceMark() {
+    if (!data.generatedVoice) return;
+    const mark = document.createElement("div");
+    mark.className = "rs-voice";
+    const wave = document.createElement("span");
+    wave.className = "rs-voice-wave";
+    wave.append(...[0, 1, 2, 3].map(() => document.createElement("i")));
+    const words = document.createElement("span");
+    words.textContent = GENERATED_VOICE[data.lang.toLowerCase().split("-")[0]] ?? "AI voice";
+    mark.append(wave, words);
+    document.body.append(mark);
+  }
+
   function addPicture(slot, item, fit, blurred) {
     const img = document.createElement("img");
     img.alt = "";
@@ -741,6 +758,7 @@
     applyConditions();
     fillFields();
     const scenes = addScenes();
+    addVoiceMark();
     const pictures = fillSlots();
     await drawn([...pictures, ...looks, ...setLogos()]);
     await fontsLoaded();

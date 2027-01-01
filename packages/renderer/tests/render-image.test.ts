@@ -197,6 +197,23 @@ describe("renderImage", () => {
 });
 
 describe("buildPageData", () => {
+  it("marks a generated voice over the clip, and not in a picture, where nothing is heard", async () => {
+    const clip = {
+      ...{ id: "v1", kind: "video", file: "/v1.mp4", width: 1920, height: 1080, durationSec: 4 },
+      from: { cut: { id: "v1", maxSec: 60, scenes: [], generatedVoice: true } },
+    } as unknown as PreparedMedia;
+    const marked = (mode: "image" | "overlay", over: PreparedMedia) =>
+      buildPageData(template(), deps.brand, { ...basePiece, media: {} }, "9:16", [over], { mode })
+        .generatedVoice;
+    expect(marked("overlay", clip)).toBe(true);
+    expect(marked("image", clip)).toBeUndefined();
+    const plain = {
+      ...clip,
+      from: { cut: { id: "v1", maxSec: 60, scenes: [] } },
+    } as unknown as PreparedMedia;
+    expect(marked("overlay", plain)).toBeUndefined();
+  });
+
   const template = () => {
     const t = deps.catalog.get("rt-basic");
     if (!t) throw new Error("fixture rt-basic is missing");

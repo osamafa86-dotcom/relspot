@@ -47,6 +47,8 @@ export interface PageData {
   motion?: MotionForm | undefined;
   /** What the scenes of a montage have to say, and when, in seconds of the whole. */
   scenes?: PageScene[] | undefined;
+  /** A voice in the clip was made by a machine: the page says so for as long as it is seen. */
+  generatedVoice?: boolean | undefined;
 }
 
 export interface PageScene extends SceneText {

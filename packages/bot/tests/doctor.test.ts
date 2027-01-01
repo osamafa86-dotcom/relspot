@@ -137,6 +137,7 @@ describe("the doctor", () => {
       "ok designer",
       "ok conversation",
       "ok voice",
+      "ok narration",
       "ok drive",
       "ok montage",
       "ok renderer",
@@ -304,6 +305,7 @@ describe("the doctor", () => {
       "designer",
       "conversation",
       "voice",
+      "narration",
       "drive",
       "montage",
       "renderer",
@@ -462,8 +464,8 @@ describe("the doctor", () => {
     writeFileSync(dir, "");
     const blocked = await command([], m.env, m.opts);
     expect(blocked.code).toBe(1);
-    expect(blocked.lines[11]).toMatch(/^fail team templates +.*cannot be written/);
-    expect(blocked.lines[11]).toContain(dir);
+    expect(blocked.lines[12]).toMatch(/^fail team templates +.*cannot be written/);
+    expect(blocked.lines[12]).toContain(dir);
   });
 
   it("fails renderer by name and exits 1: another version, and no answer", async () => {
@@ -471,9 +473,9 @@ describe("the doctor", () => {
     const other = await rendererService("9.9.9", 1, { templates: true });
     const mixed = await command([], { ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts);
     expect(mixed.code).toBe(1);
-    expect(mixed.lines[10]).toMatch(/^fail renderer /);
-    expect(mixed.lines[10]).toContain("9.9.9");
-    expect(mixed.lines[10]).toContain(VERSION);
+    expect(mixed.lines[11]).toMatch(/^fail renderer /);
+    expect(mixed.lines[11]).toContain("9.9.9");
+    expect(mixed.lines[11]).toContain(VERSION);
 
     await other.close();
     const silent = named(await diagnose({ ...m.env, RELSPOT_RENDERER_URL: other.url }, m.opts), "renderer");
@@ -506,7 +508,7 @@ describe("the doctor", () => {
 
     const noFfmpeg = await command([], m.env, { ...m.opts, run: tools(["ffmpeg"]) });
     expect(noFfmpeg.code).toBe(1);
-    expect(noFfmpeg.lines[12]).toMatch(/^fail tools +.*ffmpeg is not installed/);
+    expect(noFfmpeg.lines[13]).toMatch(/^fail tools +.*ffmpeg is not installed/);
 
     const noHeif = await without({ run: tools(["heif-dec", "heif-convert"]) });
     expect(noHeif).toMatchObject({ status: "fail" });
@@ -570,7 +572,7 @@ describe("the doctor", () => {
     const m = await machine({ RELSPOT_TIME_ZONE: undefined });
     const { code, lines } = await command([], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[13]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
+    expect(lines[14]).toMatch(/^warn time zone +RELSPOT_TIME_ZONE is not set/);
     expect(lines.at(-1)).toBe("ready, with 1 warning");
   });
 
@@ -587,6 +589,7 @@ describe("the doctor", () => {
       "ok designer",
       "ok conversation",
       "ok voice",
+      "ok narration",
       "ok drive",
       "ok montage",
       "ok renderer",
@@ -750,7 +753,8 @@ describe("the doctor", () => {
     expect(good.lines.find((line) => line.includes("voice live"))).toMatch(
       /^ok {3}voice live +the service took the key and a test sound$/,
     );
-    expect(voice.calls).toHaveLength(1);
+    // The tone, and the question whether the key may have a text read.
+    expect(voice.calls).toHaveLength(2);
     expect(voice.calls[0]?.headers["xi-api-key"]).toBe(VOICE_KEY);
     expect(voice.calls[0]?.fields.model_id).toBe("scribe_v3");
     expect(voice.calls[0]?.file?.bytes.equals(testTone())).toBe(true);
@@ -775,6 +779,33 @@ describe("the doctor", () => {
     // Without a key there is nothing to try.
     const none = await diagnose(m.env, { ...m.opts, live: true });
     expect(none.some((check) => check.name === "voice live")).toBe(false);
+  });
+
+  it("live: says whether the key may have a text read, which stops nothing else when it may not", async () => {
+    const m = await machine();
+    const voice = await voiceServer();
+    voice.hears("");
+    expect(named(await diagnose(m.env, { ...m.opts, live: true }), "narration").detail).toBe(
+      "off: it needs ELEVENLABS_API_KEY",
+    );
+    const env = { ...m.env, ELEVENLABS_API_KEY: VOICE_KEY, RELSPOT_ELEVENLABS_BASE_URL: voice.url };
+    const quiet = await diagnose(env, m.opts);
+    expect(named(quiet, "narration").detail).toBe(
+      "on: eleven_v4, texts up to 3000 characters; an admin adds the voices with /voices",
+    );
+    expect(voice.calls).toHaveLength(0);
+
+    voice.speaks(404, { detail: { status: "voice_not_found", message: "A voice was not found." } });
+    const may = named(await diagnose(env, { ...m.opts, live: true }), "narration live");
+    expect(may).toMatchObject({ status: "ok", detail: "the key may have texts read aloud" });
+
+    voice.speaks(401, { detail: { status: "missing_permissions", message: `No, ${VOICE_KEY}` } });
+    const refused = await command(["--live"], env, m.opts);
+    expect(refused.code).toBe(0);
+    const line = refused.lines.find((candidate) => candidate.includes("narration live"));
+    expect(line).toMatch(/^warn narration live +no narration can be made: /);
+    expect(line).toContain("switch Text to Speech on for this key");
+    expect(refused.lines.join("\n")).not.toContain(VOICE_KEY);
   });
 
   it("says whether Drive can be read and whom a folder is shared with, and names a refused key", async () => {
@@ -816,8 +847,8 @@ describe("the doctor", () => {
     const m = await machine();
     const { code, lines } = await command(["--live"], m.env, m.opts);
     expect(code).toBe(0);
-    expect(lines[14]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
-    expect(lines[15]).toMatch(/^ok {3}admins +2 of 2 were told$/);
+    expect(lines[15]).toMatch(/^ok {3}claude live +answered by claude-opus-5-6$/);
+    expect(lines[16]).toMatch(/^ok {3}admins +2 of 2 were told$/);
 
     expect(m.claude.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     const sent = m.telegram.calls.filter((call) => call.method === "sendMessage");

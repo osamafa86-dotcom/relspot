@@ -426,7 +426,10 @@ export class MontageStage {
     const names = new Map(
       rows.flatMap((row) => (row.fileName === null ? [] : [[row.mediaId, row.fileName] as const])),
     );
-    const read = buildLog(found, names, text);
+    const narrations = new Map(
+      rows.flatMap((row) => (row.narration === undefined ? [] : [[row.mediaId, row.narration] as const])),
+    );
+    const read = buildLog(found, names, text, narrations);
     read.failed.push(...[...lost].map(([id, code]) => ({ id, code })));
     log.info("the material of a montage was scouted", {
       jobId: job.id,

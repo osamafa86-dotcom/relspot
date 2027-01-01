@@ -6,6 +6,7 @@ import type { ClaudePort } from "../../src/claude/client.ts";
 import { type BotConfig, loadBotConfig } from "../../src/config.ts";
 import type { Drive } from "../../src/drive.ts";
 import { createLogger } from "../../src/log.ts";
+import { createSpeaker } from "../../src/narration/speech.ts";
 import type { RendererPort } from "../../src/renderer-port.ts";
 import { Store } from "../../src/store/store.ts";
 import { createTranscriber } from "../../src/voice.ts";
@@ -62,7 +63,7 @@ export async function makeApp(
     archive?: Archive;
     /** Google Drive, for a bot that has a key to it. */
     drive?: Drive;
-    /** The key of the speech-to-text service, for a bot that understands voice messages. */
+    /** The key of the speech service, for a bot that understands voice messages and reads aloud. */
     voiceKey?: string;
   } = {},
 ): Promise<TestApp> {
@@ -112,7 +113,10 @@ export async function makeApp(
     ...(opts.drive === undefined ? {} : { drive: opts.drive }),
     ...(opts.voiceKey === undefined
       ? {}
-      : { transcriber: createTranscriber({ apiKey: opts.voiceKey, settings: config.voice }) }),
+      : {
+          transcriber: createTranscriber({ apiKey: opts.voiceKey, settings: config.voice }),
+          speaker: createSpeaker({ apiKey: opts.voiceKey, settings: config.voice }),
+        }),
   });
   tg.attach(app.bot);
   // Work still running when a test ends would write into a folder that is being removed.

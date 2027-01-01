@@ -15,6 +15,8 @@ import {
   MAX_MEDIA,
   takeFromDrive,
 } from "./montage/gather.ts";
+import { narrationAsked } from "./narration/asked.ts";
+import type { NarrationDesk } from "./narration/desk.ts";
 import {
   type Address,
   addressOf,
@@ -65,6 +67,8 @@ export interface IntakeHooks {
    * it is none of that, and goes where it always did.
    */
   workshop?: { file(msg: Message): Promise<boolean>; text(msg: Message, text: string): Promise<boolean> };
+  /** Holds a montage back whose text asks for a narration, until somebody approved the sound. */
+  narration?: Pick<NarrationDesk, "hold" | "waits" | "atWork" | "text">;
 }
 
 export interface Intake {
@@ -90,10 +94,11 @@ export interface Intake {
     opts?: { words?: string; messageId?: number },
   ): Promise<number | "disk_guard" | "over_budget">;
   /**
-   * Begins a montage that gathers. "empty": nothing has come that can be shown. While
-   * something is still on its way it begins as soon as that is here.
+   * Begins a montage that gathers. "empty": nothing has come that can be shown. "voice": its
+   * narration has to be approved first. While something is still on its way it begins as
+   * soon as that is here. `post`: a request that turned out to be no montage begins as well.
    */
-  begin(jobId: number, by: number): Promise<"begun" | "empty" | "gone">;
+  begin(jobId: number, by: number, opts?: { post?: boolean }): Promise<"begun" | "voice" | "empty" | "gone">;
   /** A video for each clip instead of a montage of them, while the request still gathers. */
   apart(jobId: number): Promise<boolean>;
   /** Takes up the requests that were still gathering when the last process ended. */
@@ -345,10 +350,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
   const busy = (jobId: number): boolean =>
     waits.has(jobId) || reading.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId);
 
-  async function start(job: JobRow, by = job.ownerId): Promise<void> {
+  /** Gives whether it began. It does not while its narration waits to be approved. */
+  async function start(job: JobRow, by = job.ownerId): Promise<boolean> {
     waits.get(job.id)?.();
     waits.delete(job.id);
     split.delete(job.id);
+    if (await hooks.narration?.hold(job, by)) return false;
     const moved = store.moveJob(
       job.id,
       job.state === "expired" ? "expired" : "collecting",
@@ -359,9 +366,10 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const said = notes.get(job.id);
     notes.delete(job.id);
     // Only the delivery that moved the job starts it: a repeat finds it gone.
-    if (!moved) return;
+    if (!moved) return true;
     if (said !== undefined) await bot.api.sendMessage(job.chatId, said.join("\n\n"), addressOf(job));
     await hooks.ready(job.id);
+    return true;
   }
 
   // ----- montages
@@ -445,6 +453,12 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
 
   /** Nothing more is on its way for a montage: begin it, or show what it has and what it waits for. */
   async function settleMontage(job: JobRow): Promise<void> {
+    if (hooks.narration?.waits(job.id)) {
+      const said = [...(notes.get(job.id) ?? []), M.narrationWaits(job.id)];
+      notes.delete(job.id);
+      await bot.api.sendMessage(job.chatId, said.join("\n\n"), addressOf(job));
+      return;
+    }
     const waits = gatheringNotes(job)?.kind;
     const has = gathered(store, job);
     if (hasFootage(has) && (waits === "begun" || (waits !== "button" && has.text))) {
@@ -466,7 +480,13 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     const links = deps.drive !== undefined && driveLinks(job.editorText).length > 0;
     if (job.kind === "post" && gatheringNotes(job)?.apart !== true) {
       const clips = store.listMedia(job.id).filter((file) => file.kind === "video").length;
-      if (clips > 1 || links) {
+      // A narration is laid over what is seen: that is a montage, of one file as well.
+      const narrated =
+        narrationAsked(
+          job.editorText,
+          store.voices().map(({ name }) => name),
+        ) !== undefined;
+      if (clips > 1 || links || narrated) {
         // A request that was asked for its text says anew what it waits for, now that it is a montage.
         store.patchJob(job.id, { kind: "montage", pending: null }, job.updatedAt);
         job = { ...job, kind: "montage", pending: null };
@@ -516,7 +536,9 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
    */
   function expired(job: JobRow): boolean {
     const byButton = gatheringNotes(job)?.kind === "button";
-    if ((job.editorText !== "" && !byButton) || busy(job.id)) return false;
+    const byVoice = hooks.narration?.waits(job.id) === true;
+    if ((job.editorText !== "" && !byButton && !byVoice) || busy(job.id)) return false;
+    if (hooks.narration?.atWork(job.id)) return false;
     const limit =
       job.kind === "montage" ? Math.max(GATHERING_MS, config.pendingTextMs) : config.pendingTextMs;
     if (clock.now() - job.updatedAt <= limit) return false;
@@ -819,6 +841,10 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     }
     const text = spoken(ctx, msg, raw);
     if (!isGroup(msg.chat.id) && (await hooks.workshop?.text(msg, text))) return;
+    const repliedTo = answered(msg)?.message_id;
+    const aboutSound = { chatId: msg.chat.id, text, by: msg.from?.id ?? msg.chat.id };
+    if (await hooks.narration?.text({ ...aboutSound, ...(repliedTo === undefined ? {} : { repliedTo }) }))
+      return;
     const where = whereOf(msg.chat, threadOf(msg), msg.from?.id ?? msg.chat.id);
     if (await takeLinks(ctx, msg, where, text, raw.length)) return;
     if (!continues(where) && (await hooks.text(ctx, text, raw.length))) return;
@@ -910,16 +936,20 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
     return job.id;
   }
 
-  async function begin(jobId: number, by: number): Promise<"begun" | "empty" | "gone"> {
+  async function begin(
+    jobId: number,
+    by: number,
+    { post = false }: { post?: boolean } = {},
+  ): Promise<"begun" | "voice" | "empty" | "gone"> {
     const job = store.getJob(jobId);
-    if (job?.kind !== "montage" || (job.state !== "collecting" && job.state !== "expired")) return "gone";
+    if (job === undefined || (job.kind !== "montage" && !(post && job.kind === "post"))) return "gone";
+    if (job.state !== "collecting" && job.state !== "expired") return "gone";
     if (reading.has(jobId) || [...albums.values()].some((album) => album.jobId === jobId)) {
       store.patchJob(jobId, { pending: { kind: "begun" } }, clock.now());
       return "begun";
     }
     if (!hasFootage(gathered(store, job))) return "empty";
-    await start(job, by);
-    return "begun";
+    return (await start(job, by)) ? "begun" : "voice";
   }
 
   async function apart(jobId: number): Promise<boolean> {
@@ -1004,7 +1034,8 @@ export function registerIntake(bot: Bot, deps: IntakeDeps, hooks: IntakeHooks): 
       for (const job of store.listJobs({ states: ["collecting"] }).reverse()) {
         // What Telegram still holds of the request arrives right after the start: the job
         // gets the usual quiet period before it begins, or is asked for its text.
-        if (!expired(job)) waitForMore(job.id);
+        // One whose narration waits goes on waiting: it was told so.
+        if (!expired(job) && hooks.narration?.waits(job.id) !== true) waitForMore(job.id);
       }
     },
     stop() {

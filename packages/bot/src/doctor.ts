@@ -26,6 +26,7 @@ import { createDrive, readDriveCredentials } from "./drive.ts";
 import { checkGemini, createGemini } from "./gemini/client.ts";
 import { envSecrets, maskOf } from "./log.ts";
 import { M } from "./messages.ts";
+import { createSpeaker, type Speaker } from "./narration/speech.ts";
 import { checkOpenAi, createOpenAi } from "./openai/client.ts";
 import { type DiskProbe, MIN_FREE_SHARE, systemDisk } from "./storage.ts";
 import { SCHEMA_VERSION } from "./store/schema.ts";
@@ -553,6 +554,22 @@ async function tryVoice(transcriber: Transcriber): Promise<Finding> {
   }
 }
 
+/** Whether the key may have a text read aloud. Nothing is read: the voice that is asked for does not exist. */
+async function trySpeaker(speaker: Speaker): Promise<Finding> {
+  try {
+    await speaker.mayBeUsed();
+    return { status: "ok", detail: "the key may have texts read aloud" };
+  } catch (error) {
+    // Everything else works without it: who asks for a narration is told.
+    const why = error instanceof VoiceError ? error.message : reason(error);
+    const how =
+      error instanceof VoiceError && error.code === "auth"
+        ? "; switch Text to Speech on for this key in ElevenLabs"
+        : "";
+    return { status: "warn", detail: `no narration can be made: ${why}${how}` };
+  }
+}
+
 /** One short request for a post's text, as the bot itself would make it. */
 async function askOnce(config: BotConfig, port: ClaudePort): Promise<Finding> {
   try {
@@ -688,6 +705,14 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
       detail: `on: ${model}, messages up to ${maxSeconds} s (the key is tried with --live)`,
     };
   });
+  await look("narration", () =>
+    voiceKey === ""
+      ? { status: "ok", detail: "off: it needs ELEVENLABS_API_KEY" }
+      : {
+          status: "ok",
+          detail: `on: ${settings.voice.speechModel}, texts up to ${settings.voice.speechMaxChars} characters; an admin adds the voices with /voices`,
+        },
+  );
   await look("drive", async () => {
     const credentials = readDriveCredentials(env.GOOGLE_DRIVE_KEY);
     if (credentials === undefined) {
@@ -745,6 +770,15 @@ export async function diagnose(env: Env, opts: DoctorOptions = {}): Promise<Chec
       await look("voice live", () =>
         tryVoice(
           createTranscriber({
+            apiKey: voiceKey,
+            settings: settings.voice,
+            ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+          }),
+        ),
+      );
+      await look("narration live", () =>
+        trySpeaker(
+          createSpeaker({
             apiKey: voiceKey,
             settings: settings.voice,
             ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),

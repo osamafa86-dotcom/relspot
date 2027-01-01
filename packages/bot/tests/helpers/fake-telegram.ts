@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Bot, HttpError, type Transformer } from "grammy";
 import type { BotFullInfo, Update } from "grammy/types";
@@ -56,6 +56,8 @@ export interface Sent {
   threadId?: number;
   /** What a message sent with sendVideo said of its clip. */
   video?: { width?: number; height?: number; duration?: number; streaming: boolean };
+  /** What a message sent with sendAudio said of its sound. */
+  audio?: { title?: string; performer?: string; duration?: number };
   deleted: boolean;
 }
 
@@ -688,6 +690,18 @@ export class FakeTelegram {
         return this.#message(this.#record(method, p, { files: [this.#upload(p.photo)] }), "photo");
       case "sendDocument":
         return this.#message(this.#record(method, p, { files: [this.#upload(p.document)] }), "document");
+      case "sendAudio": {
+        const sent = this.#record(method, p, { files: [this.#upload(p.audio)] });
+        if (!Number.isInteger(p.duration)) throw bad("a sound's length is a whole number");
+        sent.audio = { title: p.title, performer: p.performer, duration: p.duration } as Sent["audio"];
+        // What the bot sent it can fetch again, by the number Telegram gave the file.
+        const data = (p.audio as { fileData?: unknown }).fileData;
+        const source = path.join(this.filesDir, `sent-${sent.chatId}-${sent.id}.mp3`);
+        mkdirSync(this.filesDir, { recursive: true });
+        writeFileSync(source, data as Uint8Array);
+        this.#files.set(`sent-${sent.chatId}-${sent.id}`, { source, folder: "music", ext: "mp3" });
+        return this.#message(sent, "audio");
+      }
       case "sendVideo": {
         const sent = this.#record(method, p, { files: [this.#upload(p.video)] });
         const whole = (value: unknown): number | undefined => {
@@ -828,7 +842,7 @@ export class FakeTelegram {
     return sent;
   }
 
-  #message(sent: Sent, kind?: "photo" | "document" | "video"): Record<string, unknown> {
+  #message(sent: Sent, kind?: "photo" | "document" | "video" | "audio"): Record<string, unknown> {
     const file = sent.files[0];
     const id = `sent-${sent.chatId}-${sent.id}`;
     return {
@@ -853,6 +867,9 @@ export class FakeTelegram {
               file_size: file?.bytes,
             },
           }
+        : {}),
+      ...(kind === "audio"
+        ? { audio: { file_id: id, file_unique_id: `u${id}`, duration: sent.audio?.duration ?? 0 } }
         : {}),
       ...(kind === "document"
         ? {

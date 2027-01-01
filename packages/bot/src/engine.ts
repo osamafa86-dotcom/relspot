@@ -301,6 +301,8 @@ const MB = 1024 * 1024;
 const TELL_AGAIN_MS = 6 * 3_600_000;
 /** The key under which a round records that it said a clip was held under Telegram's limit. */
 const LIMITED_NOTE = "note:limited";
+/** The same for the word that a voice in it is for trials only. */
+const TRIAL_NOTE = "note:trial";
 /** How the log of a job calls the choice of a template by its editor. */
 const ANOTHER_TEMPLATE = "another template";
 /** And the choice of its outlets. */
@@ -2511,6 +2513,11 @@ export class JobEngine {
     );
   }
 
+  /** Asks for something of a request outside the engine's own work, and keeps what it used. */
+  asked<T>(jobId: number, request: () => Promise<StepResult<T>>): Promise<T> {
+    return this.#ask(jobId, request);
+  }
+
   /** One request to Claude. What it used is recorded whether it worked or not. */
   async #ask<T>(jobId: number, request: () => Promise<StepResult<T>>): Promise<T> {
     const { store, clock } = this.#deps;
@@ -3040,6 +3047,7 @@ export class JobEngine {
       ...remarks,
       ...(shortening === undefined ? [] : [M.shortened]),
       ...this.#outletNotices(job, result).map(M.outletNotice),
+      ...this.#trialOnly(job),
     ];
     const { shownName, several } = this.#identity(job);
     const ids = await sendPreview(api, job, result, {
@@ -4145,6 +4153,12 @@ export class JobEngine {
         store.markDelivered(jobId, job.round, LIMITED_NOTE, note.message_id, clock.now());
         store.linkMessage(job.chatId, note.message_id, jobId, "final", job.specRev);
       }
+      // Whoever lent the voice agreed to a trial and to nothing else: that is said with the files too.
+      for (const warning of sent.has(TRIAL_NOTE) ? [] : this.#trialOnly(job)) {
+        const note = await this.#tell(job, warning);
+        store.markDelivered(jobId, job.round, TRIAL_NOTE, note.message_id, clock.now());
+        store.linkMessage(job.chatId, note.message_id, jobId, "final", job.specRev);
+      }
       // The texts never hold the files back: if they could not be written, the editor is told after the files.
       await this.#deliverTexts(job);
     } catch (error) {
@@ -4180,6 +4194,18 @@ export class JobEngine {
     this.#texts.delete(jobId);
     // Kept for good outside this machine. It does not hold the editor's next step back.
     if (this.#deps.archive !== undefined) this.#deps.track(this.#archive(jobId));
+  }
+
+  /** What is said of a video that is heard in the voice of somebody who did not agree to its being published. */
+  #trialOnly(job: JobRow): string[] {
+    const { store } = this.#deps;
+    if (keptDraftSchema.safeParse(job.draft).data?.cut?.generatedVoice !== true) return [];
+    const voices = store
+      .listMedia(job.id)
+      .flatMap(({ narration }) => (narration === undefined ? [] : [narration]));
+    return voices
+      .filter(({ voice }) => store.voice(voice)?.agreed !== true)
+      .map(({ name }) => M.internalTrial(name));
   }
 
   /** In a group, where anyone can approve: who approved what is being delivered. */

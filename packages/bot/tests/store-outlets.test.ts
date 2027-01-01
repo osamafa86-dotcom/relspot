@@ -22,8 +22,8 @@ const builtin = (store: Store) =>
 
 describe("schema 7", () => {
   it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(7);
-    expect(opened().getMeta("schema_version")).toBe("7");
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(7);
+    expect(opened().getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
   });
 
   it("gives a database of version 6 the shape of a new one, and keeps what was in it", async () => {
@@ -41,7 +41,7 @@ describe("schema 7", () => {
     ).run();
     db.close();
     const store = opened(old);
-    expect(store.getMeta("schema_version")).toBe("7");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(7)).toMatchObject({ editorText: "نص الخبر", outletId: null, outletVersion: null });
     expect(store.groups()).toMatchObject([{ templateId: "news" }]);
     expect(store.outlets()).toEqual([]);
