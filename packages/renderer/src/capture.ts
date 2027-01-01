@@ -2,6 +2,7 @@ import { copyFile, link, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Piece, playedSec, type SizeId } from "@relspot/core";
 import { JobCancelledError } from "./cancel.ts";
+import type { Look } from "./look.ts";
 import type { PreparedMedia, PreparedVideo } from "./media.ts";
 import {
   type OpenedPage,
@@ -10,7 +11,7 @@ import {
   TemplatePageError,
   type VideoSlot,
 } from "./page.ts";
-import { assertSound, buildPageData, type RenderDeps } from "./render-image.ts";
+import { assertSound, buildPageData, pageFiles, type RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
 import { type FramePlan, frameTime, planFrames } from "./timeline.ts";
 
@@ -81,6 +82,8 @@ export async function captureStillOverlay(
     scale: number;
     deliveredScale?: number;
     file?: string;
+    /** What the clip looks like, for a page that judges the ground of its texts. */
+    look?: Look | undefined;
     urgent: boolean;
     beforeStart?: () => void;
   },
@@ -90,6 +93,7 @@ export async function captureStillOverlay(
   const data = buildPageData(template, deps.brand, input.piece, input.size, input.media, {
     mode: "overlay",
     outputScale: input.deliveredScale ?? input.scale,
+    ...(input.look === undefined ? {} : { look: input.look }),
   });
   return deps.pool.run(
     async (browser) => {
@@ -101,9 +105,7 @@ export async function captureStillOverlay(
         ownBrandDir: deps.ownBrandDir,
         sharedDir: deps.config.sharedDir,
         data,
-        mediaFiles: Object.fromEntries(
-          input.media.filter((item) => item.kind === "image").map((item) => [item.id, item.file]),
-        ),
+        mediaFiles: pageFiles(input.media, input.look),
         scale: input.scale,
         timeoutMs: deps.config.pageTimeoutMs,
       });
@@ -163,6 +165,8 @@ export async function captureOverlay(
     deliveredScale?: number;
     fps: { num: number; den: number };
     dir: string;
+    /** What the clip looks like, for a page that judges the ground of its texts. */
+    look?: Look | undefined;
     workers: number;
     urgent: boolean;
     signal?: AbortSignal;
@@ -182,11 +186,9 @@ export async function captureOverlay(
     mode: "overlay",
     outputScale: input.deliveredScale ?? input.scale,
     clipSec: video.durationSec,
+    ...(input.look === undefined ? {} : { look: input.look }),
   });
-  // The page draws around the clip, never the clip: only pictures are served to it.
-  const mediaFiles = Object.fromEntries(
-    input.media.filter((item) => item.kind === "image").map((item) => [item.id, item.file]),
-  );
+  const mediaFiles = pageFiles(input.media, input.look);
   const open = (browser: Parameters<typeof openTemplatePage>[0]): Promise<OpenedPage> =>
     openTemplatePage(browser, {
       template,

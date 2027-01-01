@@ -16,6 +16,8 @@
   --photo: 148px;
   --ground: var(--brand-primary);
   --on-ground: var(--brand-on-primary);
+  /* How much of the ground the shade on a photo lays, at its lightest, under the logo (data-legible). */
+  --laid-logo: 15%;
 }
 
 html[data-size="4x5"] {
@@ -105,6 +107,10 @@ html[dir="rtl"] .mark {
   white-space: pre-line;
 }
 
+html[dir="rtl"] .quote {
+  line-height: var(--rs-arabic-line);
+}
+
 .speaker {
   display: flex;
   align-items: center;
@@ -139,6 +145,18 @@ html[dir="rtl"] .mark {
   color: var(--brand-on-accent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+/* In Arabic the box goes down to hold the dots of a final ي, and the lines make room for it.
+   The last box reaches under its line: the padding keeps it inside the text. */
+html[dir="rtl"] .name {
+  max-height: 162px;
+  padding-bottom: 0.08em;
+  line-height: 1.5;
+}
+
+html[dir="rtl"] .name span {
+  padding-bottom: 0.277em;
 }
 
 .role {
@@ -208,4 +226,13 @@ html[data-identity-only] .portrait::after {
   height: calc(var(--logo-top) + 240px);
   background: linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent);
   content: "";
+}
+
+/* Over a photo too bright for the logo (data-legible in index.html), more of it behind the logo alone. */
+html[data-needs~="logo"]:is([data-identity-only], [data-size="16x9"]) .portrait::after {
+  height: 100%;
+  background:
+    var(--rs-behind-logo),
+    linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent) 0 0 / 100%
+    calc(var(--logo-top) + 240px) no-repeat;
 }

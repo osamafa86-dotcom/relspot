@@ -99,6 +99,14 @@ describe("a text split into its lines", () => {
       { headline: "تواجد للمستوطنين عند بوابة بلدة قصرة جنوب مدينة نابلس", tag: "مشاهد من المكان قبل قليل" },
     ],
     [
+      "Arabic in a padded box of several lines",
+      "ar",
+      {
+        headline: "تواجد للمستوطنين عند بوابة بلدة قصرة جنوب مدينة نابلس",
+        tag: "ثلاثة خطوط نقل جديدة للمدينة تبدأ عملها مطلع الأسبوع المقبل وتصل الأحياء الشرقية",
+      },
+    ],
+    [
       "Arabic with Latin and digits across the break",
       "ar",
       { headline: "انطلاق قمة Summit 2026 New York City (1,250) بمشاركة 22 دولة", tag: "WHO: 15 حالة" },
@@ -142,6 +150,27 @@ describe("a text split into its lines", () => {
     // The name after data-lines gives the first line's place to the whole page.
     expect(boxes.first).toEqual(boxes.own[0]);
   });
+
+  // Chromium sets an Arabic line of a cloned box apart by the box's padding where its text node
+  // ends with the space that ends the line.
+  for (const [name, lang, tag] of [
+    ["Arabic", "ar", "ثلاثة خطوط نقل جديدة للمدينة تبدأ عملها مطلع الأسبوع المقبل وتصل الأحياء الشرقية"],
+    ["Turkish", "tr", "Üç yeni ulaşım hattı birden geliyor ve şehrin doğu mahallelerine kadar uzanıyor"],
+  ] as const) {
+    it(`keeps every line's words where they stood in their padded box: ${name}`, async () => {
+      const o = await open({ headline: "x", tag }, lang);
+      const places = await o.page.locator(".tag").evaluate((el) => {
+        for (const animation of document.getAnimations()) animation.currentTime = 9900;
+        const box = (r: DOMRect) => [r.left, r.right].map((v) => Math.round(v));
+        const ink = (of: Element) => [...(of.querySelector(".ink") as HTMLElement).getClientRects()].map(box);
+        const copies = [...el.querySelectorAll(".rs-line-text")].map(ink);
+        return { own: ink(el), copies };
+      });
+      expect(places.own.length).toBeGreaterThan(1);
+      expect(places.copies.length).toBe(places.own.length);
+      for (const copy of places.copies) expect(copy).toEqual(places.own);
+    });
+  }
 
   it("leaves a page that does not move as it is", async () => {
     const o = await open(LONG, "en", "still");

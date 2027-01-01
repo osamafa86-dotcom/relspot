@@ -153,6 +153,8 @@
   }
 
   const videoSlots = [];
+  /** The looks of the clips under the page: pictures that are judged by and never shown. */
+  const looks = [];
 
   /** "rgb(0, 0, 255)" as "#0000ff". A colour that is not solid counts as black. */
   function hex(color) {
@@ -178,6 +180,11 @@
         videoSlots.push({ el: slot, item, background: hex(getComputedStyle(slot).backgroundColor) });
         slot.setAttribute("data-video", "");
         slot.style.background = "transparent";
+        if (item.look) {
+          const img = new Image();
+          img.src = item.look.url;
+          looks.push({ img, what: `the look of media "${item.id}"`, slot, item });
+        }
         continue;
       }
       if (item?.kind !== "image") continue;
@@ -370,6 +377,165 @@
     }
   }
 
+  /** Part of a text's ground that may stay as it is: a lamp behind one letter darkens no picture. */
+  const SPARED = 0.1;
+  /** The ground is judged in squares of this many page pixels. */
+  const GRAIN = 12;
+  /** The most that is ever asked for, and the least that is worth it. */
+  const MOST_NEED = 0.92;
+  const LEAST_NEED = 0.04;
+
+  /** The relative luminance of a colour, as WCAG counts it. */
+  function luminance([r, g, b]) {
+    const part = (v) => (v <= 10.31475 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+  }
+
+  function contrast(one, other) {
+    const [a, b] = [luminance(one), luminance(other)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  const mixed = (under, over, part) => [0, 1, 2].map((i) => under[i] * (1 - part) + over[i] * part);
+
+  /** The least part of the shade to lay on a ground for a text to stand out from it `wanted` to 1. */
+  function needOf(ground, text, shade, wanted) {
+    for (let part = 0; part < MOST_NEED; part += 0.02) {
+      const under = mixed(ground, shade, part);
+      if (contrast(mixed(under, text, text[3] / 255), under) >= wanted) return part;
+    }
+    return MOST_NEED;
+  }
+
+  /**
+   * Judges the ground of every text marked data-legible="name contrast" that lies on a picture
+   * or a clip. Where it is too bright for the text (or too dark), --need-name on the page says
+   * how much of the brand's dark colour must lie between them, and data-needs names it. Over a
+   * ground that serves, neither is written: the page stays as it was designed. A template says
+   * in --laid-name how much of that colour its design lays there already.
+   */
+  function judgeGround(pictures) {
+    const marked = [...document.querySelectorAll("[data-legible]")];
+    const laid = [
+      ...pictures.filter(({ slot }) => slot),
+      ...looks.flatMap((look) =>
+        look.item.fit === "contain-blur"
+          ? [
+              { ...look, fit: "cover", blurred: true },
+              { ...look, fit: "contain" },
+            ]
+          : [{ ...look, fit: look.item.fit }],
+      ),
+    ];
+    if (marked.length === 0 || laid.length === 0) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(window.innerWidth / GRAIN);
+    canvas.height = Math.ceil(window.innerHeight / GRAIN);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingQuality = "high";
+    const clear = () => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    };
+    /** Any colour CSS can write, as red, green, blue and alpha from 0 to 255. */
+    const colour = (written) => {
+      clear();
+      ctx.fillStyle = written;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const shade = colour(getComputedStyle(root).getPropertyValue("--brand-primary").trim() || "#000");
+
+    /** Draws a picture, or one moment of a clip, as it lies in its slot. */
+    const draw = ({ img, slot, item, fit, blurred }, moment) => {
+      const box = slot.getBoundingClientRect();
+      const frames = item.look?.frames ?? 1;
+      const width = img.naturalWidth / frames;
+      const height = img.naturalHeight;
+      if (!(box.width > 0 && box.height > 0 && width > 0 && height > 0)) return;
+      const [across, down] = [box.width / width, box.height / height];
+      const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
+      const placed = item.look ? [] : getComputedStyle(img).objectPosition.split(" ").map(Number.parseFloat);
+      const focus =
+        item.look && !blurred && fit === "cover" ? [item.focusX * 100, item.focusY * 100] : placed;
+      const at = (i) => (Number.isFinite(focus[i]) ? focus[i] / 100 : 0.5);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(box.left, box.top, box.width, box.height);
+      ctx.clip();
+      const left = box.left + (box.width - width * scale) * at(0);
+      const top = box.top + (box.height - height * scale) * at(1);
+      ctx.drawImage(
+        img,
+        (moment % frames) * width,
+        0,
+        width,
+        height,
+        left,
+        top,
+        width * scale,
+        height * scale,
+      );
+      if (blurred) {
+        // .rs-blur takes a quarter of its light away.
+        ctx.fillStyle = "rgb(0 0 0 / 0.25)";
+        ctx.fillRect(box.left, box.top, box.width, box.height);
+      }
+      ctx.restore();
+    };
+
+    const texts = marked.flatMap((el) => {
+      const [name, wanted] = el.dataset.legible.split(/\s+/);
+      if (!name || !(Number(wanted) >= 1)) {
+        throw new Error(`data-legible="${el.dataset.legible}" must be "name contrast"`);
+      }
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects =
+        el instanceof HTMLImageElement ? [el.getBoundingClientRect()] : [...range.getClientRects()];
+      const seen = rects.filter((rect) => rect.width > 0 && rect.height > 0);
+      if (seen.length === 0) return [];
+      return [{ name, wanted: Number(wanted), rects: seen, text: colour(getComputedStyle(el).color) }];
+    });
+
+    const needs = new Map();
+    const moments = Math.max(...laid.map(({ item }) => item.look?.frames ?? 1));
+    for (let moment = 0; moment < moments; moment++) {
+      clear();
+      ctx.setTransform(1 / GRAIN, 0, 0, 1 / GRAIN, 0, 0);
+      for (const one of laid) draw(one, moment);
+      const { data: pixels } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      for (const { name, wanted, rects, text } of texts) {
+        const found = [];
+        for (const rect of rects) {
+          const last = (edge, most) => Math.min(most, Math.ceil(edge / GRAIN));
+          for (let y = Math.max(0, Math.floor(rect.top / GRAIN)); y < last(rect.bottom, canvas.height); y++) {
+            for (
+              let x = Math.max(0, Math.floor(rect.left / GRAIN));
+              x < last(rect.right, canvas.width);
+              x++
+            ) {
+              const i = (y * canvas.width + x) * 4;
+              // Where no picture lies, the design's own ground does.
+              found.push(pixels[i + 3] < 128 ? 0 : needOf(pixels.subarray(i, i + 3), text, shade, wanted));
+            }
+          }
+        }
+        found.sort((a, b) => a - b);
+        const need = found[Math.ceil(found.length * (1 - SPARED)) - 1] ?? 0;
+        if (need >= LEAST_NEED) needs.set(name, Math.max(need, needs.get(name) ?? 0));
+      }
+    }
+    const design = getComputedStyle(root);
+    for (const [name, need] of needs) {
+      const laid = (Number.parseFloat(design.getPropertyValue(`--laid-${name}`)) || 0) / 100;
+      if (need <= laid) needs.delete(name);
+      else root.style.setProperty(`--need-${name}`, percent(need));
+    }
+    if (needs.size > 0) root.dataset.needs = [...needs.keys()].join(" ");
+  }
+
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
   /** The text nodes of an element, in order. */
@@ -410,7 +576,11 @@
     return lines.sort((a, b) => a.top - b.top);
   }
 
-  /** For each text node of the element, its text cut where a line ends: [text, line] pairs. */
+  /**
+   * For each text node of the element, its text cut where a line ends: [text, line] pairs. The
+   * space that ends a line opens the piece after it: it has no width in either, and a piece
+   * that ended with it would set an Arabic line in a padded box apart by that padding.
+   */
   function lineRuns(el, lines) {
     const range = document.createRange();
     let line = 0;
@@ -421,7 +591,7 @@
         range.setEnd(node, index + segment.length);
         const box = [...range.getClientRects()].findLast((part) => part.width > 0 && part.height > 0);
         if (box) {
-          // A space that ends a line has no width: it stays with the line before it.
+          // A space that ends a line has no width: it is read with the line before it.
           const middle = (box.top + box.bottom) / 2;
           let nearest = Number.POSITIVE_INFINITY;
           lines.forEach((known, i) => {
@@ -430,8 +600,14 @@
           });
         }
         const last = runs.at(-1);
-        if (last && last[1] === line) last[0] += segment;
-        else runs.push([segment, line]);
+        if (last && last[1] === line) {
+          last[0] += segment;
+          continue;
+        }
+        const words = last ? last[0].trimEnd() : "";
+        const space = last ? last[0].slice(words.length) : "";
+        if (space !== "" && words !== "") last[0] = words;
+        runs.push([words === "" ? segment : space + segment, line]);
       }
       return runs;
     });
@@ -559,7 +735,7 @@
     fillFields();
     const scenes = addScenes();
     const pictures = fillSlots();
-    await drawn([...pictures, ...setLogos()]);
+    await drawn([...pictures, ...looks, ...setLogos()]);
     await fontsLoaded();
     fitText();
     await fontsLoaded();
@@ -570,6 +746,7 @@
     findLowRes(pictures);
     findVideoSlots();
     measureRects();
+    judgeGround(pictures);
     if (plays) splitLines();
     if (moving) {
       rest.remove();

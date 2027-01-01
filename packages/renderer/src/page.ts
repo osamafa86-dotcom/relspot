@@ -18,6 +18,8 @@ export interface PageMedia {
   /** Where the subject sits, from 0 to 1 across and down. A cropped picture keeps it in view. */
   focusX: number;
   focusY: number;
+  /** A few small moments of a clip, side by side: what the page judges its ground by. */
+  look?: { url: string; frames: number };
 }
 
 /** Everything a template page is given. The page reads it from `window.RELSPOT`. */

@@ -15,6 +15,7 @@ import { captureOverlay, captureStillOverlay, type OverlayFrames } from "./captu
 import { composeStill, composeVideo, type EncodeSettings, leastRate, rateUnder, tooLong } from "./compose.ts";
 import type { VideoSettings } from "./config.ts";
 import { assembleCut, cutPicture } from "./cut/assemble.ts";
+import { type Look, lookAt, looksAtFootage } from "./look.ts";
 import type { CutSource, MediaError, PreparedMedia, PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
 import type { RenderDeps } from "./render-image.ts";
@@ -81,6 +82,20 @@ function finalScale(deps: RenderDeps, video: PreparedVideo, place: VideoSlot): n
 
 const slug = (request: VideoRequest): string =>
   `${request.piece.id}-${SIZES[request.size].slug}-${request.quality}`;
+
+/** What the clip looks like, for a template that judges by it. The caller removes `file`. */
+async function lookFor(
+  request: VideoRequest,
+  video: PreparedVideo,
+  file: string,
+  timeoutMs: number,
+): Promise<Look | undefined> {
+  if (!(await looksAtFootage(request.template))) return undefined;
+  return lookAt(video, file, {
+    timeoutMs,
+    ...(request.signal ? { signal: request.signal } : {}),
+  });
+}
 
 /** Whether a limit on the file leaves the picture of a final clip, at a multiple of its size, a rate worth sending. */
 function fits(
@@ -284,6 +299,7 @@ export async function renderVideo(
     input.signal?.addEventListener("abort", onAbort, { once: true });
     stopIfCancelled();
     const { from: cut } = video;
+    const look = await lookFor(input, video, `${own}.look.png`, patience(video.durationSec));
     // Of a cut, drawing and putting it together run side by side: half of the way in all.
     const first = { part: cut === undefined ? 0.4 : 0.55, drawn: 0, put: 0 };
     const along = (): void =>
@@ -321,6 +337,7 @@ export async function renderVideo(
       const drawing = captureOverlay(deps, {
         ...common,
         scale,
+        look,
         fps: outputFps(video.fps, maxFps, video.clockFps),
         dir: own,
         workers: settings.captureWorkers,
@@ -382,7 +399,10 @@ export async function renderVideo(
       ...(input.signal ? { signal: input.signal } : {}),
     });
   } finally {
-    if (dir) await rm(dir, { recursive: true, force: true });
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+      await rm(`${dir}.look.png`, { force: true });
+    }
   }
 }
 
@@ -398,8 +418,11 @@ export async function renderVideoStill(
   const final = input.quality === "final";
   const png = path.join(input.jobDir, "work", `still-${slug(input)}.png`);
   const picture = path.join(input.jobDir, "work", `still-${slug(input)}.mov`);
+  const looked = path.join(input.jobDir, "work", `still-${slug(input)}.look.png`);
   try {
+    const look = await lookFor(input, video, looked, deps.config.mediaTimeoutMs);
     const still = await captureStillOverlay(deps, {
+      look,
       template: input.template,
       piece: input.piece,
       size: input.size,
@@ -448,6 +471,7 @@ export async function renderVideoStill(
     };
   } finally {
     await rm(png, { force: true });
+    await rm(looked, { force: true });
     await rm(picture, { force: true });
   }
 }

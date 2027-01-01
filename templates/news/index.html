@@ -14,7 +14,7 @@
     <div class="veil" data-motion-only></div>
 
     <div class="head">
-      <img class="logo" data-logo="on-dark" data-rect="logo" alt="" />
+      <img class="logo" data-logo="on-dark" data-rect="logo" data-legible="logo 3" alt="" />
       <!-- Over a clip the card folds into this strip under the logo: headline and highlight on one line. -->
       <div class="compact" data-motion-only>
         <div class="strip-room rs-heading" data-fit="20,40" data-fit-16x9="22,44">
@@ -25,7 +25,7 @@
             ></span>
           </p>
         </div>
-        <p class="strip-source" data-if="source"><span data-field="source"></span></p>
+        <p class="strip-source" data-if="source"><span data-field="source" data-legible="strip 4.5"></span></p>
       </div>
     </div>
 
@@ -40,7 +40,7 @@
 
       <!-- Headline and highlight share one size and shrink together. -->
       <div class="title rs-heading" data-fit="56,102" data-fit-1x1="52,92" data-fit-16x9="52,116">
-        <h1 class="headline" data-lines><span data-field="headline"></span></h1>
+        <h1 class="headline" data-lines data-legible="title 3"><span data-field="headline"></span></h1>
         <p class="highlight" data-if="highlight" data-lines="box">
           <span class="ink" data-field="highlight"></span>
         </p>
@@ -50,11 +50,12 @@
         class="description"
         data-if="description"
         data-field="description"
+        data-legible="text 4.5"
         data-lines
         data-fit="24,32.8"
         data-fit-16x9="24,36.6"
       ></p>
-      <p class="source" data-if="source"><span data-field="source"></span></p>
+      <p class="source" data-if="source"><span data-field="source" data-legible="text 4.5"></span></p>
     </div>
 
     <!-- Over a montage: what a scene has to say, in the card's place once the card has folded. -->

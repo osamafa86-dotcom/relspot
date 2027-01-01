@@ -338,7 +338,8 @@ Your answer has these parts:
 ### The design
 
 - This is a news team's post, read in a second on a phone. Give it one clear order of importance. Fix the size of each text box and let the runtime fit the text into it (\`data-fit\`), so that longer text gets smaller and never runs over.
-- Text over a picture needs a ground of its own: a panel, a band or a gradient that keeps the words readable on any photo.
+- Text over a picture needs a ground of its own: a panel, a band or a gradient that keeps the words readable on any photo. Mark every text and logo that lies on a picture or a clip with \`data-legible\`, as the contract describes, and let its ground deepen by what the page then says it needs.
+- Give Arabic lines the room the contract names, and let a coloured box behind Arabic words hold the dots under them.
 - Use the brand's colours and typefaces through their variables, unless the editor asked for others by name or value. The logo is on every design.
 - Use logical properties (\`inset-inline-start\`, not \`left\`): one template serves Arabic, written from right to left, and Turkish or English.
 - Write no content into the page. Every word shown comes from a field. A fixed label the editor asked for, such as a category word, is a field holding that word.

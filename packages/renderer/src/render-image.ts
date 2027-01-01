@@ -15,6 +15,7 @@ import type { Brand } from "./brand.ts";
 import type { BrowserPool } from "./browser.ts";
 import type { RendererConfig } from "./config.ts";
 import { describeGlyphIssues, type GlyphIssue } from "./glyphs.ts";
+import type { Look } from "./look.ts";
 import type { MadeClips } from "./made-clips.ts";
 import type { PreparedMedia, PreparedVideo } from "./media.ts";
 import {
@@ -124,6 +125,16 @@ export function assertSound(templateId: string, opened: OpenedPage): void {
   if (opened.report.overflow.length > 0) throw new OverflowError(opened.report.overflow);
 }
 
+/** The name the page finds a clip's look under. No media has it: an id has no tilde. */
+const LOOK_ID = "~look";
+
+/** The files a page is served under `/media/`: its pictures, and the look of the clip it lies over. */
+export function pageFiles(media: readonly PreparedMedia[], look?: Look): Record<string, string> {
+  // The page draws around a clip, never the clip.
+  const pictures = media.filter((item) => item.kind === "image").map((item) => [item.id, item.file]);
+  return { ...Object.fromEntries(pictures), ...(look === undefined ? {} : { [LOOK_ID]: look.file }) };
+}
+
 /** Builds what the template page is given for one piece at one size. */
 export function buildPageData(
   template: LoadedTemplate,
@@ -136,6 +147,8 @@ export function buildPageData(
     outputScale?: number;
     /** The length of the clip the page lies over. The page plays on after it when the template has a tail. */
     clipSec?: number;
+    /** What the clip the page lies over looks like. */
+    look?: Look;
   } = {},
 ): PageData {
   const fields: Record<string, FieldValue> = {};
@@ -162,6 +175,9 @@ export function buildPageData(
         fit: placement.fit ?? slot.defaultFit,
         focusX: placement.focusX ?? 0.5,
         focusY: placement.focusY ?? 0.5,
+        ...(item.kind === "video" && opts.look !== undefined
+          ? { look: { url: `/media/${LOOK_ID}`, frames: opts.look.frames } }
+          : {}),
       };
     });
   }
@@ -209,7 +225,7 @@ export async function renderImage(deps: RenderDeps, req: RenderImageRequest): Pr
   const data = buildPageData(template, deps.brand, req.piece, req.size, req.media, {
     outputScale: req.deliveredScale ?? req.scale,
   });
-  const mediaFiles = Object.fromEntries(req.media.map((item) => [item.id, item.file]));
+  const mediaFiles = pageFiles(req.media);
 
   return deps.pool.run(
     async (browser) => {

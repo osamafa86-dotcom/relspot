@@ -10,10 +10,12 @@ import {
   type SizeId,
   validatePiece,
 } from "@relspot/core";
+import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { Look } from "../../src/look.ts";
 import type { PreparedMedia } from "../../src/media.ts";
 import { type OpenedPage, openTemplatePage } from "../../src/page.ts";
-import { buildPageData, type RenderDeps } from "../../src/render-image.ts";
+import { buildPageData, pageFiles, type RenderDeps } from "../../src/render-image.ts";
 import { makeDeps } from "./deps.ts";
 import { makeImage } from "./images.ts";
 import { repoTemplates } from "./paths.ts";
@@ -64,6 +66,8 @@ export interface FitCase {
   fit?: MediaPlacement["fit"];
   /** The piece carries its picture and the brand, and no text. */
   identityOnly?: boolean;
+  /** Every picture is of this one colour, in place of the test picture. Over a clip: the colour of each moment of it. */
+  paint?: string | string[];
 }
 
 export interface TemplateHarness {
@@ -91,7 +95,13 @@ export function templateHarness(templateId: string): TemplateHarness {
     dir = await tempDir();
   });
 
-  async function picture(shape: Shape): Promise<PreparedMedia> {
+  async function picture(shape: Shape, paint?: string): Promise<PreparedMedia> {
+    if (paint !== undefined) {
+      const [width, height] = SHAPES[shape];
+      const file = path.join(dir, `${shape}-${paint.replace(/\W/g, "")}.png`);
+      await sharp({ create: { width, height, channels: 3, background: paint } }).toFile(file);
+      return { id: shape, kind: "image", file, width, height };
+    }
     let made = pictures.get(shape);
     if (!made) {
       const [width, height] = SHAPES[shape];
@@ -121,6 +131,18 @@ export function templateHarness(templateId: string): TemplateHarness {
     };
   };
 
+  /** The moments of a clip side by side, each of one colour. */
+  async function look(paints: string[]): Promise<Look> {
+    const file = path.join(dir, `look-${paints.join("-").replace(/[^\w-]/g, "")}.png`);
+    const moment = (background: string) => ({
+      create: { width: 90, height: 160, channels: 3 as const, background },
+    });
+    await sharp({ create: { width: 90 * paints.length, height: 160, channels: 3, background: "black" } })
+      .composite(paints.map((paint, i) => ({ input: moment(paint), left: 90 * i, top: 0 })))
+      .toFile(file);
+    return { file, frames: paints.length };
+  }
+
   return {
     deps: () => deps,
     async open(c, size, clip) {
@@ -129,7 +151,8 @@ export function templateHarness(templateId: string): TemplateHarness {
       const media: PreparedMedia[] = [];
       const placed: Piece["media"] = {};
       for (const [slot, shape] of Object.entries(c.media ?? {})) {
-        const item = clip ? footage(shape, clip.duration, clip.cut) : await picture(shape);
+        const paint = typeof c.paint === "string" ? c.paint : undefined;
+        const item = clip ? footage(shape, clip.duration, clip.cut) : await picture(shape, paint);
         if (!media.includes(item)) media.push(item);
         placed[slot] = [{ mediaId: item.id, ...(c.fit ? { fit: c.fit } : {}) }];
       }
@@ -144,8 +167,13 @@ export function templateHarness(templateId: string): TemplateHarness {
       };
       const items: MediaItem[] = media.map((m) => ({ id: m.id, kind: m.kind, file: path.basename(m.file) }));
       expect(validatePiece(piece, template.manifest, items)).toEqual([]);
+      const seen = clip && c.paint !== undefined ? await look([c.paint].flat()) : undefined;
       const how = clip
-        ? { mode: "overlay" as const, ...(clip.still === true ? {} : { clipSec: clip.duration }) }
+        ? {
+            mode: "overlay" as const,
+            ...(clip.still === true ? {} : { clipSec: clip.duration }),
+            ...(seen === undefined ? {} : { look: seen }),
+          }
         : {};
       return deps.pool.run((browser) =>
         openTemplatePage(browser, {
@@ -154,7 +182,7 @@ export function templateHarness(templateId: string): TemplateHarness {
           brandDir: deps.config.brandDir,
           sharedDir: deps.config.sharedDir,
           data: buildPageData(template, deps.brand, piece, size, media, how),
-          mediaFiles: Object.fromEntries(media.filter((m) => m.kind === "image").map((m) => [m.id, m.file])),
+          mediaFiles: pageFiles(media, seen),
           scale: 1,
           timeoutMs: deps.config.pageTimeoutMs,
         }),

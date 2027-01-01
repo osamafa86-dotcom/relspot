@@ -114,6 +114,37 @@ img {
   display: block;
 }
 
+/* Arabic reaches further from its line of writing than capitals do: the dots of a final ي lie
+   0.46em under it, the hamza of لأ 0.90em over it. At --rs-arabic-line from one line to the
+   next, the lowest and the highest letters never touch. */
+:root {
+  --rs-arabic-line: 1.4;
+}
+
+/* What a picture too bright for the logo gets behind it (data-legible="logo 3"): its light falls
+   off toward the corner the logo stands at, as deep as the logo needs under the whole of it, and
+   the rest keeps its light. The template lays it over the picture, as a background of an element
+   that reaches that corner; the logo says where it lies by data-rect="logo". */
+html[data-needs~="logo"] {
+  --rs-corner: 0%;
+  --rs-logo-across: calc(var(--rect-logo-x) + var(--rect-logo-w));
+  --rs-logo-down: calc(var(--rect-logo-y) + var(--rect-logo-h));
+  /* The ellipse's inner 36% holds the logo's far corner: 1.42 / 0.36. */
+  --rs-behind-logo: radial-gradient(
+    calc(var(--rs-logo-across) * 3.95) calc(var(--rs-logo-down) * 3.95) at var(--rs-corner) 0,
+    color-mix(in srgb, var(--brand-primary) var(--need-logo), transparent) 36%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.68), transparent) 50%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.3), transparent) 68%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.08), transparent) 85%,
+    transparent 100%
+  );
+}
+
+html[data-needs~="logo"][dir="rtl"] {
+  --rs-corner: 100%;
+  --rs-logo-across: calc(100vw - var(--rect-logo-x));
+}
+
 /* The brand's heading face, at the weight and width the brand sets it in. */
 .rs-heading {
   font-family: var(--font-heading);

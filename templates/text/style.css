@@ -137,6 +137,10 @@ html[dir="rtl"] .label {
   overflow-wrap: break-word;
 }
 
+html[dir="rtl"] .headline {
+  line-height: var(--rs-arabic-line);
+}
+
 /* With no text under it the headline may take the room of both. */
 .card:not(:has(.body)) .headline {
   max-height: var(--title-room-alone);

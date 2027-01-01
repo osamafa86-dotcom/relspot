@@ -66,6 +66,10 @@ body {
   text-wrap: balance;
 }
 
+html[dir="rtl"] .words {
+  line-height: var(--rs-arabic-line);
+}
+
 /* ---------------------------------------------------------------------------------------
    Over a clip. The clip is shown whole from its first frame and the strip's ground is
    there with it; the logo fades in, the red rule grows from its middle, and the line
