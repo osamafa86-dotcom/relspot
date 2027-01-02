@@ -66,8 +66,10 @@ export async function exposedTogether(pictures: readonly Buffer[]): Promise<Buff
   const mean = Buffer.allocUnsafe(sum.length);
   for (let i = 0; i < sum.length; i++) mean[i] = SHOWN[Math.round((sum[i] as number) * by)] as number;
   const { width, height } = first.info;
+  // Kept as the browser keeps the frames it draws in one go. Where the kind changes from one frame to
+  // the next FFmpeg builds its graph anew, and its version 8 loses what was in it, sound too.
   return sharp(mean, { raw: { width, height, channels: 3 } })
-    .jpeg({ quality: 98, chromaSubsampling: "4:4:4" })
+    .jpeg({ quality: 98, chromaSubsampling: "4:2:0" })
     .toBuffer();
 }
 

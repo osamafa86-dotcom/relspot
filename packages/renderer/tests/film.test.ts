@@ -192,8 +192,10 @@ describe("a template that draws its videos whole", () => {
   }, async () => {
     const { file } = await job("clip");
     const facts = await probeOutput(file);
-    expect(facts.durationSec).toBeCloseTo(2.4, 1);
+    expect(facts.durationSec).toBeCloseTo(2.4, 2);
     expect(await volumeAt(file, 0.8, 0.6)).toBeGreaterThan(-40);
+    // Heard from one end to the other, with no stretch of it lost.
+    for (const from of [0.1, 0.5, 1, 1.5, 2]) expect(await volumeAt(file, from, 0.3)).toBeGreaterThan(-40);
   });
 
   it("is a built-in one only, for it has a script of its own", async () => {
