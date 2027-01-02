@@ -81,6 +81,31 @@ describe("/signature", () => {
     expect(t.store.signatures()).toMatchObject([{ templateId: "breaking", kind: "sound" }]);
   });
 
+  it("takes the files that follow the command, as an iPhone sends them", async () => {
+    const t = await makeApp();
+    await t.tg.text(t.admin, "/signature");
+    expect((await send(t, t.admin, "sound")).text).toBe(M.signatureSaved("sound", "عاجل", 13));
+    expect((await send(t, t.admin, "ground")).text).toBe(M.signatureSaved("ground", "عاجل", 13));
+    expect(t.store.signatures()).toHaveLength(2);
+    expect(t.store.getJob(1)).toBeUndefined();
+  });
+
+  it.each([
+    ["another command", (t: T) => t.tg.text(t.admin, "/montage")],
+    ["a while", async (t: T) => t.clock.advance(5 * 60_000)],
+    ["words of the file's own", async () => undefined, "نص الخبر"],
+    ["another's file", async () => undefined, undefined, "editor" as const],
+  ])(
+    "leaves a file alone after %s",
+    async (_, first, caption?: string, who: "admin" | "editor" = "admin") => {
+      const t = await makeApp();
+      await t.tg.text(t.admin, "/signature");
+      await first(t);
+      await send(t, t[who], "ground", caption);
+      expect(t.store.signatures()).toEqual([]);
+    },
+  );
+
   it("shows what is kept, sends it back, and deletes it", async () => {
     const t = await kept();
     await t.tg.text(t.admin, "/signature");
@@ -123,8 +148,8 @@ describe("/signature", () => {
     expect(await answer()).toBe(M.signatureTooBig("sound", 20));
     await t.tg.photo(t.admin, { file: photo, caption: "/signature" });
     expect(await answer()).toBe(M.signatureHow);
-    await t.tg.text(t.admin, "/signature عاجل");
-    expect(await answer()).toBe(M.signatureHow);
+    await t.tg.text(t.admin, "/signature خبر");
+    expect(await answer()).toBe(M.signatureWhose(["عاجل"]));
     t.renderer.clipOf("signature", { durationSec: 2 });
     await t.tg.document(t.admin, { ...wav, caption: "/signature" });
     expect(await answer()).toBe(M.signatureLength("sound", 3, 60));

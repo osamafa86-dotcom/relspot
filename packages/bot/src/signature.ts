@@ -66,6 +66,8 @@ const LEAST_GROUND_SEC = 6;
 /** What ends before the news is there is a noise, and not a signature. */
 const LEAST_SOUND_SEC = 3;
 const MOST_SEC = 60;
+/** After the command alone the files that follow are for it, for this long. */
+const WAIT_MS = 5 * 60_000;
 
 /** The sound or the video a message holds. */
 function heldBy(
@@ -88,7 +90,9 @@ function heldBy(
 
 /**
  * /signature, an admin's: as the caption of a sound or a video, or as the answer to one, it
- * keeps the file for the template that has a signature; by itself it shows what is kept.
+ * keeps the file for the template that has a signature; by itself it shows what is kept, and
+ * takes the files that come next: an iPhone sends what is written under a file as a message of
+ * its own, ahead of it. Registered before every other command, for any of them ends the wait.
  */
 export function registerSignature(
   bot: Bot,
@@ -98,6 +102,8 @@ export function registerSignature(
 ): void {
   const { store, clock, config, log, renderer } = deps;
   const isAdmin = (id: number): boolean => config.adminIds.includes(id);
+  /** The admins whose next files are for a signature: which template's, and until when. */
+  const waiting = new Map<number, { words: string; until: number }>();
   const signed = (): TemplateManifest[] =>
     renderer.templates().flatMap(({ manifest }) => (manifest.sound === undefined ? [] : [manifest]));
 
@@ -187,15 +193,36 @@ export function registerSignature(
     }
     const answered = msg.reply_to_message as Message | undefined;
     const source = [msg, answered].find((one) => heldBy(one) !== undefined);
+    const template = meant(words);
     if (source !== undefined) await keep(ctx, source, by, words);
-    else if (words.trim() !== "" || answered !== undefined || msg.text === undefined)
-      await ctx.reply(M.signatureHow);
+    else if (answered !== undefined || msg.text === undefined) await ctx.reply(M.signatureHow);
+    else if (words.trim() !== "" && template === undefined)
+      await ctx.reply(M.signatureWhose(signed().map(({ name }) => name)));
     else {
+      waiting.set(by, { words, until: clock.now() + WAIT_MS });
       const { text, keyboard } = listed();
       await ctx.reply(text, { reply_markup: keyboard });
     }
   }
 
+  bot.on("message", async (ctx, next) => {
+    const wait = waiting.get(ctx.from.id);
+    if (wait === undefined || isGroup(ctx.chat.id)) return next();
+    const { message } = ctx;
+    // With words of its own, or with others, it is a request like any other.
+    const bare = message.caption === undefined && message.media_group_id === undefined;
+    if (clock.now() < wait.until && bare && heldBy(message) !== undefined) {
+      // The wait goes on: the other of the two files may follow.
+      await keep(ctx, message, ctx.from.id, wait.words);
+      return;
+    }
+    waiting.delete(ctx.from.id);
+    await next();
+  });
+  bot.on("callback_query:data", async (ctx, next) => {
+    if (!ctx.callbackQuery.data.startsWith("sig:")) waiting.delete(ctx.from.id);
+    await next();
+  });
   bot.command("signature", (ctx) => asked(ctx, ctx.msg, ctx.match));
   // Under a file the command is a caption, which is no command to Telegram.
   bot.on("message:caption", async (ctx, next) => {

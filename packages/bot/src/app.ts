@@ -340,6 +340,7 @@ export function createApp(deps: AppDeps): App {
     reading: (jobId, input) => engine.asked(jobId, () => deps.claude.reading(input)),
     begin: (jobId, by, opts) => intake.begin(jobId, by, opts),
   });
+  registerSignature(bot, deps, files, transferLimits(config.telegram.apiRoot).downloadBytes);
   registerCommands(bot, deps, engine, () => workshop);
   registerJobActions(bot, deps, engine, {
     begin: (jobId, by) => intake.begin(jobId, by),
@@ -349,7 +350,6 @@ export function createApp(deps: AppDeps): App {
   registerTemplateActions(bot, deps);
   registerGlossary(bot, deps);
   registerNarrationCommands(bot, deps);
-  registerSignature(bot, deps, files, transferLimits(config.telegram.apiRoot).downloadBytes);
   registerAi(bot, deps);
   const workshop = createWorkshop({
     ...deps,
