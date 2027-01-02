@@ -1,0 +1,231 @@
+/* What a clip's people say, at the foot of the screen, in one of two looks. subtitles.js lays it
+   into the element a template marks with data-subtitles. Everything a template may want another
+   way is a variable, set here with no weight of its own: a template's rule for it wins. */
+
+/* Where what stands over the raised ones ends, from the frame's top: a template writes it. */
+@property --subs-ceiling {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+:where(:root) {
+  --subs-edge: 72px; /* from the frame's sides */
+  --subs-bottom: 420px; /* from the frame's bottom edge: 9:16 leaves the foot to the apps' buttons */
+  --subs-raised: 900px; /* the same while something of the template's stands where they go */
+  --subs-line: 60px; /* the type of the look "line" */
+  --subs-lead: 45.5px; /* of the look "headline": the sentence's beginning, and its key */
+  --subs-key: 102px;
+  --subs-who: 31px; /* who speaks */
+  --subs-shade: 100%; /* how much of the darkening under them the picture gets */
+}
+
+:where(html[data-size="4x5"]) {
+  --subs-bottom: 110px;
+  --subs-raised: 560px;
+  --subs-line: 56.5px;
+  --subs-lead: 43.7px;
+  --subs-key: 94.7px;
+}
+
+:where(html[data-size="1x1"]) {
+  --subs-edge: 64px;
+  --subs-bottom: 84px;
+  --subs-raised: 480px;
+  --subs-line: 51px;
+  --subs-lead: 40px;
+  --subs-key: 83.8px;
+  --subs-who: 28px;
+}
+
+:where(html[data-size="16x9"]) {
+  --subs-edge: 96px;
+  --subs-bottom: 88px;
+  --subs-raised: 460px;
+  --subs-line: 54.6px;
+  --subs-lead: 43.7px;
+  --subs-key: 94.7px;
+}
+
+body [data-subtitles] {
+  position: absolute;
+  inset: 0;
+  color: var(--brand-on-primary);
+  pointer-events: none;
+}
+
+/* The picture darkens evenly toward its foot, so that white reads on it in daylight too. */
+.rs-subs-shade {
+  --deep: calc(var(--subs-shade) * 0.8);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: calc(var(--subs-bottom) + 580px);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--brand-primary) var(--deep), transparent) 0%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.9), transparent) 28%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.7), transparent) 48%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.35), transparent) 66%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.08), transparent) 84%,
+    transparent 100%
+  );
+}
+
+html[data-size="1x1"] .rs-subs-shade,
+html[data-size="16x9"] .rs-subs-shade {
+  height: calc(var(--subs-bottom) + 460px);
+}
+
+/* Letters of that size need less of it. */
+html[data-subs="headline"] .rs-subs-shade {
+  --deep: calc(var(--subs-shade) * 0.64);
+}
+
+/* While they stand higher, a band of the same darkness goes with them. */
+.rs-subs-shade[data-raised] {
+  bottom: calc(var(--subs-raised) - 190px);
+  height: 560px;
+  background: linear-gradient(
+    to top,
+    transparent 0%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.62), transparent) 34%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.62), transparent) 58%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--deep) * 0.16), transparent) 84%,
+    transparent 100%
+  );
+}
+
+.rs-cue {
+  position: absolute;
+  inset-inline: var(--subs-edge);
+  bottom: var(--subs-bottom);
+  font-family: var(--font-body);
+  font-stretch: var(--font-body-stretch);
+}
+
+.rs-cue[data-raised] {
+  bottom: var(--subs-raised);
+}
+
+.rs-cue-who {
+  font-size: var(--subs-who);
+  font-weight: 700;
+  font-stretch: 75%;
+  line-height: 1.29;
+  letter-spacing: 0.015em;
+  text-wrap: balance;
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.4);
+}
+
+/* ----- "line": one or two lines from the side the language begins at */
+
+html[data-subs="line"] .rs-cue {
+  /* The line of writing stands where the other look's block ends. */
+  margin-bottom: -16px;
+}
+
+html[data-subs="line"] .rs-cue-who {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  margin-bottom: 10px;
+}
+
+.rs-cue-line {
+  width: fit-content;
+  font-weight: 700;
+  line-height: 1.3645;
+  white-space: pre;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 0.35);
+}
+
+.rs-cue-bar {
+  position: absolute;
+  width: 0.95em;
+  height: 0.2167em;
+  background: var(--brand-accent);
+}
+
+/* ----- "headline": the sentence's beginning, and its key in capitals over a band */
+
+html[data-subs="headline"] .rs-cue {
+  text-align: center;
+}
+
+html[data-subs="headline"] .rs-cue-who {
+  margin-bottom: 14px;
+}
+
+.rs-cue-lead {
+  font-size: var(--subs-lead);
+  font-weight: 600;
+  line-height: 1.3626;
+  text-wrap: balance;
+  text-shadow:
+    0 2px 8px rgb(0 0 0 / 0.45),
+    0 4px 28px rgb(0 0 0 / 0.4);
+}
+
+.rs-cue-row {
+  position: relative;
+  width: fit-content;
+  margin: 10px auto 0;
+  padding: 0 0.2157em;
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-stretch: var(--font-heading-stretch);
+  line-height: 1.0588;
+  text-transform: uppercase;
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.3);
+  white-space: pre;
+}
+
+html[dir="rtl"] .rs-cue-row {
+  line-height: 1.34;
+}
+
+html[dir="rtl"] .rs-cue-lead {
+  line-height: 1.45;
+}
+
+.rs-cue-band {
+  position: absolute;
+  inset-inline: 0;
+  height: 0.3235em;
+  background: var(--band, var(--brand-accent));
+  transform-origin: 0 50%;
+}
+
+html[dir="rtl"] .rs-cue-band {
+  transform-origin: 100% 50%;
+}
+
+/* The words come up from under this edge. */
+.rs-cue-rise {
+  position: relative;
+  display: block;
+  clip-path: inset(-30% -4% -19% -4%);
+}
+
+.rs-cue-word {
+  display: inline-block;
+}
+
+/* Spacing would pull the joined letters of Arabic apart. */
+html[dir="rtl"] .rs-cue-who {
+  letter-spacing: 0;
+}
+
+html[dir="rtl"] .rs-cue-line {
+  line-height: 1.45;
+}
+
+/* Every character of them once, never seen: the renderer asks which fonts drew these. */
+.rs-cue-glyphs {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+}

@@ -1,0 +1,7 @@
+# Laid over the stack by `npm run stack-smoke` alone (RELSPOT_COMPOSE_OVERRIDE). The bot
+# learns the name of the machine the stand-ins for Telegram and Claude run on. The renderer
+# learns nothing: it has no way out, with this file or without it.
+services:
+  bot:
+    extra_hosts:
+      - "standins:host-gateway"

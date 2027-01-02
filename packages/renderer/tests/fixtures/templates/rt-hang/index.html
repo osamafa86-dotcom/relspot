@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <script>
+      // Reports ready like any template, then never gives the browser its turn back.
+      const forever = () => {
+        for (;;) {}
+      };
+      if (window.RELSPOT.fields.when === "capture") {
+        // Hangs once the report was handed over: the next thing asked of the page is its picture.
+        let real;
+        Object.defineProperty(window, "RELSPOT_REPORT", {
+          set(fn) {
+            real = fn;
+          },
+          get() {
+            return () => {
+              setTimeout(forever, 0);
+              return real();
+            };
+          },
+        });
+      } else {
+        // Hangs when the page's state is read after it reported ready.
+        Object.defineProperty(window, "RELSPOT_ERROR", {
+          get() {
+            if (window.RELSPOT_READY === true) forever();
+            return undefined;
+          },
+        });
+      }
+    </script>
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <h1 data-field="headline"></h1>
+  </body>
+</html>

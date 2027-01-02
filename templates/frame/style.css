@@ -1,0 +1,124 @@
+/* «إطار»: a finished design or a photo that must stay whole. The picture takes
+   the frame above a strip in the brand's dark colour; the strip carries the
+   logo and, when there is one, a line of text behind a red rule. */
+
+:root {
+  --edge: 72px;
+  --pad: 30px; /* above and below the strip's content */
+  --safe-bottom: 0px; /* room left under the content for the apps' own buttons */
+  --logo-width: 132px;
+  --caption-room: 150px; /* the most height the line may take */
+  --ground: var(--brand-primary);
+  --on-ground: var(--brand-on-primary);
+}
+
+/* A story or a reel is covered at the bottom by the app: the strip's content stays above that. */
+html[data-size="9x16"] {
+  --safe-bottom: 270px;
+}
+
+html[data-size="16x9"] {
+  --edge: 96px;
+  --logo-width: 160px;
+  --caption-room: 160px;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--on-ground);
+}
+
+.picture {
+  flex: 1;
+  min-height: 0;
+  background: var(--ground);
+}
+
+.strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 32px;
+  padding: var(--pad) var(--edge) max(var(--pad), var(--safe-bottom));
+  background: var(--ground);
+}
+
+.logo {
+  flex: none;
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
+  height: auto;
+}
+
+.caption {
+  flex: 1;
+  min-width: 0;
+  padding-inline-start: 28px;
+  border-inline-start: 4px solid var(--brand-accent);
+}
+
+.words {
+  display: block;
+  max-height: var(--caption-room);
+  font-size: 48px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+html[dir="rtl"] .words {
+  line-height: var(--rs-arabic-line);
+}
+
+/* ---------------------------------------------------------------------------------------
+   Over a clip. The clip is shown whole from its first frame and the strip's ground is
+   there with it; the logo fades in, the red rule grows from its middle, and the line
+   comes up into place. Nothing leaves at the end.
+   --------------------------------------------------------------------------------------- */
+
+:root {
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-motion="full"] .logo {
+  animation: frame-fade 0.3s linear both;
+}
+
+/* The rule moves apart from the line it stands by: a bar of its own, drawn over the border's place. */
+html[data-motion="full"] .caption {
+  position: relative;
+  border-inline-start-color: transparent;
+}
+
+html[data-motion="full"] .caption::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -4px;
+  width: 4px;
+  background: var(--brand-accent);
+  animation: frame-rule 0.3s var(--ease) 0.1s both;
+}
+
+html[data-motion="full"] .words {
+  animation: frame-rise 0.3s var(--ease) 0.2s both;
+}
+
+@keyframes frame-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes frame-rule {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes frame-rise {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}

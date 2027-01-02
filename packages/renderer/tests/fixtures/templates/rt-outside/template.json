@@ -1,0 +1,11 @@
+{
+  "id": "rt-outside",
+  "name": "قالب نص خارج الإطار",
+  "description": "قالب اختبار يضع النص خارج حدود الصورة",
+  "version": 1,
+  "kinds": ["image"],
+  "sizes": ["9:16"],
+  "fields": [{ "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 200 }],
+  "media": [],
+  "example": { "fields": { "headline": "عنوان" } }
+}

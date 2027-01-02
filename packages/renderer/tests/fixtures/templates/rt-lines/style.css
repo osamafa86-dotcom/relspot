@@ -1,0 +1,40 @@
+.slot {
+  position: absolute;
+  inset: 0;
+}
+
+.headline,
+.tag {
+  position: absolute;
+  inset-inline: 90px;
+  top: 100px;
+  color: #ffffff;
+  font-size: 72px;
+  line-height: 1.08;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.tag {
+  top: 640px;
+  line-height: 1.35;
+}
+
+/* Each line of the tag has a box of its own. */
+.tag .ink {
+  padding: 0.05em 0.2em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* One line after the other: line n comes in from n to n + 1 s. */
+html[data-motion]:not([data-motion="still"]) .rs-line {
+  animation: come 1s linear calc(var(--line) * 1s) both;
+}
+
+@keyframes come {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}

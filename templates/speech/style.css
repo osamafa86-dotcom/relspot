@@ -1,0 +1,613 @@
+/* «حديث»: a clip in which people speak, with what they say written under it. The logo and the
+   place stand at the top from first to last, a short headline opens the clip there and leaves,
+   and the clip ends on the logo in the middle, as «خبر» does and by the same curves. The
+   measures of 9:16 are those of the clips the owner approved. */
+
+:root {
+  --edge: 72px; /* side margin */
+  --logo-top: 168px;
+  --logo-width: 186px;
+  --title-room: 290px; /* the most height the headline may take: three lines */
+  --on-photo: var(--brand-on-primary);
+  --shade: var(--brand-primary);
+  /* A soft dark edge: unseen on a dark picture, it keeps white text readable on a bright one. */
+  --halo: 0 2px 12px color-mix(in srgb, var(--shade) 42%, transparent);
+  /* How much .shade and .hush lay, at their lightest, under what data-legible names. */
+  --laid-logo: 30%;
+  --laid-title: 42%;
+}
+
+html[data-size="4x5"] {
+  --logo-top: 72px;
+  --logo-width: 172px;
+  --title-room: 200px;
+}
+
+html[data-size="1x1"] {
+  --logo-top: 64px;
+  --logo-width: 160px;
+  --title-room: 190px;
+  --edge: 64px;
+}
+
+html[data-size="16x9"] {
+  --edge: 96px;
+  --logo-top: 76px;
+  --logo-width: 190px;
+  --title-room: 200px;
+}
+
+html[dir="rtl"] {
+  --title-room: 380px;
+}
+
+html[dir="rtl"]:is([data-size="4x5"], [data-size="1x1"], [data-size="16x9"]) {
+  --title-room: 250px;
+}
+
+body {
+  background: var(--shade);
+  color: var(--on-photo);
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+}
+
+.photo > img:not(.rs-blur) {
+  object-position: center;
+}
+
+/* The top darkens evenly, for the logo and the place under it. */
+.shade {
+  --top: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--shade) 50%, transparent) 0%,
+    color-mix(in srgb, var(--shade) 36%, transparent) 35%,
+    color-mix(in srgb, var(--shade) 11%, transparent) 70%,
+    transparent 100%
+  );
+  --top-height: calc(var(--logo-top) + 452px);
+  position: absolute;
+  inset: 0;
+  background: var(--top) 0 0 / 100% var(--top-height) no-repeat;
+}
+
+html[data-size="1x1"],
+html[data-size="16x9"] {
+  --top-height: calc(var(--logo-top) + 300px);
+}
+
+/* Over a picture too bright for the logo the light also falls off toward its corner. */
+html[data-needs~="logo"] .shade {
+  background:
+    var(--rs-behind-logo),
+    var(--top) 0 0 / 100% var(--top-height) no-repeat;
+}
+
+/* A slide that carries the brand only needs no darkening but the logo's own. */
+html[data-identity-only] .shade {
+  --top: none;
+}
+
+html[data-identity-only]:root {
+  --laid-logo: 0%;
+}
+
+.hush {
+  --deep: max(38%, var(--need-title, 0%));
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--logo-top) + 760px);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--shade) var(--deep), transparent) 0%,
+    color-mix(in srgb, var(--shade) var(--deep), transparent) 52%,
+    color-mix(in srgb, var(--shade) calc(var(--deep) * 0.5), transparent) 74%,
+    color-mix(in srgb, var(--shade) calc(var(--deep) * 0.12), transparent) 90%,
+    transparent 100%
+  );
+}
+
+html[data-size="1x1"] .hush,
+html[data-size="16x9"] .hush {
+  height: calc(var(--logo-top) + 540px);
+}
+
+.head {
+  position: absolute;
+  inset-inline: var(--edge);
+  top: var(--logo-top);
+}
+
+.logo {
+  display: block;
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
+  height: auto;
+  --near: drop-shadow(0 0 26px color-mix(in srgb, var(--shade) 55%, transparent))
+    drop-shadow(0 1px 5px color-mix(in srgb, var(--shade) 38%, transparent));
+  filter: blur(0) var(--near);
+}
+
+.category {
+  margin-top: 30px;
+  font-size: 31px;
+  font-weight: 700;
+  line-height: 1.36;
+  text-shadow: var(--halo);
+}
+
+html[data-size="1x1"] .category {
+  margin-top: 22px;
+  font-size: 29px;
+}
+
+html[data-size="16x9"] .category {
+  margin-top: 24px;
+  font-size: 32px;
+}
+
+.title {
+  max-height: var(--title-room);
+  margin-top: 34px;
+  font-size: 88px;
+  text-transform: uppercase;
+}
+
+html[data-size="1x1"] .title,
+html[data-size="16x9"] .title {
+  margin-top: 22px;
+}
+
+html[data-size="16x9"] .title {
+  max-width: 1200px;
+}
+
+/* The side is the source's. */
+html:has(.side) .title {
+  margin-inline-end: 64px;
+}
+
+.headline {
+  font: inherit;
+  line-height: 1.08;
+  text-wrap: balance;
+  text-shadow:
+    0 2px 26px color-mix(in srgb, var(--shade) 50%, transparent),
+    0 1px 4px color-mix(in srgb, var(--shade) 32%, transparent);
+}
+
+html[dir="rtl"] .headline {
+  line-height: var(--rs-arabic-line);
+}
+
+/* The source, down the side across from the logo, as in the sample the owner sent: a camera, and
+   under it the words, the tops of their letters toward the edge of the picture. */
+.side {
+  display: flex;
+  position: absolute;
+  top: 29.17vh;
+  inset-inline-end: 60px;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+/* Its lens looks into the picture. */
+.side-camera {
+  flex: none;
+  width: 30px;
+  height: 22px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--on-photo);
+  stroke-width: 2.7;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--shade) 55%, transparent));
+}
+
+html:not([dir="rtl"]) .side-camera {
+  scale: -1 1;
+}
+
+.side-body {
+  stroke-dasharray: 1;
+}
+
+.side-light {
+  fill: var(--brand-accent);
+  stroke: none;
+  opacity: 0;
+}
+
+.side-light,
+.side-lens {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+/* A long source gets smaller first, and takes a second line only then. */
+.side-room {
+  max-width: 50px;
+  max-height: 540px;
+  line-height: 1.25;
+  writing-mode: vertical-rl;
+}
+
+/* The low sizes have no room for it between the logo and the subtitles: it begins beside the logo. */
+html:not([data-size="9x16"]) .side {
+  top: var(--logo-top);
+}
+
+html[data-size="1x1"] .side-room,
+html[data-size="16x9"] .side-room {
+  max-height: 590px;
+}
+
+html[dir="rtl"] .side-room {
+  rotate: 180deg;
+}
+
+.side-text {
+  --down: 1;
+  color: var(--on-photo);
+  font-weight: 500;
+  text-shadow: var(--halo);
+  text-wrap: balance;
+}
+
+html[dir="rtl"] .side-text {
+  --down: -1;
+}
+
+/* Over a clip too bright for it, the whole edge of the picture darkens, as a lens does it: most
+   beside the words, and with no border to be seen. A patch behind the words looks like a stain. */
+.side-shade {
+  --toward: 90deg;
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 420px;
+  background: linear-gradient(
+    var(--toward),
+    transparent,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.04), transparent) 10%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.16), transparent) 20%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.32), transparent) 30%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.5), transparent) 40%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.68), transparent) 50%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.84), transparent) 60%,
+    color-mix(in srgb, var(--shade) calc(var(--need-side) * 0.96), transparent) 70%,
+    color-mix(in srgb, var(--shade) var(--need-side), transparent) 80%
+  );
+  mask-image: linear-gradient(
+    rgb(0 0 0 / 0.55),
+    black var(--rect-side-y),
+    black calc(var(--rect-side-y) + var(--rect-side-h)),
+    rgb(0 0 0 / 0.35)
+  );
+}
+
+html[dir="rtl"] .side-shade {
+  --toward: 270deg;
+}
+
+html[data-needs~="side"] .side-shade {
+  display: block;
+}
+
+.square,
+.veil {
+  display: none;
+  position: absolute;
+}
+
+.veil {
+  inset: 0;
+  background: color-mix(in srgb, color-mix(in srgb, var(--shade), black 60%) 84.5%, transparent);
+}
+
+.square {
+  top: var(--end-square-top);
+  left: calc(50vw - 15px);
+  width: 30px;
+  height: 30px;
+  border-radius: 3px;
+  background: var(--brand-accent);
+}
+
+html[data-motion] :is(.square, .veil) {
+  display: block;
+}
+
+/* ---------------------------------------------------------------------------------------
+   Over a clip. The head comes in part by part, the headline leaves, and once the last word is
+   said the clip's last frame blurs and darkens while logo and square meet in the middle.
+   The clip stands still under it for the time tailSec gives.
+   --------------------------------------------------------------------------------------- */
+
+:root {
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --arriving: cubic-bezier(0.333, 1, 0.667, 1);
+  /* When the end begins, and when the headline leaves. */
+  --close: calc(var(--duration) - 4.1s);
+  --leave: min(5.6s, var(--close));
+  /* The end card: the logo 1.7 times its size, the square under it. */
+  --end-logo-top: calc(50vh - 245px);
+  --end-square-top: calc(var(--end-logo-top) + var(--rect-logo-h) * 1.7 + 76px);
+}
+
+html[data-motion] {
+  animation: blur-in 1.44s var(--rs-glide) calc(var(--close) + 0.37s) both;
+}
+
+html[data-motion] .veil {
+  animation: fade-in 1.44s var(--rs-glide) calc(var(--close) + 0.37s) both;
+}
+
+html[data-motion] .shade {
+  animation:
+    fade-in 0.55s linear both,
+    fade-out 1.44s var(--rs-glide) calc(var(--close) + 0.37s) forwards;
+}
+
+html[data-motion] .logo {
+  transform-origin: 0 0;
+  animation:
+    logo-in 0.77s var(--ease) 0.21s both,
+    logo-centre 1.2s var(--rs-glide) calc(var(--close) + 0.75s) forwards;
+}
+
+html[data-motion] .category {
+  animation:
+    category-in 0.6s var(--ease) 0.45s both,
+    fade-out 0.3s linear calc(var(--close) + 0.37s) forwards;
+}
+
+html[data-motion] .hush {
+  animation:
+    fade-in 0.79s cubic-bezier(0.333, 0.667, 0.667, 1) 0.12s both,
+    fade-out 0.67s cubic-bezier(0.45, 0, 0.55, 1) calc(var(--leave) + 0.2s) forwards;
+}
+
+/* A line of the headline slides up into place behind the lower edge of its own box, and
+   leaves over the upper one. The lines follow each other. */
+.headline .rs-line {
+  --turn: calc(var(--line) * min(0.1s, 0.3s / max(1, var(--lines) - 1)));
+}
+
+html[data-motion] .headline .rs-line-mask {
+  animation:
+    edge-opens 0.97s linear calc(0.628s + var(--turn)) both,
+    edge-closes 0.13s linear calc(var(--leave) + 0.098s + var(--turn) / 2) forwards;
+}
+
+html[data-motion] .headline .rs-line-text {
+  animation:
+    headline-in 0.97s var(--ease) calc(0.628s + var(--turn)) both,
+    headline-out 0.524s var(--rs-glide) calc(var(--leave) + 0.098s + var(--turn) / 2) forwards,
+    gone 0.01s linear calc(var(--leave) + 0.622s + var(--turn) / 2) forwards;
+}
+
+html[data-motion] .square {
+  animation:
+    fade-in 1.05s var(--rs-glide) calc(var(--close) + 0.8s) both,
+    square-beats 0.6s linear calc(var(--close) + 2.55s) forwards;
+}
+
+/* The source is recorded: the red light comes on, the camera is drawn round it, and the words
+   come out of the camera. At the end they go back into it, and it shuts on its light. */
+html[data-motion] .side-shade {
+  animation:
+    fade-in 0.8s linear 1.9s both,
+    fade-out 0.6s linear calc(var(--close) + 0.3s) forwards;
+}
+
+html[data-motion] .side-light {
+  animation:
+    light-on 0.23s cubic-bezier(0.333, 0.667, 0.667, 1) 1.6s forwards,
+    light-blinks 0.64s linear 2.2s forwards,
+    light-on 0.2s linear calc(var(--close) + 0.1s) forwards,
+    light-off 0.23s cubic-bezier(0.667, 0, 0.667, 0.333) calc(var(--close) + 0.98s) forwards;
+}
+
+html[data-motion] .side-body {
+  animation:
+    appear 0.01s linear 1.76s both,
+    drawn 0.5s var(--rs-glide) 1.76s both,
+    undrawn 0.4s var(--rs-glide) calc(var(--close) + 0.6s) forwards;
+}
+
+html[data-motion] .side-lens {
+  animation:
+    lens-out 0.35s var(--rs-settle) 2.1s both,
+    lens-in 0.25s var(--rs-glide) calc(var(--close) + 0.5s) forwards;
+}
+
+html[data-motion] .side-text {
+  animation:
+    words-run 0.77s var(--ease) 2.15s both,
+    words-back 0.55s var(--rs-glide) var(--close) forwards,
+    gone 0.01s linear calc(var(--close) + 0.55s) forwards;
+}
+
+/* The words are seen only once they are out of the camera. */
+html[data-motion] .side-room {
+  clip-path: inset(0 -30px);
+}
+
+@keyframes category-in {
+  from {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes gone {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes logo-in {
+  from {
+    transform: translateY(-12px);
+    opacity: 0;
+    filter: blur(11px) var(--near);
+  }
+}
+
+@keyframes headline-in {
+  from {
+    transform: translateY(1.46em);
+  }
+}
+
+@keyframes headline-out {
+  to {
+    transform: translateY(-1.275em);
+  }
+}
+
+@keyframes edge-opens {
+  from,
+  55% {
+    clip-path: inset(-0.05em -80px);
+  }
+
+  to {
+    clip-path: inset(-80px);
+  }
+}
+
+@keyframes edge-closes {
+  from {
+    clip-path: inset(-80px);
+  }
+
+  to {
+    clip-path: inset(-0.05em -80px);
+  }
+}
+
+@keyframes light-on {
+  from {
+    transform: scale(0);
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes light-blinks {
+  0%,
+  55% {
+    opacity: 1;
+  }
+
+  30%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes light-off {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(0);
+    opacity: 1;
+  }
+}
+
+@keyframes drawn {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes undrawn {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes lens-out {
+  from {
+    transform: translateX(-9px) scale(0);
+  }
+}
+
+@keyframes lens-in {
+  to {
+    transform: translateX(-9px) scale(0);
+  }
+}
+
+@keyframes words-run {
+  from {
+    transform: translateY(calc(-101% * var(--down)));
+  }
+}
+
+@keyframes words-back {
+  to {
+    transform: translateY(calc(-101% * var(--down)));
+  }
+}
+
+@keyframes square-beats {
+  from {
+    scale: 1;
+    animation-timing-function: cubic-bezier(0.39, 0.575, 0.565, 1);
+  }
+
+  50% {
+    scale: 1.16;
+    animation-timing-function: cubic-bezier(0.47, 0, 0.745, 0.715);
+  }
+
+  to {
+    scale: 1;
+  }
+}
+
+@keyframes logo-centre {
+  to {
+    translate: calc(50vw - var(--rect-logo-x) - var(--rect-logo-w) * 0.85)
+      calc(var(--end-logo-top) - var(--rect-logo-y));
+    scale: 1.7;
+  }
+}
+
+@keyframes blur-in {
+  to {
+    --video-blur: 13px;
+  }
+}

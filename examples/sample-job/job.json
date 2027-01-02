@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "media": [{ "id": "m1", "kind": "image", "file": "photo.jpg" }],
+  "pieces": [
+    {
+      "id": "news",
+      "templateId": "news",
+      "fields": {
+        "category": "Gündem",
+        "headline": "Şehirde",
+        "highlight": "Yeni dönem",
+        "description": "Belediye, toplu taşımada yeni hatların bu hafta hizmete gireceğini duyurdu.",
+        "source": "Kaynak: Belediye basın bürosu"
+      },
+      "media": { "main": [{ "mediaId": "m1", "focusX": 0.65 }] },
+      "sizes": ["9:16", "1:1"]
+    },
+    {
+      "id": "quote",
+      "templateId": "quote",
+      "lang": "ar",
+      "fields": {
+        "quote": "سنفتتح حديقة في كل حيّ، وسنجعل المواصلات العامة متاحة طوال الليل.",
+        "speaker": "اسم القائل",
+        "role": "رئيس البلدية"
+      },
+      "media": { "portrait": [{ "mediaId": "m1" }] },
+      "sizes": ["4:5", "16:9"]
+    },
+    {
+      "id": "frame",
+      "templateId": "frame",
+      "fields": { "caption": "Yeni metro hattının açılış töreninden bir kare" },
+      "media": { "main": [{ "mediaId": "m1" }] },
+      "sizes": ["9:16", "16:9"]
+    }
+  ]
+}

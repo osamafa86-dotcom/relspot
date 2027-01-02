@@ -1,0 +1,11 @@
+{
+  "id": "other",
+  "name": "قالب اختبار",
+  "description": "قالب صغير لاختبار تحميل القوالب",
+  "version": 1,
+  "kinds": ["image"],
+  "sizes": ["9:16"],
+  "fields": [{ "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 100 }],
+  "media": [],
+  "example": { "fields": { "headline": "عنوان" } }
+}

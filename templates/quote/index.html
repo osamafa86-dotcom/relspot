@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <img class="logo" data-logo="on-dark" data-rect="logo" data-legible="logo 3" alt="" />
+
+    <!-- The stage is the part of the frame the card is centred in. -->
+    <div class="stage">
+      <div class="card">
+        <div class="mark"></div>
+        <p
+          class="quote rs-heading"
+          data-field="quote"
+          data-fit="40,88"
+          data-fit-1x1="34,76"
+          data-fit-16x9="36,104"
+        ></p>
+
+        <div class="speaker">
+          <!-- A small square beside the name; on the wide size, a panel on the starting side. -->
+          <div class="portrait" data-slot="portrait" data-if="portrait"></div>
+          <div class="who">
+            <p class="name rs-heading" data-fit="34,52"><span data-field="speaker"></span></p>
+            <p class="role" data-if="role"><span data-field="role"></span></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

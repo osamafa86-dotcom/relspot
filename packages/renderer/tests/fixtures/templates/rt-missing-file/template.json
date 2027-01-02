@@ -1,0 +1,42 @@
+{
+  "id": "rt-missing-file",
+  "name": "قالب اختبار المشغّل",
+  "description": "قالب صغير يختبر قواعد المشغّل: الحقول والصور وضبط الخط",
+  "version": 1,
+  "kinds": ["image", "video"],
+  "sizes": ["9:16", "1:1", "4:5", "16:9"],
+  "fields": [
+    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 2000 },
+    { "key": "source", "label": "المصدر", "type": "text", "required": false, "maxChars": 40 },
+    {
+      "key": "layout",
+      "label": "التخطيط",
+      "type": "enum",
+      "required": false,
+      "options": ["a", "b"],
+      "default": "a"
+    },
+    { "key": "accent", "label": "لون التمييز", "type": "color", "required": false },
+    { "key": "showBadge", "label": "شارة", "type": "boolean", "required": false, "default": false },
+    {
+      "key": "dim",
+      "label": "التعتيم",
+      "type": "number",
+      "required": false,
+      "min": 0,
+      "max": 1,
+      "default": 0.5
+    }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 0,
+      "max": 2,
+      "fits": ["cover", "contain", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "example": { "fields": { "headline": "عنوان تجريبي" } }
+}

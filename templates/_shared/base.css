@@ -1,0 +1,247 @@
+/* The starting point every template shares. Loaded after /brand/brand.css. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  position: relative;
+  background: var(--brand-background);
+  color: var(--brand-text);
+  font-family: var(--font-body);
+  font-weight: var(--font-body-weight);
+  font-stretch: var(--font-body-stretch);
+  font-synthesis: none;
+  line-height: 1.3;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Two curves of motion that no cubic-bezier() draws. --rs-glide is the cube that starts and
+   ends gently, for what crosses the page. --rs-settle is the fifth power that starts fast
+   and comes to rest slowly, for what opens or arrives. */
+:root {
+  --rs-glide: linear(
+    0,
+    0.003 9.05%,
+    0.0124 14.6%,
+    0.0292 19.4%,
+    0.0532 23.7%,
+    0.0832 27.5%,
+    0.1197 31.05%,
+    0.1621 34.35%,
+    0.2135 37.65%,
+    0.2697 40.7%,
+    0.335 43.75%,
+    0.4035 46.55%,
+    0.4808 49.35%,
+    0.5686 52.4%,
+    0.6403 55.2%,
+    0.7036 58%,
+    0.7636 61.05%,
+    0.8149 64.1%,
+    0.8614 67.4%,
+    0.9019 70.95%,
+    0.9356 74.75%,
+    0.9619 78.8%,
+    0.9815 83.35%,
+    0.9942 88.65%,
+    0.9997 95.7%,
+    1
+  );
+  --rs-settle: linear(
+    0,
+    0.0984 2.05%,
+    0.1994 4.35%,
+    0.2911 6.65%,
+    0.3743 8.95%,
+    0.4571 11.5%,
+    0.5309 14.05%,
+    0.6025 16.85%,
+    0.6651 19.65%,
+    0.724 22.7%,
+    0.7781 26%,
+    0.8265 29.55%,
+    0.8685 33.35%,
+    0.9039 37.4%,
+    0.9341 41.95%,
+    0.9592 47.25%,
+    0.9778 53.3%,
+    0.9911 61.1%,
+    0.9984 72.4%,
+    1
+  );
+}
+
+/* The blur a template asks of the clip under it. A template animates it like any property. */
+@property --video-blur {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Over a video the page is a see-through layer. */
+html[data-mode="overlay"],
+html[data-mode="overlay"] body {
+  background: transparent;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+img {
+  display: block;
+}
+
+/* Arabic reaches further from its line of writing than capitals do: the dots of a final ي lie
+   0.46em under it, the hamza of لأ 0.90em over it. At --rs-arabic-line from one line to the
+   next, the lowest and the highest letters never touch. */
+:root {
+  --rs-arabic-line: 1.4;
+}
+
+/* What a picture too bright for the logo gets behind it (data-legible="logo 3"): its light falls
+   off toward the corner the logo stands at, as deep as the logo needs under the whole of it, and
+   the rest keeps its light. The template lays it over the picture, as a background of an element
+   that reaches that corner; the logo says where it lies by data-rect="logo". */
+html[data-needs~="logo"] {
+  --rs-corner: 0%;
+  --rs-logo-across: calc(var(--rect-logo-x) + var(--rect-logo-w));
+  --rs-logo-down: calc(var(--rect-logo-y) + var(--rect-logo-h));
+  /* The ellipse's inner 36% holds the logo's far corner: 1.42 / 0.36. */
+  --rs-behind-logo: radial-gradient(
+    calc(var(--rs-logo-across) * 3.95) calc(var(--rs-logo-down) * 3.95) at var(--rs-corner) 0,
+    color-mix(in srgb, var(--brand-primary) var(--need-logo), transparent) 36%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.68), transparent) 50%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.3), transparent) 68%,
+    color-mix(in srgb, var(--brand-primary) calc(var(--need-logo) * 0.08), transparent) 85%,
+    transparent 100%
+  );
+}
+
+html[data-needs~="logo"][dir="rtl"] {
+  --rs-corner: 100%;
+  --rs-logo-across: calc(100vw - var(--rect-logo-x));
+}
+
+/* The brand's heading face, at the weight and width the brand sets it in. */
+.rs-heading {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-stretch: var(--font-heading-stretch);
+}
+
+[data-slot] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-slot] > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The soft copy that backs a picture shown whole. Enlarged so its faded edge stays outside. */
+[data-slot] > img.rs-blur {
+  filter: blur(40px) brightness(0.75);
+  transform: scale(1.15);
+}
+
+/* A text marked data-lines, split into its lines for its motion: the element hides its own
+   text, and each .rs-line stands where that line of it stood. */
+[data-split] {
+  visibility: hidden;
+}
+
+.rs-lines,
+.rs-line,
+.rs-line-mask,
+.rs-line-text {
+  display: block;
+  position: absolute;
+}
+
+.rs-lines {
+  inset: 0;
+  visibility: visible;
+}
+
+.rs-line-mask {
+  inset: 0;
+}
+
+/* The text's other lines, in the copy that draws one of them. */
+.rs-line-rest {
+  visibility: hidden;
+}
+
+/* «صوت مولّد»: what a viewer is told of a voice made by a machine, for as long as it is heard.
+   It stands across from the logo, at the logo's height, and carries its own ground, so that it
+   reads on any footage and in any template. */
+.rs-voice {
+  position: absolute;
+  top: var(--logo-top, 72px);
+  inset-inline-end: var(--edge, 72px);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding-inline: 16px 18px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.58);
+  color: #fff;
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+html[data-size="9x16"] .rs-voice {
+  top: var(--logo-top, 288px);
+}
+
+.rs-voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.rs-voice-wave i {
+  width: 3px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.rs-voice-wave i:nth-child(2) {
+  height: 21px;
+}
+
+.rs-voice-wave i:nth-child(3) {
+  height: 14px;
+}

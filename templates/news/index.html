@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <div class="photo" data-slot="main"></div>
+    <div class="shade"></div>
+    <!-- What is said in the clip: above the card while it stands. A card that leaves no room there
+         has to be shorter. -->
+    <div data-subtitles="description highlight headline"></div>
+    <!-- Over a clip: the darkening of the end card. -->
+    <div class="veil" data-motion-only></div>
+
+    <div class="head">
+      <img class="logo" data-logo="on-dark" data-rect="logo" data-legible="logo 3" alt="" />
+      <!-- Over a clip the card folds into this strip under the logo: one word, the kind of piece or its place. -->
+      <div class="compact rs-heading" data-motion-only>
+        <p class="strip" data-rect="strip"><span class="strip-ink" data-if="category" data-field="category"></span></p>
+      </div>
+    </div>
+
+    <!-- Over a clip that has a source: a camera and the words, small, down the side across from the logo.
+         The edge that darkens for them lies under the card's own text. -->
+    <div class="side-shade" data-motion-only data-if="source"></div>
+    <div class="side" data-motion-only data-if="source" data-rect="side">
+      <svg class="side-camera" viewBox="0 0 30 22" aria-hidden="true">
+        <rect class="side-light" x="6" y="6" width="10" height="10" />
+        <path class="side-body" d="M1.5 1.5H20.5V20.5H5L1.5 17Z" pathLength="1" />
+        <path class="side-lens" d="M21.5 11L28.5 3.5V18.5Z" />
+      </svg>
+      <div class="side-room" data-fit="18,27">
+        <p class="side-text" data-field="source" data-legible="side 4.5"></p>
+      </div>
+    </div>
+
+    <div class="card" data-rect="card">
+      <div class="dim"></div>
+
+      <p class="chip rs-heading" data-if="category" data-rect="chip">
+        <span class="play"></span><span data-field="category"></span>
+      </p>
+      <!-- With neither a chip nor a highlight, the brand's red square marks the headline. -->
+      <div data-if-not="category"><div class="mark" data-if-not="highlight" data-rect="box"></div></div>
+
+      <!-- Headline and highlight share one size and shrink together. -->
+      <div class="title rs-heading" data-fit="56,102" data-fit-1x1="52,92" data-fit-16x9="52,116">
+        <h1 class="headline" data-lines data-legible="title 3"><span data-field="headline"></span></h1>
+        <p class="highlight" data-if="highlight" data-lines="box">
+          <span class="ink" data-field="highlight"></span>
+        </p>
+      </div>
+
+      <p
+        class="description"
+        data-if="description"
+        data-field="description"
+        data-legible="text 4.5"
+        data-lines
+        data-fit="24,32.8"
+        data-fit-16x9="24,36.6"
+      ></p>
+      <p class="source" data-if="source"><span data-field="source" data-legible="text 4.5"></span></p>
+    </div>
+
+    <!-- Over a montage: what a scene has to say, in the card's place once the card has folded. -->
+    <template data-scene-text="statement">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <div class="scene-mark"></div>
+        <p class="scene-text scene-line rs-heading" data-lines data-fit="40,84" data-fit-16x9="40,92">
+          <span data-scene="text"></span>
+        </p>
+        <p class="scene-detail scene-small" data-scene-if="detail" data-lines><span data-scene="detail"></span></p>
+      </div>
+    </template>
+    <template data-scene-text="label">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-text scene-box rs-heading" data-lines data-fit="38,76" data-fit-16x9="38,84">
+          <span class="ink" data-scene="text"></span>
+        </p>
+        <p class="scene-detail scene-small" data-scene-if="detail" data-lines><span data-scene="detail"></span></p>
+      </div>
+    </template>
+    <template data-scene-text="number">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-text scene-line scene-number rs-heading" data-lines data-fit="40,250">
+          <span data-scene="text"></span>
+        </p>
+        <p
+          class="scene-detail scene-box rs-heading"
+          data-scene-if="detail"
+          data-lines
+          data-fit="30,54"
+          data-fit-16x9="30,60"
+        >
+          <span class="ink" data-scene="detail"></span>
+        </p>
+      </div>
+    </template>
+    <template data-scene-text="quote">
+      <div class="scene">
+        <div class="scene-dim"></div>
+        <p class="scene-sign rs-heading"></p>
+        <p class="scene-text scene-line scene-quote" data-lines data-fit="36,62" data-fit-16x9="36,68">
+          <span data-scene="text"></span>
+        </p>
+        <p
+          class="scene-detail scene-box rs-heading"
+          data-scene-if="detail"
+          data-lines
+          data-fit="26,40"
+          data-fit-16x9="26,44"
+        >
+          <span class="ink" data-scene="detail"></span>
+        </p>
+      </div>
+    </template>
+
+    <!-- Over a clip: the red square that travels from the card to the strip and to the end card. -->
+    <div class="square" data-motion-only></div>
+  </body>
+</html>

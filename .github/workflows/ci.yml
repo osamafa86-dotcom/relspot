@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: ubuntu-latest
+    # On a push the live checks ask the real designer, up to four requests of five minutes.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      # libheif reads iPhone pictures; its decoder for them is a package of its own.
+      - name: Install ffmpeg and libheif
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libheif-examples libheif-plugin-libde265
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Check
+        run: npm run check
+
+      - name: Check the deploy scripts
+        run: shellcheck deploy/relspot.sh deploy/settings.sh
+
+      # The archive's tests put, list and get against a real S3-compatible server. It lives
+      # for this job only, and its keys are made up here: they open nothing else.
+      - name: Start an S3-compatible server
+        run: |
+          docker run -d --name s3 -p 127.0.0.1:7070:7070 \
+            -e ROOT_ACCESS_KEY=relspot-test -e ROOT_SECRET_KEY=relspot-test-secret-of-no-real-store \
+            versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
+            posix /tmp
+          for try in $(seq 1 30); do
+            curl --silent --output /dev/null http://127.0.0.1:7070/ && exit 0
+            sleep 1
+          done
+          docker logs s3
+          exit 1
+
+      - name: Test
+        run: npm test
+        env:
+          # The live Claude, Gemini and speech-to-text tests run only on pushes to this repository, and only
+          # when the secret exists. A pull request, from a fork or not, gets an empty key and skips them.
+          ANTHROPIC_API_KEY: ${{ github.event_name == 'push' && secrets.ANTHROPIC_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name == 'push' && secrets.GEMINI_API_KEY || '' }}
+          ELEVENLABS_API_KEY: ${{ github.event_name == 'push' && secrets.ELEVENLABS_API_KEY || '' }}
+          RELSPOT_TEST_S3_ENDPOINT: http://127.0.0.1:7070
+          RELSPOT_TEST_S3_ACCESS_KEY_ID: relspot-test
+          RELSPOT_TEST_S3_SECRET_ACCESS_KEY: relspot-test-secret-of-no-real-store
+          RELSPOT_LIVE_KEEP: ${{ runner.temp }}/live-designs
+
+      # What the real models made of the samples: the montage, the design's previews and its
+      # files, to be looked at. There is nothing where no key was set.
+      - name: Keep what the live checks made
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-designs
+          path: ${{ runner.temp }}/live-designs
+          if-no-files-found: ignore
+
+  stack:
+    name: The whole stack against stand-ins
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      # The image is built by the kit's own script, as on a server. This builder keeps its
+      # layers in the repository's cache, so a run that changes no dependency is a short one.
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Let the builder use the repository's cache
+        uses: actions/github-script@v8
+        with:
+          script: |
+            for (const name of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_URL"]) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
+
+      # Telegram and Claude are stand-ins on the runner: no secret is used, and nothing leaves it.
+      - name: Install, talk to the bot, fail a deploy, back up, stop
+        run: npm run stack-smoke
+        env:
+          RELSPOT_DOCKER_BUILD_FLAGS: >-
+            --load
+            --cache-from type=gha,scope=relspot-image
+            --cache-to type=gha,mode=max,scope=relspot-image,ignore-error=true
+          RELSPOT_SMOKE_LOGS: ${{ runner.temp }}/stack-smoke-logs
+
+      - name: Keep what the containers wrote
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stack-smoke-logs
+          path: ${{ runner.temp }}/stack-smoke-logs
+          if-no-files-found: ignore

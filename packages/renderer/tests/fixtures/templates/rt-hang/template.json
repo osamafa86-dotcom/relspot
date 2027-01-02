@@ -1,0 +1,30 @@
+{
+  "id": "rt-hang",
+  "name": "قالب يتوقف بعد الجاهزية",
+  "description": "يعلن جاهزيته ثم يدخل حلقة لا تنتهي، لاختبار مهلة الصفحة",
+  "version": 1,
+  "kinds": ["image"],
+  "sizes": ["9:16"],
+  "fields": [
+    { "key": "headline", "label": "العنوان", "type": "text", "required": true, "maxChars": 100 },
+    {
+      "key": "when",
+      "label": "متى يتوقف",
+      "type": "enum",
+      "required": false,
+      "options": ["read", "capture"],
+      "default": "read"
+    }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image"],
+      "min": 0,
+      "max": 1,
+      "fits": ["cover"],
+      "defaultFit": "cover"
+    }
+  ],
+  "example": { "fields": { "headline": "عنوان تجريبي" } }
+}

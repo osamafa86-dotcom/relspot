@@ -1,0 +1,28 @@
+{
+  "name": "relspot",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "biome check . && tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "render": "tsx packages/renderer/src/cli.ts",
+    "bot": "tsx packages/bot/src/main.ts",
+    "doctor": "tsx packages/bot/src/doctor.ts",
+    "demo": "tsx scripts/demo-conversation.ts",
+    "stack-smoke": "tsx scripts/stack-smoke.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2",
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^7",
+    "vitest": "^5",
+    "yaml": "^2.9.1"
+  }
+}

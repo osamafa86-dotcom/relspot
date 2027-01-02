@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <div class="photo" data-slot="main"></div>
+    <div class="shade"></div>
+    <!-- Darker while the opening headline stands there. -->
+    <div class="hush" data-if="headline"></div>
+
+    <!-- What is said, from the clip's first word to its last. -->
+    <div data-subtitles></div>
+
+    <!-- The darkening of the end card: over the subtitles, under the logo. -->
+    <div class="veil" data-motion-only></div>
+
+    <div class="head">
+      <img class="logo" data-logo="on-dark" data-rect="logo" data-legible="logo 3" alt="" />
+      <p class="category" data-if="category"><span data-field="category" data-legible="logo 3.5"></span></p>
+      <div class="title rs-heading" data-if="headline" data-fit="48,88" data-fit-16x9="48,92">
+        <h1 class="headline" data-lines data-legible="title 3"><span data-field="headline"></span></h1>
+      </div>
+    </div>
+
+    <!-- The source: a camera and the words, small, down the side across from the logo. -->
+    <div class="side-shade" data-if="source"></div>
+    <div class="side" data-if="source" data-rect="side">
+      <svg class="side-camera" viewBox="0 0 30 22" aria-hidden="true">
+        <rect class="side-light" x="6" y="6" width="10" height="10" />
+        <path class="side-body" d="M1.5 1.5H20.5V20.5H5L1.5 17Z" pathLength="1" />
+        <path class="side-lens" d="M21.5 11L28.5 3.5V18.5Z" />
+      </svg>
+      <div class="side-room" data-fit="18,27">
+        <p class="side-text" data-field="source" data-legible="side 4.5"></p>
+      </div>
+    </div>
+
+    <!-- The red square under the logo of the end card. -->
+    <div class="square" data-motion-only></div>
+  </body>
+</html>

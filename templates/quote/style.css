@@ -1,0 +1,238 @@
+/* «اقتباس»: a statement by a named person. On the brand's dark ground: a red
+   quotation mark, the words set large in white, the speaker's name on the
+   brand's red as in the news card's highlight line, then the speaker's role.
+   The logo stands where the news card has it. */
+
+:root {
+  --edge: 72px;
+  --logo-top: 288px;
+  --logo-width: 172px;
+  --stage-top: 440px; /* the stage starts below the logo */
+  --stage-bottom: 420px; /* 9:16 leaves the bottom to the apps' own buttons */
+  --quote-room: 620px; /* the most height the words may take */
+  --mark-height: 64px;
+  --mark-gap: 36px;
+  --speaker-gap: 52px;
+  --photo: 148px;
+  --ground: var(--brand-primary);
+  --on-ground: var(--brand-on-primary);
+  /* How much of the ground the shade on a photo lays, at its lightest, under the logo (data-legible). */
+  --laid-logo: 15%;
+}
+
+html[data-size="4x5"] {
+  --logo-top: 72px;
+  --stage-top: 200px;
+  --stage-bottom: 84px;
+}
+
+html[data-size="1x1"] {
+  --logo-top: 72px;
+  --stage-top: 190px;
+  --stage-bottom: 72px;
+  --quote-room: 420px;
+  --mark-height: 52px;
+  --mark-gap: 28px;
+  --speaker-gap: 40px;
+  --photo: 132px;
+}
+
+html[data-size="16x9"] {
+  --edge: 96px;
+  --logo-top: 96px;
+  --logo-width: 200px;
+  --stage-top: 230px;
+  --stage-bottom: 96px;
+  --quote-room: 400px;
+  --mark-height: 52px;
+  --mark-gap: 28px;
+  --speaker-gap: 40px;
+  --panel: 640px; /* the photo panel's width */
+}
+
+body {
+  background: var(--ground);
+  color: var(--on-ground);
+}
+
+.logo {
+  position: absolute;
+  inset-inline-start: var(--edge);
+  top: var(--logo-top);
+  z-index: 1;
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
+  height: auto;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: calc(100% - var(--stage-top) - var(--stage-bottom));
+  margin-block: var(--stage-top) var(--stage-bottom);
+  margin-inline: var(--edge);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* The wide size keeps its lines to a readable length. */
+html[data-size="16x9"] .card {
+  max-width: 1400px;
+}
+
+.mark {
+  width: calc(var(--mark-height) * 1.5);
+  height: var(--mark-height);
+  background: var(--brand-accent);
+  -webkit-mask: url("mark.svg") no-repeat center / contain;
+  mask: url("mark.svg") no-repeat center / contain;
+}
+
+html[dir="rtl"] .mark {
+  transform: scaleX(-1);
+}
+
+.quote {
+  max-height: var(--quote-room);
+  margin-top: var(--mark-gap);
+  font-size: 88px;
+  font-stretch: 75%;
+  font-weight: 600;
+  line-height: 1.22;
+  text-wrap: pretty;
+  white-space: pre-line;
+}
+
+html[dir="rtl"] .quote {
+  line-height: var(--rs-arabic-line);
+}
+
+.speaker {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  width: 100%;
+  margin-top: var(--speaker-gap);
+}
+
+.portrait {
+  flex: none;
+  width: var(--photo);
+  height: var(--photo);
+  border-radius: 4px;
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The name sits on red, one box per line, like the news card's highlight. */
+.name {
+  max-height: 140px;
+  font-size: 52px;
+  line-height: 1.29;
+  text-transform: uppercase;
+}
+
+.name span {
+  padding: 0.049em 0.2em 0.078em;
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* In Arabic the box goes down to hold the dots of a final ي, and the lines make room for it.
+   The last box reaches under its line: the padding keeps it inside the text. */
+html[dir="rtl"] .name {
+  max-height: 162px;
+  padding-bottom: 0.08em;
+  line-height: 1.5;
+}
+
+html[dir="rtl"] .name span {
+  padding-bottom: 0.277em;
+}
+
+.role {
+  margin-top: 12px;
+  color: color-mix(in srgb, var(--on-ground) 64%, transparent);
+  font-size: 30px;
+  line-height: 1.3;
+}
+
+/* The wide size with a photo: the photo fills a panel on the starting side
+   and the card takes the rest of the frame. */
+html[data-size="16x9"] .portrait {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--panel);
+  height: auto;
+  border-radius: 0;
+}
+
+/* The logo lies on the top of the photo: shade it there. */
+html[data-size="16x9"] .portrait::after {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 340px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent);
+  content: "";
+}
+
+html[data-size="16x9"] body:has(.portrait) {
+  --stage-top: 96px;
+  --quote-room: 470px;
+}
+
+html[data-size="16x9"] body:has(.portrait) .stage {
+  margin-inline-start: calc(var(--panel) + var(--edge));
+}
+
+/* Where the logo lies on the photo, a soft dark edge keeps it readable on a bright one. */
+html[data-identity-only] .logo,
+html[data-size="16x9"] body:has(.portrait) .logo {
+  filter: drop-shadow(0 0 26px color-mix(in srgb, var(--ground) 55%, transparent))
+    drop-shadow(0 1px 5px color-mix(in srgb, var(--ground) 38%, transparent));
+}
+
+/* A slide that carries the brand only: the photo takes the whole frame under the logo,
+   and the mark, the words and the name are not drawn. */
+html[data-identity-only] .mark,
+html[data-identity-only] .quote,
+html[data-identity-only] .who {
+  display: none;
+}
+
+html[data-identity-only] .portrait,
+html[data-identity-only][data-size="16x9"] .portrait {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+}
+
+/* The logo lies on the photo at every size: shade the top. (The logo's dark edge is set above.) */
+html[data-identity-only] .portrait::after {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--logo-top) + 240px);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent);
+  content: "";
+}
+
+/* Over a photo too bright for the logo (data-legible in index.html), more of it behind the logo alone. */
+html[data-needs~="logo"]:is([data-identity-only], [data-size="16x9"]) .portrait::after {
+  height: 100%;
+  background:
+    var(--rs-behind-logo),
+    linear-gradient(to bottom, color-mix(in srgb, var(--ground) 52%, transparent), transparent) 0 0 / 100%
+    calc(var(--logo-top) + 240px) no-repeat;
+}

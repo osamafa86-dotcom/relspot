@@ -1,0 +1,25 @@
+{
+  "id": "subtitles",
+  "name": "ترجمة فقط",
+  "description": "المقطع كما هو وترجمة كلامه أسفله، بلا شعار ولا عنوان ولا ختام. اختره فقط حين يطلب المحرر الترجمة وحدها بلا هوية.",
+  "version": 1,
+  "kinds": ["video"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["video"],
+      "min": 1,
+      "max": 1,
+      "fits": ["cover", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "motion": { "inSec": 0, "outSec": 0 },
+  "subtitles": { "only": true },
+  "example": {
+    "fields": {},
+    "cue": { "text": "Bu sabah erkenden geldiler", "key": "erkenden geldiler" }
+  }
+}

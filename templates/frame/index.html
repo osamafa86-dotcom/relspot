@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/brand/brand.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="/shared/runtime.js" defer></script>
+  </head>
+  <body>
+    <!-- The picture, whole. Nothing is ever drawn over this element. -->
+    <div class="picture" data-slot="main"></div>
+
+    <div class="strip" data-strip>
+      <img class="logo" data-logo="on-dark" alt="" />
+      <p class="caption" data-if="caption">
+        <span class="words" data-field="caption" data-fit="28,48" data-fit-16x9="34,56"></span>
+      </p>
+    </div>
+  </body>
+</html>

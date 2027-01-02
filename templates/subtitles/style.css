@@ -1,0 +1,11 @@
+/* «ترجمة فقط»: the clip as it came, and what is said in it. Nothing of the brand but the
+   colours and the face of the subtitles. */
+
+body {
+  background: var(--brand-primary);
+}
+
+.photo {
+  position: absolute;
+  inset: 0;
+}

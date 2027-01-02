@@ -1,0 +1,172 @@
+/* «نص»: a card of text alone, for news that comes with no picture. On the
+   brand's dark ground: a small label on the brand's red, the headline set
+   large in white, a short text under it, and the source at the foot. The logo
+   stands where the news card has it. */
+
+:root {
+  --edge: 72px;
+  --logo-top: 288px;
+  --logo-width: 172px;
+  --frame-top: 440px; /* the frame starts below the logo */
+  --frame-bottom: 420px; /* 9:16 leaves the bottom to the apps' own buttons */
+  --title-room: 500px; /* the most height the headline may take beside a text */
+  --title-room-alone: 760px; /* and when it stands alone */
+  --body-room: 330px;
+  --body-gap: 32px;
+  --label-size: 30px;
+  --label-height: 52px;
+  --label-gap: 30px;
+  --source-size: 30px;
+  --source-gap: 28px;
+  --ground: var(--brand-primary);
+  --on-ground: var(--brand-on-primary);
+}
+
+html[data-size="4x5"] {
+  --logo-top: 72px;
+  --frame-top: 200px;
+  --frame-bottom: 84px;
+}
+
+html[data-size="1x1"] {
+  --logo-top: 72px;
+  --frame-top: 190px;
+  --frame-bottom: 72px;
+  --title-room: 350px;
+  --title-room-alone: 560px;
+  --body-room: 240px;
+  --body-gap: 24px;
+  --label-size: 28px;
+  --label-height: 48px;
+  --label-gap: 24px;
+  --source-size: 28px;
+  --source-gap: 22px;
+}
+
+html[data-size="16x9"] {
+  --edge: 96px;
+  --logo-top: 96px;
+  --logo-width: 200px;
+  --frame-top: 230px;
+  --frame-bottom: 96px;
+  --title-room: 320px;
+  --title-room-alone: 520px;
+  --body-room: 220px;
+  --body-gap: 24px;
+  --label-gap: 26px;
+  --source-size: 32px;
+  --source-gap: 22px;
+}
+
+body {
+  background: var(--ground);
+  color: var(--on-ground);
+}
+
+.logo {
+  position: absolute;
+  inset-inline-start: var(--edge);
+  top: var(--logo-top);
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
+  height: auto;
+}
+
+.frame {
+  position: absolute;
+  inset-block: var(--frame-top) var(--frame-bottom);
+  inset-inline: var(--edge);
+  display: flex;
+  flex-direction: column;
+}
+
+.stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* The wide size keeps its lines to a readable length. */
+html[data-size="16x9"] .card {
+  max-width: 1500px;
+}
+
+/* The label is a band of the brand's red, as high as one line. */
+.label {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  height: var(--label-height);
+  margin-bottom: var(--label-gap);
+  padding-inline: 18px;
+  border-radius: 4px;
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  font-size: var(--label-size);
+  line-height: 1;
+  font-stretch: 77%;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+html[dir="rtl"] .label {
+  letter-spacing: 0;
+}
+
+.mark {
+  width: 30px;
+  height: 30px;
+  margin-bottom: var(--label-gap);
+  background: var(--brand-accent);
+}
+
+.headline {
+  width: 100%;
+  max-height: var(--title-room);
+  font-size: 124px;
+  line-height: 1.12;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+html[dir="rtl"] .headline {
+  line-height: var(--rs-arabic-line);
+}
+
+/* With no text under it the headline may take the room of both. */
+.card:not(:has(.body)) .headline {
+  max-height: var(--title-room-alone);
+}
+
+.body {
+  width: 100%;
+  max-height: var(--body-room);
+  margin-top: var(--body-gap);
+  color: color-mix(in srgb, var(--on-ground) 86%, transparent);
+  font-size: 44px;
+  line-height: 1.36;
+  text-wrap: pretty;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+}
+
+/* The source closes the frame: one quiet line, two when it is a long one. */
+.source {
+  flex: none;
+  margin-top: var(--source-gap);
+  padding-top: var(--source-gap);
+  border-top: 2px solid color-mix(in srgb, var(--on-ground) 22%, transparent);
+  color: color-mix(in srgb, var(--on-ground) 68%, transparent);
+  font-size: var(--source-size);
+  font-stretch: 78%;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
