@@ -23,6 +23,9 @@ import { startHeartbeat } from "./heartbeat.ts";
 import { bringsMedia, bringsToMontage, type Intake, registerIntake } from "./intake.ts";
 import type { Logger } from "./log.ts";
 import { M } from "./messages.ts";
+import { registerNarrationCommands } from "./narration/commands.ts";
+import { createNarrationDesk, type NarrationDesk } from "./narration/desk.ts";
+import type { Speaker } from "./narration/speech.ts";
 import { registerOutletActions } from "./outlets/actions.ts";
 import { NAME_MAX } from "./outlets/profile.ts";
 import { createWorkshop, onlyLinks, type Workshop } from "./outlets/workshop.ts";
@@ -58,6 +61,8 @@ export interface AppDeps {
   drive?: Drive;
   /** Writes voice messages out. Without it the bot says that voice is not set up. */
   transcriber?: Transcriber;
+  /** Reads a text aloud, for a narration. Without one the bot says that it is not set up. */
+  speaker?: Speaker;
 }
 
 export interface App {
@@ -68,6 +73,8 @@ export interface App {
   intake: Intake;
   /** Where an admin adds and changes the pages the team publishes on. */
   workshop: Workshop;
+  /** Where montages get a voice that reads their text. */
+  narration: NarrationDesk;
   /** Takes up what the last run left unfinished, then begins receiving updates. Resolves once the bot is listening. */
   start(): Promise<void>;
   /**
@@ -325,13 +332,22 @@ export function createApp(deps: AppDeps): App {
   }
 
   const engine = new JobEngine({ ...deps, api: bot.api, files, track, voice, admit });
+  const narration = createNarrationDesk({
+    ...deps,
+    api: bot.api,
+    track,
+    reading: (jobId, input) => engine.asked(jobId, () => deps.claude.reading(input)),
+    begin: (jobId, by, opts) => intake.begin(jobId, by, opts),
+  });
   registerCommands(bot, deps, engine, () => workshop);
   registerJobActions(bot, deps, engine, {
     begin: (jobId, by) => intake.begin(jobId, by),
     apart: (jobId) => intake.apart(jobId),
+    narration,
   });
   registerTemplateActions(bot, deps);
   registerGlossary(bot, deps);
+  registerNarrationCommands(bot, deps);
   registerAi(bot, deps);
   const workshop = createWorkshop({
     ...deps,
@@ -375,6 +391,7 @@ export function createApp(deps: AppDeps): App {
       },
       reference: referenceRouter(deps, engine),
       admit,
+      narration,
       workshop: {
         file: (msg) => workshop.takeFile(msg),
         // A conversation understands which words are for the page, and which are not.
@@ -394,9 +411,17 @@ export function createApp(deps: AppDeps): App {
         openMontage: intake.openMontage,
         begin: intake.begin,
         apart: intake.apart,
+        narration,
         continues: intake.continues,
         workshop,
         fallback: async (ctx, text, rawLength) =>
+          (ctx.chat !== undefined &&
+            (await narration.text({
+              ...{ chatId: ctx.chat.id, text, by: ctx.from?.id ?? ctx.chat.id, alone: true },
+              ...(ctx.msg?.reply_to_message === undefined
+                ? {}
+                : { repliedTo: ctx.msg.reply_to_message.message_id }),
+            }))) ||
           (ctx.chat !== undefined &&
             !isGroup(ctx.chat.id) &&
             (await workshop.takeText(ctx.chat.id, text, ctx.msg?.reply_to_message?.message_id))) ||
@@ -489,6 +514,7 @@ export function createApp(deps: AppDeps): App {
     engine,
     intake,
     workshop,
+    narration,
     track,
     settled,
     failed,
@@ -515,6 +541,8 @@ export function createApp(deps: AppDeps): App {
         log.error("the templates could not be read again", { error });
       }
       await engine.recover();
+      // First, so that no request counts as left while the bot is at work for it.
+      narration.recover();
       intake.recover();
       workshop.recover();
       await publishCommands(bot.api, config.adminIds, log);
@@ -575,6 +603,7 @@ export function createApp(deps: AppDeps): App {
         cancelSweep = undefined;
         conversation?.stop();
         intake.stop();
+        narration.stop();
         workshop.stop();
         engine.stop();
         // Telegram is told which updates were handled. If it cannot be told, it delivers

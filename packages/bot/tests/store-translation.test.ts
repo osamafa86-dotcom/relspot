@@ -5,7 +5,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { outletProfileSchema } from "../src/outlets/profile.ts";
 import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { Store, type Wish } from "../src/store/store.ts";
-import { backToVersion7, shapeOf } from "./helpers/old-schema.ts";
+import { backToVersion7, backToVersion8, shapeOf } from "./helpers/old-schema.ts";
 import { fixtures } from "./helpers/paths.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -15,10 +15,10 @@ function opened(file = ":memory:"): Store {
   return store;
 }
 
-describe("schema 8", () => {
+describe("schema 9", () => {
   it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(8);
-    expect(opened().getMeta("schema_version")).toBe("8");
+    expect(SCHEMA_VERSION).toBe(9);
+    expect(opened().getMeta("schema_version")).toBe("9");
   });
 
   it("gives a database of version 7 the shape of a new one, and keeps what was in it", async () => {
@@ -32,12 +32,31 @@ describe("schema 8", () => {
     ).run();
     db.close();
     const store = opened(old);
-    expect(store.getMeta("schema_version")).toBe("8");
+    expect(store.getMeta("schema_version")).toBe("9");
     expect(store.getJob(7)).toMatchObject({ editorText: "نص الخبر", outletId: 3, wish: null });
     expect(store.terms()).toEqual([]);
     const fresh = path.join(await tempDir(), "fresh.db");
     opened(fresh);
     expect(shapeOf(old)).toEqual(shapeOf(fresh));
+  });
+
+  it("adds to a database of version 8, and leaves the voices and names of it as they are", async () => {
+    const file = path.join(await tempDir(), "relspot.db");
+    const before = new Store(file);
+    before.setVoice({ name: "مراسل الشمال", voiceId: "abc", by: 1 }, 1);
+    before.deletePronunciation("قباطية");
+    before.close();
+    const raw = new Database(file);
+    backToVersion8(raw);
+    raw.close();
+    const store = opened(file);
+    expect(store.getMeta("schema_version")).toBe("9");
+    expect(store.terms()).toEqual([]);
+    expect(store.voices()).toMatchObject([{ name: "مراسل الشمال" }]);
+    expect(store.pronunciations()).toHaveLength(8);
+    const fresh = path.join(await tempDir(), "fresh.db");
+    opened(fresh);
+    expect(shapeOf(file)).toEqual(shapeOf(fresh));
   });
 
   it("is undone by the helper that writes a database of version 7", async () => {

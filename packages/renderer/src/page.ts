@@ -60,6 +60,8 @@ export interface PageData {
   scenes?: PageScene[] | undefined;
   /** What the clip's people say. A page that does not move shows the cue of `atSec`, or the next one. */
   subtitles?: (Subtitles & { raisedUntilSec?: number; atSec?: number }) | undefined;
+  /** A voice in the clip was made by a machine: the page says so for as long as it is seen. */
+  generatedVoice?: boolean | undefined;
 }
 
 export interface PageScene extends SceneText {

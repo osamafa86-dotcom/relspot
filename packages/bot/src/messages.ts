@@ -16,6 +16,11 @@ import type { TextProblem } from "./translation/checks.ts";
  */
 
 export const B = {
+  /** Under a narration. */
+  approveVoice: "اعتماد الصوت",
+  noVoice: "بلا تعليق صوتي",
+  readAsIs: "اقرأها كما هي واسمعني",
+  voiceAgain: "حاول مرة أخرى",
   go: "تنفيذ",
   otherTemplate: "قالب آخر",
   newStyle: "نمط جديد",
@@ -484,6 +489,127 @@ export const M = {
   /** Something else came long after the last of it: a montage does not wait for ever. */
   gatheringOver: (g: Gathered): string =>
     `لم يعد المونتاج #${g.jobId} ينتظر مواد: مرّ وقت طويل على آخر ما وصله. وصل: ${whatCame(g).join("، ")}. ليبدأ بها اضغط «${B.beginMontage}»، وما ترسله الآن طلب جديد.`,
+  // ----- a narration, which comes before its montage
+  /** `voices`: how many are saved. Zero: none can be chosen. */
+  narrationWhose: (jobId: number, called: string, voices: number): string =>
+    voices === 0
+      ? `الطلب #${jobId}: طلبتَ تعليقاً صوتياً${called === "" ? "" : ` بصوت «${called}»`}، ولا صوت محفوظ على البوت بعد. يضيفه المسؤول بالأمر /voices. ويمكنك المتابعة من دون تعليق.`
+      : called === ""
+        ? `الطلب #${jobId}: بأي صوت أقرأ التعليق؟`
+        : `الطلب #${jobId}: لا أعرف صوتاً باسم «${called}». اختر من الأصوات المحفوظة.`,
+  narrationOff: (jobId: number): string =>
+    `الطلب #${jobId}: التعليق الصوتي غير مفعّل على هذا البوت بعد. يمكنك المتابعة من دونه.`,
+  narrationScript: (jobId: number, voice: string): string =>
+    `الطلب #${jobId}: أرسل النص الذي أقرؤه بصوت ${voice}، رداً على هذه الرسالة.`,
+  narrationLong: (jobId: number, chars: number, max: number): string =>
+    `الطلب #${jobId}: النص ${chars} حرفاً، وأقصى ما أقرؤه ${max}. أرسل نصاً أقصر رداً على هذه الرسالة.`,
+  narrationNames: (jobId: number, names: readonly string[]): string =>
+    [
+      `الطلب #${jobId}: ${names.length === 1 ? "اسم لا أعرف كيف يُنطق" : "أسماء لا أعرف كيف تُنطق"}، ولن أخمّن:`,
+      names.map((name) => `• ${name}`).join("\n"),
+      `اكتب ${names.length === 1 ? "الاسم مشكولاً" : "كل اسم مشكولاً في سطر"}، مثل: قَبَاطْيَة. أحفظه لكل الفريق، ولا أسأل عنه مرة أخرى.`,
+    ].join("\n\n"),
+  narrationMaking: (jobId: number, voice: string): string => `الطلب #${jobId} · أقرأ النص بصوت ${voice}…`,
+  /** Under the sound. Telegram takes no more than 1024 characters there. */
+  narrationCard: (n: {
+    jobId: number;
+    voice: string;
+    agreed: boolean;
+    /** Names of the text that the dictionary said how to read. */
+    known: readonly string[];
+    /** Names that are read as they are written. */
+    asIs: readonly string[];
+    /** What of the editor's text is not read. */
+    left: readonly string[];
+    missing: readonly string[];
+    numbers: readonly string[];
+    /** Nobody looked for hard names, or for words that are missing. */
+    unread: boolean;
+    unchecked: boolean;
+  }): string => {
+    const some = (words: readonly string[]): string =>
+      words.length > 6 ? `${words.slice(0, 6).join("، ")} و${words.length - 6} غيرها` : words.join("، ");
+    return [
+      `التعليق الصوتي للطلب #${n.jobId} · صوت مولّد: ${n.voice}`,
+      ...(n.agreed ? [] : ["⚠️ تجربة داخلية: صاحب الصوت لم يوافق على النشر بعد، فلا تنشرها."]),
+      ...(n.left.length === 0
+        ? []
+        : [`⚠️ لم أقرأ من نصك: ${n.left.map((part) => `«${short(part, 90)}»`).join(" و")}`]),
+      ...(n.missing.length === 0
+        ? []
+        : [`⚠️ لم أسمع هذه الكلمات في التسجيل: «${n.missing.join("» و«").slice(0, 160)}»`]),
+      ...(n.numbers.length === 0 ? [] : [`⚠️ راجع نطق الأرقام: ${some(n.numbers)}`]),
+      ...(n.known.length === 0 ? [] : [`أسماء من القاموس: ${some(n.known)}`]),
+      ...(n.asIs.length === 0 ? [] : [`أسماء قُرئت كما هي: ${some(n.asIs)}`]),
+      ...(n.unread ? ["لم أستطع فرز أسماء البلدات الآن: انتبه لنطقها."] : []),
+      ...(n.unchecked ? ["لم أستطع مطابقة التسجيل مع النص: تأكد أنه كامل."] : []),
+      "استمع إليه كاملاً: لا يبدأ المونتاج قبل اعتمادك.\nاسم نُطق خطأً؟ اكتبه مشكولاً، مثل: قَبَاطْيَة. ولتغيير النص ردّ هنا بالنص الجديد كاملاً.",
+    ]
+      .join("\n")
+      .slice(0, 1024);
+  },
+  narrationApproved: (jobId: number, voice: string): string =>
+    `التعليق الصوتي للطلب #${jobId} · صوت مولّد: ${voice}\nاعتُمد، وبدأ المونتاج.`,
+  narrationOld: (jobId: number): string => `نسخة سابقة من التعليق الصوتي للطلب #${jobId}.`,
+  narrationDeclined: (jobId: number): string => `الطلب #${jobId}: أكمل من دون تعليق صوتي.`,
+  narrationFailed: (jobId: number, code: "auth" | "unavailable" | "refused"): string =>
+    `الطلب #${jobId}: لم أستطع تسجيل التعليق الصوتي. ${
+      code === "auth"
+        ? "خدمة الصوت لا تسمح لمفتاح البوت بالقراءة: يفعّل المسؤول صلاحية Text to Speech للمفتاح في ElevenLabs."
+        : code === "refused"
+          ? "رفضت خدمة الصوت هذا الطلب: قد يكون الصوت حُذف من الحساب. يراجعه المسؤول بالأمر /voices."
+          : "خدمة الصوت لا تجيب الآن. حاول بعد قليل."
+    }`,
+  /** Something more came while the sound waits to be heard. */
+  narrationWaits: (jobId: number): string =>
+    `أضفته إلى الطلب #${jobId}. يبدأ المونتاج بعد اعتماد التعليق الصوتي.`,
+  narrationFirst: "التعليق الصوتي أولاً: استمع إليه واعتمده، أو اختر «بلا تعليق صوتي».",
+  narrationStale: "هذا تسجيل قديم. استخدم أزرار أحدث تسجيل.",
+  nameLacks: (name: string, letter: string): string =>
+    `«${name}»: لم يتضح لي كيف يُنطق حرف «${letter}». ضع حركته، أو السكون إن كان ساكناً، وأعد إرسال الاسم.`,
+  namesNotThere: (names: readonly string[]): string =>
+    `لا أجد في النص: ${names.join("، ")}. اكتب الاسم كما ورد في النص، مع تشكيله.`,
+  namesSaved: (names: readonly string[]): string => `حفظت للفريق كله نطق: ${names.join("، ")}.`,
+
+  // ----- the dictionary and the voices
+  /** `names`: each as it is written with its marks, or in the phonetic alphabet. `all`: how many there are. */
+  dictionary: (names: readonly { name: string; marked: string; ipa: string }[], all: number): string =>
+    [
+      names.length === 0 ? "قاموس النطق فارغ." : `قاموس النطق · عدد الأسماء: ${all}`,
+      ...(names.length === 0
+        ? []
+        : [
+            names
+              .map(({ name, marked, ipa }) => `• ${marked === "" ? `${name} = /${ipa}/` : marked}`)
+              .join("\n"),
+          ]),
+      "للإضافة أو التصحيح: /names ثم الاسم مشكولاً، مثل: /names قَبَاطْيَة\nللحذف: /names حذف قباطية",
+    ].join("\n\n"),
+  nameHow: "اكتب الاسم مشكولاً بعد الأمر، مثل: /names قَبَاطْيَة",
+  nameDeleted: (name: string): string => `حذفت «${name}» من قاموس النطق.`,
+  nameUnknown: (name: string): string => `«${name}» ليس في قاموس النطق.`,
+  voices: (voices: readonly { name: string; voiceId: string; agreed: boolean }[]): string =>
+    [
+      voices.length === 0
+        ? "لا أصوات محفوظة بعد."
+        : voices
+            .map(
+              ({ name, voiceId, agreed }) =>
+                `• ${name} · ${voiceId}\n   ${agreed ? "صاحبه موافق على النشر" : "للتجربة الداخلية فقط: لا موافقة على النشر بعد"}`,
+            )
+            .join("\n"),
+      "لإضافة صوت: /voices الاسم = رقم الصوت في ElevenLabs، مثل:\n/voices مراسل جنين = 21m00Tcm4TlvDq8ikWAM",
+      "لا تضف صوت شخص إلا بموافقته. ولا تضغط «وافق على النشر» إلا بعد موافقة صريحة منه.",
+    ].join("\n\n"),
+  voiceAgrees: (name: string): string => `${name}: وافق على النشر`,
+  voiceTakesBack: (name: string): string => `${name}: أوقف النشر`,
+  voiceDelete: (name: string): string => `حذف ${name}`,
+  voiceSaved: (name: string): string => `حفظت «${name}». يُطلب بعبارة: بصوت ${name}`,
+  voiceHow: "اكتبها هكذا: /voices مراسل جنين = رقم الصوت في ElevenLabs",
+  voicesPrivate: "الأصوات تُدار في محادثة المسؤول الخاصة مع البوت.",
+  /** With a video whose voice is for trials only. */
+  internalTrial: (voice: string): string =>
+    `⚠️ تجربة داخلية: «${voice}» لم يوافق صاحبه على النشر بعد. لا تنشر هذا الفيديو.`,
   readingDrive: (jobId: number): string => `مونتاج #${jobId} · أقرأ رابط Google Drive…`,
   montageEmpty: "أرسل مقطعاً أو صورة أولاً.",
   montageFull: (max: number): string => `يتسع المونتاج الواحد لـ ${max} ملفاً، فلم يُضف هذا الملف.`,
@@ -921,6 +1047,8 @@ export const M = {
     start: "بدء الاستخدام",
     help: "شرح الاستخدام",
     montage: "فيديو واحد من عدة مقاطع وصور",
+    names: "قاموس نطق أسماء البلدات",
+    voices: "أصوات التعليق الصوتي",
     templates: "القوالب المتاحة",
     status: "الطلبات الجارية",
     history: "آخر طلباتي",
@@ -1351,8 +1479,8 @@ export const M = {
     "اكتب لي كما تكتب لزميل وسأفهم وأنفّذ: «اعتمد»، «غيّر العنوان إلى…»، «اعمل من هذا النص اقتباساً ونفّذه»، أو اسألني عن طلباتك والقوالب.",
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل شبكة.",
-    "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• ترجمة: اكتب «بالتركي» أو «بالإنجليزي» مع المادة ونصها العربي، أو اكتب «ترجم للتركية:» ثم النص لتصلك الترجمة وحدها.\n• سبتايتل: أرسل المقطع ومعه «سبتايتل تركي» (أو عربي أو إنجليزي). لتصحيح سطر ردّ برقمه: «السطر 3: …».\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/terms — قاموس الترجمة\n/cancel — إلغاء طلب جارٍ\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
+    "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• تعليق صوتي: اكتب مع المواد «بصوت مراسل جنين» ثم النص. أرسل لك الصوت وحده أولاً، ولا يبدأ المونتاج قبل اعتماده. ويظهر على الفيديو «صوت مولّد».\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• ترجمة: اكتب «بالتركي» أو «بالإنجليزي» مع المادة ونصها العربي، أو اكتب «ترجم للتركية:» ثم النص لتصلك الترجمة وحدها.\n• سبتايتل: أرسل المقطع ومعه «سبتايتل تركي» (أو عربي أو إنجليزي). لتصحيح سطر ردّ برقمه: «السطر 3: …».\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
+    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/names — قاموس نطق أسماء البلدات\n/terms — قاموس الترجمة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/voices — أصوات التعليق الصوتي (للمسؤولين)\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
   ].join("\n\n"),
   /** Under the help, for a team with more than one page. */
   helpOutlets: (names: string[]): string =>
@@ -1421,7 +1549,7 @@ export const M = {
     [
       `${placeOutlet(at.outlet)}النمط هنا: «${at.style}».`,
       M.groupUse(at.username),
-      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/terms — قاموس الترجمة\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير المنصة أو النمط، أو إلغاء الربط (لمشرفي البوت)",
+      "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/names — قاموس نطق أسماء البلدات\n/terms — قاموس الترجمة\n/status — الطلبات الجارية هنا\n/history — آخر الطلبات هنا\n/cancel — إلغاء طلب من طلباتك هنا\n/link — تغيير المنصة أو النمط، أو إلغاء الربط (لمشرفي البوت)",
     ].join("\n\n"),
   groupMakeAdmin:
     "⚠️ اجعلوني مشرفًا (Admin) في الجروب: من دون ذلك لا يُريني تيليجرام الصور والمقاطع والنصوص التي تُرسل فيه.",

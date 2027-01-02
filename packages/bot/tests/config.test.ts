@@ -227,18 +227,24 @@ describe("loadBotConfig", () => {
     expect(bad({ RELSPOT_MONTAGE_MAX_SECONDS: "5" })).toContain("RELSPOT_MONTAGE_MAX_SECONDS");
   });
 
-  it("reads how voice messages are written out: the model, the longest message, the time limit, the address", () => {
+  it("reads how voice messages are written out and texts read aloud: the models, the limits, the address", () => {
     expect(load().voice).toEqual({
       model: "scribe_v3",
       maxSeconds: 300,
       timeoutMs: 120_000,
       baseUrl: "https://api.elevenlabs.io",
+      speechModel: "eleven_v4",
+      speechMaxChars: 3000,
+      speechTimeoutMs: 180_000,
     });
     expect(
       load({
         RELSPOT_VOICE_MODEL: "scribe_v2",
         RELSPOT_VOICE_MAX_SECONDS: "90",
         RELSPOT_VOICE_TIMEOUT_MS: "45000",
+        RELSPOT_SPEECH_MODEL: "eleven_v5",
+        RELSPOT_SPEECH_MAX_CHARS: "900",
+        RELSPOT_SPEECH_TIMEOUT_MS: "60000",
         RELSPOT_ELEVENLABS_BASE_URL: "https://api.eu.residency.elevenlabs.io/",
       }).voice,
     ).toEqual({
@@ -246,9 +252,13 @@ describe("loadBotConfig", () => {
       maxSeconds: 90,
       timeoutMs: 45_000,
       baseUrl: "https://api.eu.residency.elevenlabs.io",
+      speechModel: "eleven_v5",
+      speechMaxChars: 900,
+      speechTimeoutMs: 60_000,
     });
     expect(bad({ RELSPOT_ELEVENLABS_BASE_URL: "elevenlabs" })).toContain("RELSPOT_ELEVENLABS_BASE_URL");
     expect(bad({ RELSPOT_VOICE_MAX_SECONDS: "0" })).toContain("RELSPOT_VOICE_MAX_SECONDS");
     expect(bad({ RELSPOT_VOICE_TIMEOUT_MS: "10" })).toContain("RELSPOT_VOICE_TIMEOUT_MS");
+    expect(bad({ RELSPOT_SPEECH_MAX_CHARS: "0" })).toContain("RELSPOT_SPEECH_MAX_CHARS");
   });
 });

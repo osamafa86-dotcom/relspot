@@ -225,6 +225,8 @@ export function buildPageData(
             ...(opts.atSec === undefined ? {} : { atSec: opts.atSec }),
           },
         }),
+    // In a picture nothing is heard: only what lies over the clip carries the mark.
+    ...(opts.mode === "overlay" && clip?.from?.cut.generatedVoice ? { generatedVoice: true } : {}),
   };
 }
 

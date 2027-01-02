@@ -1,5 +1,5 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
@@ -138,7 +138,60 @@ CREATE TABLE IF NOT EXISTS outlet_usage (
 `;
 
 /**
- * What version 8 added, beside the wish of a request: the team's glossary. A word of the
+ * What version 8 added, for narrations. The voices a text can be read in, and whether their
+ * owner agreed to being published with them. How the names of places are said, which the team
+ * writes. And the narration of each request, from the moment it is asked for.
+ */
+const NARRATION_TABLES = `
+CREATE TABLE IF NOT EXISTS voices (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  name     TEXT NOT NULL,
+  voice_id TEXT NOT NULL,
+  agreed   INTEGER NOT NULL DEFAULT 0,
+  added_by INTEGER NOT NULL,
+  added_at INTEGER NOT NULL
+);
+
+-- plain: the name in one spelling, which it is found by. marked: with its vowel marks, as it was written.
+CREATE TABLE IF NOT EXISTS pronunciations (
+  plain   TEXT PRIMARY KEY,
+  name    TEXT NOT NULL,
+  marked  TEXT NOT NULL,
+  ipa     TEXT NOT NULL,
+  by_user INTEGER,
+  at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_narrations (
+  job_id     INTEGER PRIMARY KEY REFERENCES jobs (id),
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`;
+
+/** The names a dictionary begins with: heard in a reporter's voice, and approved one by one. */
+const FIRST_NAMES: readonly (readonly [plain: string, name: string, marked: string, ipa: string])[] = [
+  ["اليامون", "اليامون", "اليَامُون", "aljaːˈmuːn"],
+  ["قباطيه", "قباطية", "قَبَاطْيَة", "qaˈbaːtˤja"],
+  ["عرابه", "عرابة", "عَرَّابَة", "ʕarˈraːba"],
+  ["برقين", "برقين", "بُرْقِين", "burˈqiːn"],
+  ["يعبد", "يعبد", "يَعْبَد", "ˈjaʕbad"],
+  ["سيله الحارثيه", "سيلة الحارثية", "سِيلَة الحَارِثِيَّة", "ˈsiːlat alħaːriˈθijja"],
+  ["ميثلون", "ميثلون", "مَيْثَلُون", "majθaˈluːn"],
+  ["الزبابده", "الزبابدة", "الزَّبَابْدَة", "azzaˈbaːbda"],
+  ["فقوعه", "فقوعة", "فَقُّوعَة", "faqˈquːʕa"],
+];
+
+/** Written once, when the table comes into being: a name somebody deletes stays deleted. */
+export const SEED = FIRST_NAMES.map(
+  (row) =>
+    `INSERT OR IGNORE INTO pronunciations (plain, name, marked, ipa, by_user, at) VALUES (${row
+      .map((value) => `'${value}'`)
+      .join(", ")}, NULL, 0);`,
+).join("\n");
+
+/**
+ * What version 9 added, beside the wish of a request: the team's glossary. A word of the
  * material and the one word that stands for it in a language. `spelled` is the word in the
  * one spelling it is found by. What is proposed is used only once an admin has approved it.
  */
@@ -192,8 +245,13 @@ ALTER TABLE jobs ADD COLUMN outlet_id INTEGER;
 ALTER TABLE jobs ADD COLUMN outlet_version INTEGER;
 ALTER TABLE groups ADD COLUMN outlet_id INTEGER;
 ${OUTLET_TABLES}`,
-  // Translation: what a request asks of language and subtitles, and the glossary.
+  // Narrations: the voices, how names are said, and which file of a request is one.
   7: `
+ALTER TABLE job_media ADD COLUMN narration TEXT;
+${NARRATION_TABLES}
+${SEED}`,
+  // Translation: what a request asks of language and subtitles, and the glossary.
+  8: `
 ALTER TABLE jobs ADD COLUMN wish TEXT;
 ${TERM_TABLES}`,
 };
@@ -269,6 +327,7 @@ CREATE TABLE IF NOT EXISTS job_media (
   height       INTEGER,
   bytes        INTEGER,
   source       TEXT,
+  narration    TEXT,
   PRIMARY KEY (chat_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS job_media_by_job ON job_media (job_id, message_id);
@@ -321,4 +380,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${TERM_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
+${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${NARRATION_TABLES}${TERM_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;

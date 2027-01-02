@@ -6,6 +6,7 @@ import { ANONYMOUS_ADMIN, memberName } from "../groups.ts";
 import { FINISHED, JOB_STATES, type JobState, QUEUED } from "../job-states.ts";
 import { M } from "../messages.ts";
 import { canBeApart, GATHERING_MS, gathered, gatheringNotes, hasFootage } from "../montage/gather.ts";
+import { type NarrationView, narrationView } from "../narration/desk.ts";
 import type { OutletProfile } from "../outlets/profile.ts";
 import type { Workshop } from "../outlets/workshop.ts";
 import { isGroup, type Place, whereOf } from "../places.ts";
@@ -46,6 +47,18 @@ export interface RequestState {
   queuePlace?: number;
   /** Of an unfinished montage, once its stories are told. */
   montage?: MontageState;
+  /** Of a montage that is read aloud by a machine: the sound comes before the video. */
+  narration?: NarrationState;
+}
+
+/** The narration of a montage. Once it is settled only where it stands is told. */
+export interface NarrationState {
+  state: string;
+  voice?: string;
+  /** What is read aloud, whole. */
+  script?: string;
+  /** Names of it the bot does not know how to say, and asks for. */
+  asks?: string[];
 }
 
 /** A montage's stories, and the video of the one that was chosen. Times are in seconds. */
@@ -95,10 +108,11 @@ export interface ChatState {
   };
   /**
    * What the chat's next message is taken for, when the bot waits for one. "material": a
-   * montage takes files and words until it is told to begin.
+   * montage takes files and words until it is told to begin. "narration": the sound of a
+   * montage has to be approved, or something is missing for it.
    */
   waitingFor?: {
-    what: "text" | "material" | "answer" | "outlet" | "style" | "name" | "edit";
+    what: "text" | "material" | "narration" | "answer" | "outlet" | "style" | "name" | "edit";
     jobId: number;
   };
   /** The message the person replied to, when it belongs to a request. "material": a picture or clip of it. */
@@ -130,6 +144,8 @@ export interface ChatState {
     /** Saved by the team, not shipped with the bot. */
     team: boolean;
   }[];
+  /** The voices a narration can be read in, by their names. */
+  narrators: string[];
   /** Whether a voice message is understood. */
   voice: boolean;
   /** Links to Google Drive are read, of what is shared with this address; null: they are not. */
@@ -187,15 +203,48 @@ export function phraseOf(job: JobRow): string {
 
 const cut = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most)}…` : text);
 
+const NARRATION_PHRASES: Record<NarrationView["state"], string> = {
+  voice: "the bot asked whose voice is meant",
+  script: "the bot asked for the text that is to be read aloud",
+  names: "the bot asked how the names in `asks` are said, and waits for them written with their vowel marks",
+  reading: "the bot is reading the text",
+  making: "the sound is being made",
+  shown: "the sound was sent and waits to be approved: the montage begins after that",
+  failed: "the sound could not be made; the bot said why, with a button to try again",
+  approved: "approved: the video is cut to it, and it is marked as a generated voice",
+  declined: "given up: the video has none",
+};
+
+export const narrationPhrase = (state: NarrationView["state"]): string => NARRATION_PHRASES[state];
+
+function narrationState(view: NarrationView): NarrationState {
+  return {
+    state: NARRATION_PHRASES[view.state],
+    ...(view.voice === null ? {} : { voice: view.voice }),
+    ...(view.open && view.script !== "" ? { script: view.script } : {}),
+    ...(view.asks.length === 0 ? {} : { asks: view.asks }),
+  };
+}
+
 /** The same as below for a montage that is not finished; undefined where it is a request like the others. */
 function doableMontage(store: AppDeps["store"], job: JobRow, view: MontageView): ChatDo[] | undefined {
   const apart = canBeApart(store, job) ? (["apart"] as const) : [];
   const chosen = view.chosen !== undefined;
+  const narration = narrationView(store, job.id);
+  if (narration?.open === true) {
+    return [
+      ...(narration.state === "shown" ? (["approve"] as const) : []),
+      ...(["narrate", ...(narration.script === "" ? [] : (["say"] as const)), "no_voice"] as const),
+      ...(job.state === "expired" ? [] : (["cancel"] as const)),
+    ];
+  }
+  const go = hasFootage(gathered(store, job)) ? (["go"] as const) : [];
+  const narrate = store.voices().length > 0 ? (["narrate"] as const) : [];
   switch (job.state) {
     case "collecting":
-      return [...(hasFootage(gathered(store, job)) ? (["go"] as const) : []), ...apart, "cancel"];
+      return [...go, ...narrate, ...apart, "cancel"];
     case "expired":
-      return hasFootage(gathered(store, job)) ? ["go"] : [];
+      return [...go];
     case "understanding":
       return [...apart, "cancel"];
     case "asking":
@@ -389,7 +438,7 @@ export function chatState(
 
   /** A gathering request takes a text unless that text is overdue, and a montage takes words until it begins. */
   const takesText = (job: JobRow): boolean => {
-    if (job.state !== "collecting") return false;
+    if (job.state !== "collecting" || narrationView(store, job.id)?.open === true) return false;
     const montage = job.kind === "montage";
     if (job.editorText !== "" && !(montage && gatheringNotes(job)?.kind === "button")) return false;
     const waits = montage ? Math.max(GATHERING_MS, config.pendingTextMs) : config.pendingTextMs;
@@ -404,6 +453,7 @@ export function chatState(
     const job = store.getJob(jobId);
     return job !== undefined && engine.view(job).asksOutlet;
   };
+  const narrated = gathering !== undefined && narrationView(store, gathering.id)?.open === true;
   const waitingFor: ChatState["waitingFor"] =
     awaited !== undefined
       ? {
@@ -412,7 +462,9 @@ export function chatState(
         }
       : wantsText && gathering !== undefined
         ? { what: gathering.kind === "montage" ? "material" : "text", jobId: gathering.id }
-        : undefined;
+        : narrated
+          ? { what: "narration", jobId: gathering.id }
+          : undefined;
 
   const describe = (job: JobRow): RequestState => {
     const view = engine.view(job);
@@ -421,6 +473,7 @@ export function chatState(
     const [pictures, clips, sounds] = [count("image"), count("video"), count("audio")];
     const documents = store.listDocuments(job.id).length;
     const can = doable(store, job, view);
+    const narration = FINISHED.includes(job.state) ? undefined : narrationView(store, job.id);
     const montage =
       view.montage === undefined || FINISHED.includes(job.state) ? undefined : montageState(view.montage);
     // In a group a colleague can give the text too, by a reply.
@@ -459,6 +512,7 @@ export function chatState(
       ...(view.failure === undefined ? {} : { failure: view.failure }),
       ...(QUEUED.includes(job.state) ? { queuePlace: store.queuedAhead(job.id) + 1 } : {}),
       ...(montage === undefined ? {} : { montage }),
+      ...(narration === undefined ? {} : { narration: narrationState(narration) }),
     };
   };
 
@@ -558,6 +612,7 @@ export function chatState(
       sizes: template.manifest.sizes,
       team: !template.builtin,
     })),
+    narrators: store.voices().map(({ name }) => name),
     voice: at.voice,
     drive: deps.drive === undefined ? null : { shareWith: deps.drive.account ?? null },
   };

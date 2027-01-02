@@ -17,6 +17,7 @@ import type { Draft } from "../claude/schemas.ts";
 import { buildJobSpec } from "../draft.ts";
 import { saysIt, unfounded } from "./facts.ts";
 import { clock, type LogFile, type LogShot, SHAKY, type ShotLog, saidIn } from "./log.ts";
+import { layNarration, narrationIn, narrationSec } from "./narration.ts";
 import type { RawScene, RawStory } from "./schemas.ts";
 import { LEAST_SCENE_SEC, snap, takeAt } from "./snap.ts";
 
@@ -247,8 +248,12 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   const material = materialOf(log, rules.editorText);
   const common = commonTone(log);
   const scenes: Scene[] = [];
+  const narration = narrationIn(log);
 
-  story.scenes.forEach((raw, index) => {
+  story.scenes.forEach((told, index) => {
+    // Where the narration is heard is counted below, whatever the model wrote.
+    const narrated = narration !== undefined && told.voice.file === narration.id;
+    const raw: RawScene = narrated ? { ...told, voice: { file: "", fromSec: 0 }, sound: "low" } : told;
     const where = `scene ${index + 1}`;
     const shot = shots.get(raw.shot);
     if (shot === undefined) {
@@ -338,7 +343,7 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   const song = named?.kind === "audio" ? named : undefined;
   const level = story.music.level > 0 ? round(Math.min(1, story.music.level), 100) : 1;
   const songFrom = round(clamp(story.music.fromSec, 0, Math.max(0, (song?.durationSec ?? 0) - 1)));
-  const cut = snap(
+  const snapped = snap(
     {
       id: CUT_ID,
       fps: fpsOf(log),
@@ -349,6 +354,23 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
     },
     log,
   );
+  const laid =
+    narration === undefined
+      ? undefined
+      : layNarration(snapped, log, narration, {
+          gainDb: gainOf(narration, SPEECH_LUFS),
+          scene: (shot, inSec, outSec, id) => {
+            const tone = toneOf(shot, common);
+            return {
+              ...{ id, mediaId: shot.mediaId, inSec, outSec },
+              ...(shot.whole === true ? { whole: true } : {}),
+              ...(tone === undefined ? {} : { tone }),
+              ...(shot.kind === "video" && shot.whole !== true && shot.shake > SHAKY ? { steady: true } : {}),
+            };
+          },
+        });
+  const cut: Cut = laid === undefined ? snapped : { ...laid.cut, generatedVoice: true };
+  problems.push(...(laid?.problems ?? []));
   for (const scene of cut.scenes) {
     const shot = log.shots.find(
       (one) => one.mediaId === scene.mediaId && scene.inSec >= one.inSec - 1e-3 && scene.inSec <= one.outSec,
@@ -363,12 +385,17 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
   }
 
   const total = cutSec(cut);
-  if (rules.maxSec !== undefined && total > rules.maxSec + 0.5) {
+  // A narration was approved as it is: a video may always last as long as it does.
+  const maxSec =
+    rules.maxSec === undefined || narration === undefined
+      ? rules.maxSec
+      : Math.max(rules.maxSec, Math.ceil(narrationSec(narration)) + 1);
+  if (maxSec !== undefined && total > maxSec + 0.5) {
     return {
       ok: false,
       problems: [
         ...problems,
-        `the video lasts ${round(total, 10)} seconds and may last ${rules.maxSec} seconds at most`,
+        `the video lasts ${round(total, 10)} seconds and may last ${maxSec} seconds at most`,
       ],
       why: "too_long",
     };
@@ -380,7 +407,8 @@ export function toCut(story: RawStory, log: ShotLog, rules: CutRules): MadeCut {
       why: why ?? "nothing_left",
     };
   }
-  const { askedSec = 0 } = rules;
+  // With a narration it is the narration that says how long.
+  const askedSec = narration === undefined ? (rules.askedSec ?? 0) : 0;
   const missed =
     askedSec > 0 && Math.abs(total - askedSec) > Math.max(NEAR.sec, askedSec * NEAR.share)
       ? { askedSec, sec: total }

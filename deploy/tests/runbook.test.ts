@@ -75,6 +75,9 @@ describe("the runbook", () => {
       RELSPOT_VOICE_MODEL: "scribe_v3",
       RELSPOT_VOICE_MAX_SECONDS: "300",
       RELSPOT_VOICE_TIMEOUT_MS: "120000",
+      RELSPOT_SPEECH_MODEL: "eleven_v4",
+      RELSPOT_SPEECH_MAX_CHARS: "3000",
+      RELSPOT_SPEECH_TIMEOUT_MS: "180000",
       RELSPOT_ELEVENLABS_BASE_URL: "https://api.elevenlabs.io",
     };
     for (const [name, value] of Object.entries(defaults)) {

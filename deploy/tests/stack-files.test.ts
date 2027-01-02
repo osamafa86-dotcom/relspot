@@ -271,6 +271,9 @@ describe("the stack's files", () => {
       RELSPOT_VOICE_MODEL: "scribe_v3",
       RELSPOT_VOICE_MAX_SECONDS: "300",
       RELSPOT_VOICE_TIMEOUT_MS: "120000",
+      RELSPOT_SPEECH_MODEL: "eleven_v4",
+      RELSPOT_SPEECH_MAX_CHARS: "3000",
+      RELSPOT_SPEECH_TIMEOUT_MS: "180000",
       RELSPOT_ELEVENLABS_BASE_URL: "https://api.elevenlabs.io",
     };
     for (const [name, value] of Object.entries(defaults)) expect(example.get(name), name).toBe(value);
@@ -289,6 +292,9 @@ describe("the stack's files", () => {
       RELSPOT_VOICE_MODEL: config.voice.model,
       RELSPOT_VOICE_MAX_SECONDS: String(config.voice.maxSeconds),
       RELSPOT_VOICE_TIMEOUT_MS: String(config.voice.timeoutMs),
+      RELSPOT_SPEECH_MODEL: config.voice.speechModel,
+      RELSPOT_SPEECH_MAX_CHARS: String(config.voice.speechMaxChars),
+      RELSPOT_SPEECH_TIMEOUT_MS: String(config.voice.speechTimeoutMs),
       RELSPOT_ELEVENLABS_BASE_URL: config.voice.baseUrl,
     }).toEqual(defaults);
     expect(example.get("ELEVENLABS_API_KEY")).toBe("");

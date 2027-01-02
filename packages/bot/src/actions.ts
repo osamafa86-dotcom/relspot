@@ -5,6 +5,7 @@ import type { JobEngine, Said } from "./engine.ts";
 import { answered, callsBot, itself, mayAnswer } from "./groups.ts";
 import type { Intake, IntakeHooks } from "./intake.ts";
 import { M } from "./messages.ts";
+import type { NarrationDesk } from "./narration/desk.ts";
 import { answerIn, isGroup, threadOf, type Where, whereIn } from "./places.ts";
 import type { Awaiting } from "./store/store.ts";
 import { cleanTemplateName, TEMPLATE_NAME_MAX } from "./team-templates.ts";
@@ -19,7 +20,7 @@ export function registerJobActions(
   bot: Bot,
   deps: AppDeps,
   engine: JobEngine,
-  gathering: Pick<Intake, "begin" | "apart">,
+  gathering: Pick<Intake, "begin" | "apart"> & { narration: NarrationDesk },
 ): void {
   const { store, config, log } = deps;
 
@@ -83,9 +84,35 @@ export function registerJobActions(
           await ctx.answerCallbackQuery({ text: M.montageEmpty });
           return;
         }
+        if (outcome === "voice") {
+          await ctx.answerCallbackQuery({ text: M.narrationFirst });
+          return;
+        }
         done = outcome === "begun";
         break;
       }
+      case "hear": {
+        // A sound can be approved only while it is the newest, as a preview can.
+        const outcome = await gathering.narration.approve(jobId, Number(arg), by);
+        if (outcome === "stale") {
+          await ctx.answerCallbackQuery({ text: M.narrationStale });
+          return;
+        }
+        done = outcome === "begun";
+        break;
+      }
+      case "novoice":
+        done = (await gathering.narration.decline(jobId, by)) === "begun";
+        break;
+      case "asis":
+        done = await gathering.narration.asItStands(jobId, by);
+        break;
+      case "voice":
+        done = await gathering.narration.choose(jobId, Number(arg), by);
+        break;
+      case "revoice":
+        done = await gathering.narration.again(jobId, by);
+        break;
       case "apart":
         // While it gathers it is the intake's, and afterwards the engine's.
         done = (await gathering.apart(jobId)) || (await engine.separate(jobId, by));

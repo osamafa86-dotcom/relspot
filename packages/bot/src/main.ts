@@ -15,6 +15,7 @@ import { systemClock } from "./clock.ts";
 import { BotConfigError, loadBotConfig } from "./config.ts";
 import { createDrive, readDriveCredentials } from "./drive.ts";
 import { createLogger, envSecrets } from "./log.ts";
+import { createSpeaker } from "./narration/speech.ts";
 import { Store } from "./store/store.ts";
 import { localRendererEnv } from "./team-templates.ts";
 import { VERSION } from "./version.ts";
@@ -64,10 +65,13 @@ export async function run(env: NodeJS.ProcessEnv): Promise<App> {
     onFallback: ai.onFallback,
     renderer,
     ...(config.archive === undefined ? {} : { archive: createS3Archive(config.archive) }),
-    // Without the service's key the bot tells whoever sends a voice message that voice is not set up.
+    // Without the service's key the bot tells whoever sends a voice message, or asks for a narration, that voice is not set up.
     ...(voiceKey === ""
       ? {}
-      : { transcriber: createTranscriber({ apiKey: voiceKey, settings: config.voice }) }),
+      : {
+          transcriber: createTranscriber({ apiKey: voiceKey, settings: config.voice }),
+          speaker: createSpeaker({ apiKey: voiceKey, settings: config.voice }),
+        }),
     ...(driveKey === undefined
       ? {}
       : { drive: createDrive({ credentials: driveKey, baseUrl: config.drive.baseUrl }) }),

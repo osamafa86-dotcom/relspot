@@ -69,6 +69,8 @@ export interface Cut {
         level?: number | undefined;
       }
     | undefined;
+  /** A voice in it was made by a machine: every viewer is told so for as long as it runs. */
+  generatedVoice?: boolean | undefined;
 }
 
 /**
@@ -121,6 +123,7 @@ export const cutSchema = z.strictObject({
       level: unit.optional(),
     })
     .optional(),
+  generatedVoice: z.boolean().optional(),
 });
 
 /** How long a scene takes before it is counted in frames. */

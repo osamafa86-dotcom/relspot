@@ -5,12 +5,14 @@ import type { ListenInput, RecutInput } from "../src/montage/prompts.ts";
 import type { RecutOutcome } from "../src/montage/schemas.ts";
 import type { TranslateInput } from "../src/translation/prompts.ts";
 import type { RawTranslation, RawWish } from "../src/translation/schemas.ts";
-import type { TestApp } from "./helpers/app.ts";
+import { makeApp, type TestApp } from "./helpers/app.ts";
 import { inOtherWords } from "./helpers/fake-claude.ts";
 import type { Sent } from "./helpers/fake-telegram.ts";
 import { documents, last, now, offeredStories, posts } from "./helpers/flow.ts";
 import { rawScene, rawStory } from "./helpers/montage-log.ts";
 import { onlyNorth } from "./helpers/outlets.ts";
+import { clip } from "./helpers/paths.ts";
+import { voiceServer } from "./helpers/voice-server.ts";
 
 /** A bot whose model hears what is said in a clip, in one size. */
 const HEARS = {
@@ -377,5 +379,38 @@ describe("subtitles for a montage that has none", () => {
     expect(t.renderer.renders.at(-1)?.spec.pieces[0]?.subtitles?.look).toBe("headline");
     expect(made(t)).toBe(before);
     expect(everSaid(t)).toContain("سبتايتل");
+  });
+});
+
+describe("a montage that is read aloud in Arabic, and wanted in another language", () => {
+  const SCRIPT = "اقتحمت قوات الاحتلال بلدة قباطية فجر اليوم. وانسحبت بعد ساعتين.";
+
+  it("has what the voice says written under it, without anybody writing the sound out", async () => {
+    const server = await voiceServer();
+    // Nobody hears here: what was read aloud is known to the letter.
+    const t = await makeApp({
+      voiceKey: "sk-test-of-a-narration",
+      env: { RELSPOT_ELEVENLABS_BASE_URL: server.url, RELSPOT_DEFAULT_SIZES: "9:16" },
+    });
+    t.store.setVoice({ name: "مراسل الشمال", voiceId: "voice-1", by: 1001 }, 1);
+    t.claude.reply("reading", { script: SCRIPT, names: [] });
+    t.claude.reply("wish", wish());
+    await t.tg.video(t.editor, {
+      file: clip,
+      caption: `فيديو بالتركي مع سبتايتل، بصوت مراسل الشمال:\n${SCRIPT}`,
+    });
+    await t.app.settled();
+    await press(t, last(t), B.approveVoice);
+    if (job(t)?.state === "proposed") await press(t, last(t), B.story(1));
+    expect(job(t)).toMatchObject({ state: "preview_ready", wish: { language: "tr", subtitles: true } });
+    const draft = draftOf(t);
+    expect(draft).toMatchObject({ language: "tr", cut: { generatedVoice: true } });
+    expect(linesOf(t).map(({ source }) => source)).toEqual([
+      "اقتحمت قوات الاحتلال بلدة قباطية فجر اليوم.",
+      "وانسحبت بعد ساعتين.",
+    ]);
+    expect(cues(t)).toHaveLength(2);
+    expect(cues(t).every(({ speaker }) => speaker === undefined)).toBe(true);
+    expect(t.renderer.renders.at(-1)?.spec.pieces[0]?.lang).toBe("tr");
   });
 });

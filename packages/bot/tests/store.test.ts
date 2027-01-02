@@ -486,7 +486,7 @@ describe("Store: on disk", () => {
   it("refuses a database written by a newer version, and names both versions", async () => {
     const file = path.join(await tempDir(), "relspot.db");
     const newer = new Store(file);
-    newer.setMeta("schema_version", "9");
+    newer.setMeta("schema_version", String(SCHEMA_VERSION + 1));
     newer.close();
     let error: unknown;
     try {
@@ -495,12 +495,12 @@ describe("Store: on disk", () => {
       error = thrown;
     }
     expect(error).toBeInstanceOf(StoreVersionError);
-    expect((error as Error).message).toContain("version 9");
+    expect((error as Error).message).toContain(`version ${SCHEMA_VERSION + 1}`);
     expect((error as Error).message).toContain(`up to ${SCHEMA_VERSION}`);
     // Refused, not touched: the newer version still finds its database as it left it.
-    const still = new Store(file, { version: 9 });
+    const still = new Store(file, { version: SCHEMA_VERSION + 1 });
     open.push(still);
-    expect(still.getMeta("schema_version")).toBe("9");
+    expect(still.getMeta("schema_version")).toBe(String(SCHEMA_VERSION + 1));
   });
 
   it("brings an older database up through the migrations, with its rows intact", async () => {

@@ -11,6 +11,8 @@ import type { Intake } from "../intake.ts";
 import type { JobState } from "../job-states.ts";
 import { M } from "../messages.ts";
 import { gatheringNotes } from "../montage/gather.ts";
+import { saysOnly } from "../narration/check.ts";
+import { type NarrationDesk, narrationView } from "../narration/desk.ts";
 import { oneSpelling } from "../outlets/names.ts";
 import { outletCalled } from "../outlets/which.ts";
 import type { Workshop } from "../outlets/workshop.ts";
@@ -22,12 +24,14 @@ import { proposeTerm, sendTerms, TERM_MAX, termSaid, unfitTerm } from "../transl
 import { languageOf, sameLanguage } from "../translation/stage.ts";
 import { languageTag, speaksOfLanguages } from "../translation/wish.ts";
 import { pieces } from "./pieces.ts";
-import { groupTitle, phraseOf } from "./state.ts";
+import { groupTitle, narrationPhrase, phraseOf } from "./state.ts";
 
 /** What an action is carried out with: the operations the buttons and the commands use. */
 export interface ActionOps extends Pick<Intake, "giveText" | "openMontage" | "begin" | "apart"> {
   engine: JobEngine;
   api: Api;
+  /** Where a montage gets a voice that reads its text, before it begins. */
+  narration: Pick<NarrationDesk, "narrate" | "say" | "approve" | "decline">;
   /** Where an admin adds and changes the pages the team publishes on. */
   workshop?: Workshop;
 }
@@ -45,6 +49,8 @@ export const STOPPED = "stopped";
 export interface Seen {
   /** The previews: request → revision. */
   shown: Map<number, number>;
+  /** The sounds that wait to be approved: request → revision. */
+  sounds: Map<number, number>;
   /** The sample of a page's identity, by its session's count. */
   sample?: number;
 }
@@ -86,11 +92,24 @@ export function shownPreviews(deps: Pick<AppDeps, "store">, by: number, place?: 
   return shown;
 }
 
+/** The same of the narrations that were sent to be heard. */
+function shownSounds(deps: Pick<AppDeps, "store">, by: number, place?: Place): Map<number, number> {
+  const { store } = deps;
+  const whose = place !== undefined && isGroup(place.chatId) ? { place } : { ownerId: by };
+  return new Map(
+    store.listJobs({ ...whose, states: ["collecting", "expired"] }).flatMap(({ id }) => {
+      const narration = narrationView(store, id);
+      return narration?.open === true && narration.state === "shown" ? [[id, narration.rev] as const] : [];
+    }),
+  );
+}
+
 /** All a person has before them now. */
 export function seenBy(deps: Pick<AppDeps, "store">, by: number, place?: Place): Seen {
   const session = place !== undefined && isGroup(place.chatId) ? undefined : deps.store.outletSession(by);
   return {
     shown: shownPreviews(deps, by, place),
+    sounds: shownSounds(deps, by, place),
     ...(session?.state === "shown" ? { sample: session.rev } : {}),
   };
 }
@@ -196,6 +215,12 @@ async function carryOut(
       );
     }
     return job;
+  };
+
+  /** Where a narration stands, for a refusal. */
+  const heard = (jobId: number): string => {
+    const narration = narrationView(store, jobId);
+    return narration === undefined ? "" : `Where the narration stands: ${narrationPhrase(narration.state)}.`;
   };
 
   /** A montage none of whose stories was chosen: there is no video yet that could be changed. */
@@ -520,6 +545,10 @@ async function carryOut(
             return yes(
               `Montage #${job.id} begins. Its footage is read first, which takes minutes; the bot then posts its stories for the person to choose from.`,
             );
+          case "voice":
+            return no(
+              `Montage #${job.id} does not begin before its narration is approved (approve) or given up (no_voice). ${heard(job.id)}`,
+            );
           case "empty":
             return no(`Montage #${job.id} has no clip and no picture yet: there is nothing to begin with.`);
           default:
@@ -542,9 +571,96 @@ async function carryOut(
         : no(`Request #${job.id} has no proposal waiting to be drawn. ${stands(job.id)}`);
     }
 
+    case "narrate": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      if (job.state !== "collecting" && job.state !== "expired") {
+        return no(
+          `A narration is made before a montage begins, and request #${job.id} is past that. ${stands(job.id)} For a video with one, the person opens a new montage and asks for the voice in its text.`,
+        );
+      }
+      const before = narrationView(store, job.id);
+      // What is read aloud in somebody's voice is the team's text, word for word.
+      if (text !== "" && !saysOnly(text, [turn.said, job.editorText, before?.script ?? ""].join("\n"))) {
+        return no(
+          `\`text\` holds words that are neither in the person's message nor in the text of request #${job.id}. A narration reads the team's own words: pass them on as they are written, or ask the person for the text. Nothing was done.`,
+        );
+      }
+      return (await ops.narration.narrate(job.id, { voiceIn: turn.said, script: text }, turn.by)) === "gone"
+        ? no(`Request #${job.id} takes no narration now. ${stands(job.id)}`)
+        : yes(
+            `The narration of montage #${job.id} is being made. The bot sends the sound to be heard and approved, or asks for what it lacks: whose voice, the text, or how a name is said.`,
+          );
+    }
+
+    case "say": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      const spaced = (words: string): string => words.replace(/\s+/g, " ").trim();
+      // How a name is said comes from a person: marks that the model put there are a guess.
+      const own = text.split(/[\n،,]+/).every((part) => spaced(turn.said).includes(spaced(part)));
+      if (text === "" || !own) {
+        return no(
+          "`text` must hold the names exactly as the person wrote them in this message, with their vowel marks. Never put marks on a name yourself: when they wrote it without marks or described its sound, ask them to write it with its marks.",
+        );
+      }
+      switch (await ops.narration.say(job.id, text, turn.by)) {
+        case "kept":
+          return yes(
+            `The pronunciation was kept for the whole team, and the bot said so. The narration of montage #${job.id} is made again with it.`,
+          );
+        case "unclear":
+          return no(
+            "A name was not clear or is not in the text. The bot has told the person which, and why.",
+          );
+        case "none":
+          return no(
+            "These are no names with their vowel marks. Ask the person to write the name with its marks.",
+          );
+        default:
+          return no(`No narration of request #${job.id} is being made now. ${stands(job.id)}`);
+      }
+    }
+
+    case "no_voice": {
+      const job = owned();
+      if (isRefusal(job)) return job;
+      switch (await ops.narration.decline(job.id, turn.by)) {
+        case "begun":
+          return yes(`Montage #${job.id} goes on without a narration, and begins now.`);
+        case "empty":
+          return yes(
+            `The narration of montage #${job.id} was given up. The montage has no clip and no picture yet, and goes on waiting for them.`,
+          );
+        default:
+          return no(`Request #${job.id} has no narration to give up. ${stands(job.id)}`);
+      }
+    }
+
     case "approve": {
       const job = owned();
       if (isRefusal(job)) return job;
+      const narration = narrationView(store, job.id);
+      if (narration?.open === true) {
+        const sound = turn.sounds.get(job.id);
+        const said = sound === undefined ? "stale" : await ops.narration.approve(job.id, sound, turn.by);
+        switch (said) {
+          case "begun":
+            return yes(
+              `The narration of montage #${job.id} is approved, and the montage begins. Its footage is read first, which takes minutes; the bot then posts its stories.`,
+            );
+          case "empty":
+            return yes(
+              `The narration of montage #${job.id} is approved. The montage has no clip and no picture yet, and begins once it has one and the person says so.`,
+            );
+          default:
+            return no(
+              narration.state === "shown"
+                ? `The sound of montage #${job.id} that waits now was sent after the person wrote. Ask them to listen to it and say so.`
+                : `There is no sound of montage #${job.id} to approve now. ${heard(job.id)}`,
+            );
+        }
+      }
       // Never waited for: only what the person had seen when they wrote can be approved.
       const rev = turn.shown.get(job.id);
       if (rev === undefined) {

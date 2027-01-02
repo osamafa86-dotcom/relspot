@@ -207,3 +207,29 @@ it("writes the box of a marked element on the page", async () => {
   expect(await read("w")).toBe("400px");
   expect(await read("h")).toBe("100px");
 });
+
+/** What the mark of a generated voice says, and how much of it is seen at an instant. */
+async function markAt(page: Opened, atSec: number): Promise<{ text: string; seen: number } | undefined> {
+  await page.frame(atSec);
+  return page.page.evaluate(() => {
+    const mark = document.querySelector<HTMLElement>(".rs-voice");
+    if (mark === null) return undefined;
+    const { x, y, width, height } = mark.getBoundingClientRect();
+    const inside = x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight && width > 0;
+    return { text: mark.textContent ?? "", seen: inside ? Number(getComputedStyle(mark).opacity) : 0 };
+  });
+}
+
+it.each([
+  ["ar", "صوت مولّد"],
+  ["tr", "Yapay ses"],
+  ["tr-TR", "Yapay ses"],
+  ["en", "AI voice"],
+])("says in %s that a voice was generated, from the first frame to the last", async (lang, text) => {
+  const page = await open({ lang, generatedVoice: true });
+  for (const at of [0, 2, 3.96]) expect(await markAt(page, at)).toEqual({ text, seen: 1 });
+});
+
+it("says nothing of a voice that nobody generated", async () => {
+  expect(await markAt(await open(), 2)).toBeUndefined();
+});
