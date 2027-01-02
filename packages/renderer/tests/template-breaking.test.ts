@@ -47,14 +47,24 @@ expectVideoFits(
   cases.map((c) => ({ media: { main: "portrait" }, ...c })),
   { durations: [1, 7.5, 20] },
 );
+/** A white frame of footage. */
+const WHITE = `data:image/png;base64,${(
+  await sharp({ create: { width: 54, height: 96, channels: 3, background: "#fff" } })
+    .png()
+    .toBuffer()
+).toString("base64")}`;
+/** How light a picture is in a strip across it, this far down, from 0 to 255. */
+async function lightOf(picture: Buffer, down: number): Promise<number> {
+  const { width, height } = await sharp(picture).metadata();
+  const strip = { left: 0, top: Math.round(height * down), width, height: 8 };
+  const { channels } = await sharp(await sharp(picture).extract(strip).png().toBuffer()).stats();
+  return channels.reduce((sum, { mean }) => sum + mean, 0) / channels.length;
+}
 expectIdentityOnly("breaking", "main", async (o) => {
   for (const id of ["word", "line", "news", "flash"])
     expect(await o.page.locator(`#${id}`).count(), id).toBe(0);
-  const [filter, deep] = await o.page.evaluate(() => [
-    getComputedStyle(document.querySelector('[data-slot="main"]') as HTMLElement).filter,
-    getComputedStyle(document.querySelector("#deep") as HTMLElement).opacity,
-  ]);
-  expect([filter, deep]).toEqual(["none", "0"]);
+  // The picture is as it came: neither darkened nor lit, nor blurred, nor moved.
+  expect(await lightOf(await o.film(4, { url: WHITE, soft: false }), 0.5)).toBeGreaterThan(252);
 });
 
 const opened: OpenedPage[] = [];
@@ -185,23 +195,30 @@ describe('template "breaking" in time', () => {
   it("draws the same instant the same way, wherever it came from", async () => {
     const [one, two] = [await open({}, "9:16"), await open({}, "9:16")];
     for (const at of [1.2, 1.5, 1.9, 2.4]) await one.film(at);
-    expect((await one.film(5)).equals(await two.film(5))).toBe(true);
+    const [moved, fresh] = await Promise.all(
+      [await one.film(5), await two.film(5)].map((shot) => sharp(shot).raw().toBuffer()),
+    );
+    // The browser draws again only what changed: the edge of a letter may come out a shade apart.
+    let most = 0;
+    moved?.forEach((value, i) => {
+      most = Math.max(most, Math.abs(value - (fresh?.[i] as number)));
+    });
+    expect(most).toBeLessThan(8);
   });
 
   it("draws its own ground over nothing, and none over footage", async () => {
     const blank = await open({}, "9:16", 7.5, true);
     const { channels } = await sharp(await blank.film(0.9)).stats();
     expect(channels[0]?.mean).toBeGreaterThan(30);
-    expect(await blank.page.locator(".ground").count()).toBe(1);
-    expect(await (await open({}, "9:16")).page.locator(".ground").count()).toBe(0);
+    expect(await blank.page.locator(".no-picture").count()).toBe(1);
+    expect(await (await open({}, "9:16")).page.locator(".no-picture").count()).toBe(0);
   });
 
   it("leaves a long clip free once the news has been read, and keeps the logo and the tag on it", async () => {
     const o = await open({}, "9:16", 20);
-    await o.film(6);
-    expect(await opacityOf(o, "#deep")).toBeGreaterThan(0.8);
-    await o.film(13);
-    expect(await opacityOf(o, "#deep")).toBeCloseTo(0.1, 2);
+    const white = { url: WHITE, soft: false };
+    expect(await lightOf(await o.film(6, white), 0.85)).toBeLessThan(90);
+    expect(await lightOf(await o.film(13, white), 0.5)).toBeGreaterThan(215);
     expect(await opacityOf(o, "#news")).toBe(0);
     expect((await boxOf(o, "#line")).top).toBeGreaterThan((await boxOf(o, "#logo")).bottom);
     expect(await opacityOf(o, "#word")).toBe(1);

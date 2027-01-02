@@ -60,6 +60,7 @@
   let H;
   let plan;
   let when;
+  let ground;
 
   /** The language's word: Arabic and Turkish have their own, every other language the English one. */
   const wordOf = (lang) => {
@@ -323,10 +324,7 @@
     const identity = data.identityOnly;
     W = data.size.width;
     H = data.size.height;
-    for (const canvas of all("canvas")) {
-      canvas.width = W;
-      canvas.height = H;
-    }
+    ground = layGround();
     const place = PLACES[data.size.slug];
     plan = { ...place, edge: place.logo[0] };
 
@@ -435,9 +433,7 @@
   // --- One instant. ---
 
   /** Embers over the fire, and a few large ones near the lens. */
-  function embers(canvas, count, seed, near, t, strength) {
-    const c = canvas.getContext("2d");
-    c.clearRect(0, 0, W, H);
+  function embers(c, count, seed, near, t, strength) {
     if (strength <= 0) return;
     const [across, down] = [W / 1080, H / 1920];
     for (let i = 0; i < count; i++) {
@@ -452,6 +448,7 @@
       const size = near ? 2 + r(8) * 5 : 1 + r(8) * 2.1;
       const flicker = 0.45 + 0.55 * Math.sin(t * (7 + r(9) * 9) + r(1) * 9) ** 2;
       const a = Math.sin(Math.PI * u) * flicker * strength * (near ? 0.5 : 0.9);
+      if (a <= 0) continue;
       const g = c.createRadialGradient(x, y, 0, x, y, size * 3.2);
       g.addColorStop(0, `rgba(255,${(170 + r(3) * 50) | 0},110,${a})`);
       g.addColorStop(0.3, `rgba(255,96,44,${a * 0.6})`);
@@ -463,56 +460,297 @@
     }
   }
 
-  async function showFootage(url) {
+  /**
+   * Everything under the words is drawn on one canvas: the picture, the embers over it, the two lights
+   * from the sides, and what darkens it. As elements they were six layers as large as the page, and
+   * putting those together for every frame took the browser most of its time.
+   */
+  function layGround() {
+    const density = window.devicePixelRatio || 1;
+    const sized = (width, height) =>
+      Object.assign(document.createElement("canvas"), {
+        width: Math.round(width),
+        height: Math.round(height),
+      });
+    const canvas = Object.assign($("ground"), { width: W * density, height: H * density });
+    const made = { canvas, density, full: sized(W * density, H * density), half: sized(W / 2, H / 2) };
+
+    /** An oval light in the middle of `at`, or a gradient down the page, on a canvas of its own. */
+    const painted = (draw) => {
+      const layer = sized(W, H);
+      draw(layer.getContext("2d"));
+      return layer;
+    };
+    const oval = (c, [x, y, rx, ry], stops) => {
+      c.save();
+      c.translate(x, y);
+      c.scale(rx, ry);
+      const gradient = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      for (const [at, colour] of stops) gradient.addColorStop(at, colour);
+      c.fillStyle = gradient;
+      c.fillRect(-x / rx, -y / ry, W / rx, H / ry);
+      c.restore();
+    };
+    /** Where the lights are seen at all: what is mixed with the picture costs by its size. */
+    made.lights = [
+      [[1.04, 0.3, 0.6, 0.46], "214, 16, 44", 0.75],
+      [[-0.06, 0.58, 0.46, 0.4], "190, 12, 38", 0.55],
+    ].map(([[x, y, rx, ry], colour, strength]) => {
+      const layer = painted((c) =>
+        oval(
+          c,
+          [x * W, y * H, rx * W, ry * H],
+          [
+            [0, `rgba(${colour}, ${strength})`],
+            [0.7, `rgba(${colour}, 0)`],
+          ],
+        ),
+      );
+      const [left, right] = [Math.max(0, x - 0.7 * rx), Math.min(1, x + 0.7 * rx)];
+      const [top, bottom] = [Math.max(0, y - 0.7 * ry), Math.min(1, y + 0.7 * ry)];
+      const box = [left * W, top * H, right * W, bottom * H].map(Math.round);
+      return { layer, box: [box[0], box[1], box[2] - box[0], box[3] - box[1]] };
+    });
+    made.vignette = painted((c) =>
+      oval(
+        c,
+        [W / 2, H / 2, 1.2 * W, 0.78 * H],
+        [
+          [0.45, "rgba(14, 2, 6, 0)"],
+          [1, "rgba(14, 2, 6, 0.72)"],
+        ],
+      ),
+    );
+    made.deep = painted((c) => {
+      const gradient = c.createLinearGradient(0, 0, 0, H);
+      gradient.addColorStop(0, "rgba(40, 5, 15, 0.8)");
+      gradient.addColorStop(0.3, "rgba(40, 5, 15, 0.86)");
+      gradient.addColorStop(0.62, "rgba(34, 4, 12, 0.88)");
+      gradient.addColorStop(0.8, "rgba(20, 2, 7, 0.8)");
+      gradient.addColorStop(1, "rgba(14, 1, 5, 0.72)");
+      c.fillStyle = gradient;
+      c.fillRect(0, 0, W, H);
+    });
+
+    // What stands still under the words: a photo, or the design's own ground where there is nothing.
+    const photos = all("[data-slot] > img");
+    if (photos.length > 0) {
+      made.still = sized(W * density * FINER, H * density * FINER);
+      made.full = sized(made.still.width, made.still.height);
+      const c = made.still.getContext("2d");
+      for (const img of photos) layPhoto(c, img, made.still);
+    } else if (document.querySelector(".no-picture")) {
+      const red = getComputedStyle(document.documentElement).getPropertyValue("--red").trim() || "#ce112d";
+      made.still = sized(W * density, H * density);
+      const c = made.still.getContext("2d");
+      c.scale(density, density);
+      layOwnGround(c, red);
+    }
+    return made;
+  }
+
+  /** The soft copy's faded edge stays outside. */
+  const LARGER = 1.32;
+  /** A photo is kept this much finer than the page: the camera comes closer to it than it is. */
+  const FINER = 1.25;
+
+  /** A photo as its slot places it: its soft copy first, where it is shown whole. */
+  function layPhoto(c, img, { width, height }) {
+    const soft = img.className === "rs-blur";
+    const cover = img.style.objectFit === "cover";
+    const by = [width / img.naturalWidth, height / img.naturalHeight];
+    const scale = cover ? Math.max(...by) : Math.min(...by);
+    const [w, h] = [img.naturalWidth * scale, img.naturalHeight * scale];
+    const [fx, fy] = cover ? img.style.objectPosition.split(" ").map(Number.parseFloat) : [50, 50];
+    c.save();
+    c.imageSmoothingQuality = "high";
+    if (soft) {
+      c.filter = `blur(${(40 * LARGER * width) / W}px) brightness(0.75)`;
+      c.translate((width * (1 - LARGER)) / 2, (height * (1 - LARGER)) / 2);
+      c.scale(LARGER, LARGER);
+    }
+    c.drawImage(img, ((width - w) * fx) / 100, ((height - h) * fy) / 100, w, h);
+    c.restore();
+  }
+
+  function layOwnGround(c, red) {
+    const angle = (160 * Math.PI) / 180;
+    const half = (Math.abs(W * Math.sin(angle)) + Math.abs(H * Math.cos(angle))) / 2;
+    const [dx, dy] = [Math.sin(angle) * half, -Math.cos(angle) * half];
+    const down = c.createLinearGradient(W / 2 - dx, H / 2 - dy, W / 2 + dx, H / 2 + dy);
+    down.addColorStop(0, "#4d0a1a");
+    down.addColorStop(0.46, "#1b0409");
+    down.addColorStop(1, "#0c0204");
+    c.fillStyle = down;
+    c.fillRect(0, 0, W, H);
+    // Two red lights, out of the corners.
+    const m = Math.max(W, H) / 100;
+    for (const [x, y, opacity] of [
+      [W + 62 * m - 65 * m, -24 * m + 45 * m, 0.62],
+      [-70 * m + 65 * m, H + 30 * m - 45 * m, 0.44],
+    ]) {
+      c.save();
+      c.globalAlpha = opacity;
+      c.translate(x, y);
+      c.scale(65 * m, 45 * m);
+      const light = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      light.addColorStop(0, red);
+      // The same red to the end: a canvas would go through grey to a colour that is not there.
+      light.addColorStop(1, `color-mix(in srgb, ${red} 0.2%, transparent)`);
+      c.fillStyle = light;
+      c.beginPath();
+      c.arc(0, 0, 1, 0, 7);
+      c.fill();
+      c.restore();
+    }
+  }
+
+  /**
+   * The picture, blurred and lit as the instant wants it. Under much blur half the size is not seen,
+   * and a picture that did not change since the last frame is not worked on again.
+   */
+  function litPicture(picture, name, blurred, light) {
+    const on = blurred >= 3 || picture.width * 2 <= ground.full.width ? ground.half : ground.full;
+    const key = [name, blurred.toFixed(2), light.toFixed(3)].join();
+    if (on.key === key) return on;
+    on.key = key;
+    const c = on.getContext("2d");
+    c.globalCompositeOperation = "copy";
+    c.filter = blurred > 0.05 ? `blur(${((blurred * on.width) / W).toFixed(2)}px)` : "none";
+    c.drawImage(picture, 0, 0, on.width, on.height);
+    c.filter = "none";
+    c.globalCompositeOperation = "lighter";
+    // Once more over itself, by as much as it is lighter: no light is made where there is none.
+    c.globalAlpha = Math.min(1, light - 1);
+    if (light > 1.001) c.drawImage(on, 0, 0);
+    c.globalAlpha = 1;
+    return on;
+  }
+
+  function paint(t, footage) {
+    const { canvas, density, still, lights, vignette, deep } = ground;
+    const c = canvas.getContext("2d", { alpha: false });
     const img = $("footage");
-    if (url === undefined) {
-      img.style.display = "none";
+    const [picture, name] = footage ? [img, footage.url] : [still, "still"];
+    c.setTransform(density, 0, 0, density, 0, 0);
+    c.globalCompositeOperation = "source-over";
+    c.globalAlpha = 1;
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, W, H);
+    if (tools.data.identityOnly) {
+      if (picture) c.drawImage(picture, 0, 0, W, H);
       return;
     }
-    img.style.display = "";
-    if (img.dataset.url === url) return;
+    const { b, c: closing, free, veil } = stateAt(t);
+    const { shakeX, shakeY, knock, push } = cameraAt(t);
+    c.save();
+    c.translate(shakeX, shakeY);
+    if (picture) {
+      const lit = litPicture(picture, name, footage?.soft ? 0 : blur(t), 1.06 + 0.5 * knock);
+      c.drawImage(lit, 0.62 * W * (1 - push), 0.62 * H * (1 - push), W * push, H * push);
+    }
+    embers(c, 60, 3, false, t, (1 - 0.6 * b) * (1 - free));
+    c.restore();
+    c.globalCompositeOperation = "screen";
+    c.globalAlpha = Math.min(
+      1,
+      (0.34 + 0.3 * Math.sin(t * 2.6 - 0.6) ** 2) * (1 - 0.25 * b) * (1 - free) + 0.6 * knock,
+    );
+    for (const { layer, box } of lights) c.drawImage(layer, ...box, ...box);
+    c.globalCompositeOperation = "source-over";
+    c.globalAlpha = 1;
+    c.drawImage(vignette, 0, 0);
+    c.globalAlpha = mix(0.1, 0.85, veil) * (1 - 0.12 * closing);
+    c.drawImage(deep, 0, 0);
+    c.globalAlpha = 1;
+    embers(c, 16, 91, true, t, (0.55 + 0.3 * closing) * (1 - free));
+  }
+
+  async function showFootage(url) {
+    const img = $("footage");
+    if (url === undefined || img.dataset.url === url) return;
     img.src = url;
     img.dataset.url = url;
     await img.decode();
   }
 
-  async function draw(t, footage) {
-    await showFootage(footage);
-    const { close, leave, full, duration } = when;
+  /** How far the word has flown to its tag, the close has come, and the picture gives way to the words. */
+  function stateAt(t) {
+    const { close, leave, full } = when;
     const identity = tools.data.identityOnly;
     const b = identity ? 0 : glide(part(t, ...FLY));
     const c = identity ? 0 : glide(part(t, close, close + 0.7));
-    // How far the picture gives way to the words: in a long clip it comes back between them.
+    // In a long clip the picture comes back between them.
     const free = full ? glide(part(t, leave, leave + 0.6)) * (1 - c) : 0;
-    const veil = b * (1 - free);
+    return { b, c, free, veil: b * (1 - free) };
+  }
+
+  /** How much the picture is blurred: as the word strikes, and under the words. */
+  function blur(t) {
+    if (tools.data.identityOnly) return 0;
+    const { veil, c } = stateAt(t);
+    return 6 * veil * (1 - c * 0.35) + 8 * (1 - settle(part(t, HIT, HIT + 0.7)));
+  }
+
+  /** How far anything that is seen sharp goes between two instants, in page pixels. */
+  function moves(from, to) {
+    const watched = [$("line"), $("logo"), $("handle"), ...all("#word svg, #news *, .side")];
+    const placed = (t) => {
+      pose(t);
+      return watched.map((el) => {
+        if (!el?.checkVisibility({ opacityProperty: true })) return undefined;
+        const { left, top, right, bottom } = el.getBoundingClientRect();
+        return [left, top, right, bottom];
+      });
+    };
+    const [before, after] = [placed(from), placed(to)];
+    const [one, other] = [cameraAt(from), cameraAt(to)];
+    const sharp = blur(from) < 3;
+    // The picture goes with the camera, and grows away from a point in it.
+    const grown = sharp ? 0.62 * Math.max(W, H) * Math.abs(one.push - other.push) : 0;
+    let most = sharp ? Math.hypot(one.shakeX - other.shakeX, one.shakeY - other.shakeY) + grown : 0;
+    before.forEach((box, i) => {
+      box?.forEach((side, k) => {
+        if (after[i]) most = Math.max(most, Math.abs(side - after[i][k]));
+      });
+    });
+    return most;
+  }
+
+  async function draw(t, footage) {
+    await showFootage(footage?.url);
+    pose(t);
+    paint(t, footage);
+  }
+
+  /** The camera: a long push, a knock on the strike, a step back for the text. */
+  function cameraAt(t) {
+    const { c, veil } = stateAt(t);
+    const hit = Math.max(0, t - HIT);
+    const knock = t >= HIT ? Math.exp(-hit * 7.5) : 0;
+    const first = 1 - settle(part(t, HIT, HIT + 1.6));
+    return {
+      knock,
+      shakeX: Math.sin(hit * 61) * 15 * knock,
+      shakeY: Math.cos(hit * 53) * 20 * knock,
+      push: 1.06 + ((0.022 * t) / Math.max(9.6, when.duration)) * 3 + 0.1 * first + 0.05 * veil - 0.05 * c,
+    };
+  }
+
+  function pose(t) {
+    const { close, leave, duration } = when;
+    const { b, c } = stateAt(t);
     const hit = Math.max(0, t - HIT);
     const struck = t >= HIT;
+    const { shakeX, shakeY } = cameraAt(t);
 
-    // The camera: a long push, a knock on the strike, a step back for the text.
-    const knock = struck && !identity ? Math.exp(-hit * 7.5) : 0;
-    const [shakeX, shakeY] = [Math.sin(hit * 61) * 15 * knock, Math.cos(hit * 53) * 20 * knock];
-    const first = identity ? 0 : 1 - settle(part(t, HIT, HIT + 1.6));
-    const push = 1.06 + ((0.022 * t) / Math.max(9.6, duration)) * 3 + 0.1 * first + 0.05 * veil - 0.05 * c;
-    const blur = 6 * veil * (1 - c * 0.35) + (identity ? 0 : 8 * (1 - settle(part(t, HIT, HIT + 0.7))));
-    $("camera").style.transform = `translate(${shakeX}px,${shakeY}px)`;
-    for (const el of [$("footage"), ...all(".photo, .ground")]) {
-      el.style.transform = `scale(${identity ? 1 : push})`;
-      el.style.filter = identity ? "" : `blur(${blur.toFixed(2)}px) brightness(${1.06 + 0.5 * knock})`;
-    }
-    if (identity) {
-      for (const id of ["glow", "deep", "embers", "sparks"]) $(id).style.opacity = 0;
+    if (tools.data.identityOnly) {
       const logo = $("logo").style;
       const [x, y, width] = plan.logo.from;
       Object.assign(logo, { left: `${x}px`, top: `${y}px`, width: `${width}px` });
       $("black").style.opacity = 0;
       return;
     }
-    $("deep").style.opacity = mix(0.1, 0.85, veil) * (1 - 0.12 * c);
-    $("glow").style.opacity =
-      (0.34 + 0.3 * Math.sin(t * 2.6 - 0.6) ** 2) * (1 - 0.25 * b) * (1 - free) + 0.6 * knock;
-    embers($("embers"), 60, 3, false, t, (1 - 0.6 * b) * (1 - free));
-    embers($("sparks"), 16, 91, true, t, (0.55 + 0.3 * c) * (1 - free));
-
     // The word strikes, glides into its tag, and goes before the close.
     const landed = plunge(part(t, -0.06, HIT));
     const [wx, wy, ws] = lerp(plan.word.from, plan.word.to, b);
@@ -619,5 +857,5 @@
   /** The instant that stands for the whole of it: the news is there, and still. */
   const rest = () => Math.min(5.5, when.close - 1);
 
-  window.RELSPOT_FILM = { lay, draw, rest };
+  window.RELSPOT_FILM = { lay, draw, blur, moves, rest };
 })();

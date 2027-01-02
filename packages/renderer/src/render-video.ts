@@ -28,8 +28,13 @@ import { outputFps } from "./timeline.ts";
 const PREVIEW_JPEG_QUALITY = 80;
 /** However short a clip is, its render has this long. */
 const LEAST_PATIENCE_MS = 5 * 60 * 1000;
-/** A film is encoded at least this well. */
+/** A film is encoded at least this well: its grain and its light are lost first to a low rate. */
 const FILM_CRF = 15;
+/**
+ * Most of a film's bits are its grain, which no search foretells: measured against the frames, the
+ * slower presets come no closer to them and make no smaller file, in up to three times the time.
+ */
+const FILM_PRESET = "veryfast";
 
 export interface VideoRequest {
   jobDir: string;
@@ -254,9 +259,8 @@ export async function renderVideo(
     ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
   };
   if (film !== undefined) {
-    // Its grain and its light are lost first to a hasty encode.
     encode.crf = Math.min(encode.crf, FILM_CRF);
-    if (encode.preset.endsWith("fast")) encode.preset = "medium";
+    encode.preset = FILM_PRESET;
   }
   const maxFps = final ? settings.maxFps : settings.previewMaxFps;
   const from = (scale: number): Promise<string> =>

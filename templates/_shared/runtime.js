@@ -19,7 +19,10 @@
    * What a built-in template that draws its videos whole brings with it, in a script before this
    * one: `lay(tools)` puts its parts in their places once the page's texts are in it, and returns
    * the texts that do not fit; `draw(seconds, footage)` shows one instant over a frame of the
-   * footage, and `rest()` is the instant that stands for the whole in a picture.
+   * footage, and `rest()` is the instant that stands for the whole in a picture. With `blur(seconds)`
+   * it says how much it blurs its footage, in page pixels: where that is much, the frame it is given
+   * is blurred already, and `footage.soft` says so. With `moves(from, to)` it says how many page
+   * pixels anything goes between two instants: what hardly moves needs no long exposure.
    */
   const film = window.RELSPOT_FILM;
   /** The blur the page asks of the footage under it, in page pixels. */
@@ -850,6 +853,8 @@
       rest.remove();
       report.restSec = film.rest();
       if (moving) report.timeline.push([0, data.duration]);
+      window.RELSPOT_BLUR = (instants) => instants.map((seconds) => film.blur?.(seconds) ?? 0);
+      window.RELSPOT_MOVES = (spans) => spans.map(([from, to]) => film.moves?.(from, to) ?? null);
       window.RELSPOT_SEEK = async (seconds, footage) => {
         await film.draw(seconds, footage ?? undefined);
         return { videoBlur: 0 };

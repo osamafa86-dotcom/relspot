@@ -3,7 +3,7 @@ import path from "node:path";
 import { aloneCut, type JobSpec, type SoundRules } from "@relspot/core";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
-import { exposedTogether, exposures } from "../src/film.ts";
+import { enoughOf, exposedTogether, exposures } from "../src/film.ts";
 import { renderJob } from "../src/job-runner.ts";
 import type { RenderDeps } from "../src/render-image.ts";
 import { clipUnder, fitSound } from "../src/sound.ts";
@@ -40,19 +40,26 @@ const manifest = {
   sound: { calmFromSec: 0.3, calmUntilEndSec: 0.3 },
   example: { fields: { headline: "خبر" } },
 };
-/** The footage, a white square at the right over it, and another at the left from half a second on. */
+/**
+ * The footage, a white square at the right over it, another at the left from half a second on, and one
+ * between them while the footage comes blurred.
+ */
 const page = `<!doctype html><html><head><link rel="stylesheet" href="/shared/base.css" />
 <style>#footage{position:absolute;inset:0;width:100%;height:100%}b{position:absolute;top:0;width:300px;height:300px}</style>
 <script src="scene.js" defer></script><script src="/shared/runtime.js" defer></script></head>
 <body><div data-slot="main" style="position:absolute;inset:0"></div><img id="footage" />
-<b style="right:0;background:#fff"></b><b id="late" style="left:0;background:#fff"></b></body></html>`;
+<b style="right:0;background:#fff"></b><b id="late" style="left:0;background:#fff"></b><b id="soft" style="left:390px;background:#fff"></b></body></html>`;
 const scene = `window.RELSPOT_FILM = {
   lay: async () => [],
   rest: () => 0.8,
-  draw: async (t, url) => {
+  blur: (t) => (t >= 0.3 && t < 0.5 ? 8 : 0),
+  moves: () => 2,
+  draw: async (t, footage) => {
+    const url = footage?.url;
     const img = document.getElementById("footage");
     img.style.display = url ? "" : "none";
     if (url) { img.src = url; await img.decode(); }
+    document.getElementById("soft").style.opacity = footage?.soft ? 1 : 0;
     document.getElementById("late").style.opacity = t >= 0.5 ? 1 : 0;
   },
 };`;
@@ -73,6 +80,14 @@ describe("the instants of a frame", () => {
     expect(at(0.1).map((sec) => Number(sec.toFixed(4)))).toEqual([0.1, 0.1067, 0.1133]);
     expect(at(0.72)).toHaveLength(3);
     expect(at(0.9)).toEqual([0.9]);
+  });
+
+  it("is no more of them than what moves needs, over the same time", () => {
+    const five = [0, 1, 2, 3, 4];
+    expect(enoughOf(five, 0.2)).toEqual([2]);
+    expect(enoughOf(five, 1)).toEqual([0, 4]);
+    expect(enoughOf(five, 2)).toEqual([0, 2, 4]);
+    expect(enoughOf(five, 40)).toEqual(five);
   });
 
   it("is put together as light is, and not as the numbers of colours are", async () => {
@@ -177,6 +192,11 @@ describe("a template that draws its videos whole", () => {
     expect(Math.min(...early.mean(860, 20, 200, 200))).toBeGreaterThan(220);
     expect(Math.min(...early.mean(20, 20, 200, 200))).toBeLessThan(60);
     expect(Math.min(...late.mean(20, 20, 200, 200))).toBeGreaterThan(220);
+    // Where the page blurs it, the ground comes blurred, and as sharp as it is where it does not.
+    expect(Math.min(...early.mean(440, 20, 200, 200))).toBeGreaterThan(220);
+    expect(Math.min(...late.mean(440, 20, 200, 200))).toBeLessThan(200);
+    const [, , after = 0] = late.mean(900, 600, 120, 200);
+    expect(Math.abs(after - b)).toBeLessThan(12);
     // Its picture is the instant the film calls its rest: the late square is there.
     const still = sharp(path.join(dir, outputs[0]?.file as string)).extract({
       left: 20,
@@ -194,6 +214,9 @@ describe("a template that draws its videos whole", () => {
     const facts = await probeOutput(file);
     expect(facts.durationSec).toBeCloseTo(2.4, 2);
     expect(await volumeAt(file, 0.8, 0.6)).toBeGreaterThan(-40);
+    // The clip's last frame stands under the close.
+    const [r = 0, , b = 0] = (await frameAt(file, 2.25)).mean(900, 600, 120, 200);
+    expect(b).toBeGreaterThan(r + 120);
     // Heard from one end to the other, with no stretch of it lost.
     for (const from of [0.1, 0.5, 1, 1.5, 2]) expect(await volumeAt(file, from, 0.3)).toBeGreaterThan(-40);
   });

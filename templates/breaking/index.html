@@ -10,17 +10,14 @@
   </head>
   <body>
     <div id="stage">
-      <div id="camera">
-        <div class="photo" data-slot="main"></div>
+      <!-- The picture is loaded and placed here, and drawn on the canvas. -->
+      <div id="pictures">
+        <div data-slot="main"></div>
         <!-- Words alone, and no background was kept: the design's own ground. -->
-        <div class="ground" data-if-not="main"><i></i><i></i></div>
+        <div class="no-picture" data-if-not="main"></div>
         <img id="footage" alt="" />
-        <canvas id="embers"></canvas>
       </div>
-      <div id="glow"></div>
-      <div id="vignette"></div>
-      <div id="deep"></div>
-      <canvas id="sparks"></canvas>
+      <canvas id="ground"></canvas>
 
       <div class="side" data-if="source">
         <svg class="side-camera" viewBox="0 0 30 22" aria-hidden="true">

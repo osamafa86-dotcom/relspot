@@ -100,6 +100,12 @@ export interface OverflowIssue {
   ratio?: number;
 }
 
+/** A frame of the footage a film is drawn over: where it is, and whether it was blurred as the film asked. */
+export interface FilmFootage {
+  url: string;
+  soft: boolean;
+}
+
 export interface PageReport {
   overflow: OverflowIssue[];
   /** Ids of pictures with fewer pixels than their place in the published picture. */
@@ -155,7 +161,11 @@ export interface OpenedPage {
    * The whole picture of a page that draws a film, at this instant, as a JPEG: with the frame
    * of the footage at this address of the page's own, or with none.
    */
-  film(atSec: number, footage?: string): Promise<Buffer>;
+  film(atSec: number, footage?: FilmFootage): Promise<Buffer>;
+  /** How much the film blurs its footage at each of these instants, in page pixels: 0 where it does not say. */
+  filmBlur(atSec: readonly number[]): Promise<number[]>;
+  /** How far anything of the film goes in each of these spans, in page pixels. Undefined where it does not say. */
+  filmMoves(spans: readonly (readonly [number, number])[]): Promise<(number | undefined)[]>;
   close(): Promise<void>;
 }
 
@@ -287,13 +297,18 @@ export async function openTemplatePage(
       opts.scale === 1
         ? {}
         : { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } };
-    const filmAt = async (atSec: number, footage?: string): Promise<Buffer> => {
+    const filmAt = async (atSec: number, footage?: FilmFootage): Promise<Buffer> => {
       session ??= await context.newCDPSession(page);
       if (!Number.isFinite(atSec)) throw new Error(`${atSec} is not an instant`);
       await page.evaluate(`window.RELSPOT_SEEK(${atSec}, ${JSON.stringify(footage ?? null)})`);
       const how = { format: "jpeg" as const, quality: FILM_QUALITY, optimizeForSpeed: true };
       const shot = await session.send("Page.captureScreenshot", { ...how, ...sized });
       return Buffer.from(shot.data, "base64");
+    };
+    const asked = async (what: string, of: readonly unknown[]): Promise<(number | undefined)[]> => {
+      const call = page.evaluate(`window.RELSPOT_${what}(${JSON.stringify(of)})`);
+      const said = (await within(call, Date.now() + opts.timeoutMs)) as unknown[];
+      return said.map((value) => (typeof value === "number" && value >= 0 ? value : undefined));
     };
     const drawAt = async (atSec: number): Promise<{ png: Buffer; videoBlur: number }> => {
       if (session === undefined) {
@@ -318,6 +333,8 @@ export async function openTemplatePage(
       videoSlots: report.videoSlots ?? [],
       frame: (atSec) => within(drawAt(atSec), Date.now() + opts.timeoutMs),
       film: (atSec, footage) => within(filmAt(atSec, footage), Date.now() + opts.timeoutMs),
+      filmBlur: async (atSec) => (await asked("BLUR", atSec)).map((value) => value ?? 0),
+      filmMoves: (spans) => asked("MOVES", spans),
       blocked: router.blocked,
       missing: router.missing,
       missingGlyphs,

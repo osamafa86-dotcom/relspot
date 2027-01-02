@@ -163,13 +163,18 @@ export function filterGraph(input: {
    * it fills its slot, for a page that draws a film; there is no design then.
    */
   as: "video" | "still" | "frames";
+  /** With "frames": the pad they leave by before they are made pictures of, by PICTURE or softFrames. */
+  frames?: string;
 }): string {
   const { video, slot } = input;
   const parts: string[] = [];
   // HDR footage is BT.709 once it has been tone-mapped.
   const matrix = video.hdr ? "bt709" : video.matrix;
+  // A design is laid over colours that are as fine as its own. A film's page takes JPEGs, as fine as
+  // footage is: what needs no other size is then not worked on at all.
+  const colours = input.as === "frames" ? "yuv420" : "yuv444";
   const sized = (size: { width: number; height: number }): string =>
-    `scale=${size.width}:${size.height}:in_color_matrix=${matrix}:out_color_matrix=bt709:out_range=tv:flags=${SCALER},setsar=1,format=yuv444p`;
+    `scale=${size.width}:${size.height}:in_color_matrix=${matrix}:out_color_matrix=bt709:out_range=tv:flags=${SCALER},setsar=1,format=${colours}p`;
 
   const cover = coverSize(video, slot);
   const whole = containSize(video, slot);
@@ -195,9 +200,9 @@ export function filterGraph(input: {
     parts.push(`${source}${sized(cover)},crop=${slot.width}:${slot.height}:${x}:${y}[vid]`);
   } else if (fit === "contain") {
     parts.push(
-      `color=c=0x${slot.background.replace(/^#/, "")}:s=${slot.width}x${slot.height}:r=${input.fps ? rate(input.fps) : "25"},format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv444p[ground]`,
+      `color=c=0x${slot.background.replace(/^#/, "")}:s=${slot.width}x${slot.height}:r=${input.fps ? rate(input.fps) : "25"},format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=${colours}p[ground]`,
       `${source}${sized(whole)}[fg]`,
-      `[ground][fg]overlay=${place}:format=yuv444:shortest=1[vid]`,
+      `[ground][fg]overlay=${place}:format=${colours}:shortest=1[vid]`,
     );
   } else {
     const x = Math.floor((backdrop.width - slot.width) / 2);
@@ -207,7 +212,7 @@ export function filterGraph(input: {
       `${source}split[wide][narrow]`,
       `[wide]${sized(backdrop)},crop=${slot.width}:${slot.height}:${x}:${y},${soften(BACKDROP.blur * BACKDROP.grow * input.scale, slot.width, slot.height)},lutyuv=y=${dim(16)}:u=${dim(128)}:v=${dim(128)}[ground]`,
       `[narrow]${sized(whole)}[fg]`,
-      `[ground][fg]overlay=${place}:format=yuv444[vid]`,
+      `[ground][fg]overlay=${place}:format=${colours}[vid]`,
     );
   }
 
@@ -230,10 +235,7 @@ export function filterGraph(input: {
   }
 
   if (input.as === "frames") {
-    // JPEG keeps its colours in BT.601, over the whole range.
-    parts.push(
-      `${picture}scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=${SCALER},format=yuvj444p[v]`,
-    );
+    parts.push(input.frames === undefined ? `${picture}${PICTURE}[v]` : `${picture}null${input.frames}`);
     return `sws_flags=${SCALER};${parts.join(";")}`;
   }
 
@@ -262,16 +264,39 @@ export function filterGraph(input: {
 }
 
 /**
+ * From a video's colours to a picture's: a JPEG keeps them in BT.601, over the whole range. This filter
+ * changes them on every core, where the scaler takes several times as long on one.
+ */
+export const PICTURE =
+  "format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,colorspace=space=bt470bg:primaries=bt709:trc=bt709:range=pc:format=yuv420p:fast=1";
+
+/**
+ * Pictures of frames halved in size and blurred: `strongest` is the most they are, and the
+ * file of commands (blurCommands) gives each its own, both in the pixels of the half. Pure.
+ */
+export function softFrames(size: Sized, strongest: number, commands: string): string {
+  const [width, height] = [size.width, size.height].map((side) => Math.max(2, 2 * Math.round(side / 4)));
+  return [
+    `scale=${width}:${height}:flags=area,format=yuv420p,setsar=1`,
+    `sendcmd=f=${quoted(commands)}`,
+    `gblur@${VEIL}=sigma=${strongest.toFixed(3)}:steps=2`,
+    PICTURE,
+  ].join(",");
+}
+
+/**
  * The graph of a film, whose frames are whole: to the video's colours, with the grain over
  * them where there is any. Input 1 is the film, input 2 the grain. Pure.
  */
 export function filmGraph(size: Sized, grain: boolean): string {
   const odd = size.width % 2 || size.height % 2;
   const frames = [
-    `scale=in_color_matrix=bt601:in_range=pc:out_color_matrix=bt709:out_range=tv:flags=${SCALER}`,
-    "format=yuv420p",
-    "setsar=1",
+    // Back from a picture's colours (PICTURE) to a video's.
+    "format=yuvj420p",
     ...(odd ? [`crop=${even(size.width)}:${even(size.height)}:0:0`] : []),
+    "setparams=colorspace=bt470bg:color_primaries=bt709:color_trc=bt709:range=pc",
+    "colorspace=space=bt709:primaries=bt709:trc=bt709:range=tv:format=yuv420p:fast=1",
+    "setsar=1",
   ].join(",");
   if (!grain) return `[1:v]${frames}[v]`;
   // Grain is light and no colour; what it would take under black or over white stays there.
