@@ -1,4 +1,5 @@
 export {
+  aloneCut,
   type Cut,
   cutFrames,
   cutIssues,
@@ -49,7 +50,7 @@ export {
   type TemplateManifest,
   takes,
 } from "./manifest.ts";
-export { type Motion, type MotionForm, motionForm, playedSec } from "./motion.ts";
+export { type Motion, type MotionForm, motionForm, playedSec, playsAloneSec } from "./motion.ts";
 export { SIZE_IDS, SIZES, type SizeId } from "./sizes.ts";
 export { splitPhrase } from "./split.ts";
 export {

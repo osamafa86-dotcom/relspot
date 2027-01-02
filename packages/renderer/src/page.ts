@@ -31,6 +31,8 @@ export interface PageMedia {
   focusY: number;
   /** A few small moments of a clip, side by side: what the page judges its ground by. */
   look?: { url: string; frames: number };
+  /** A clip of nothing: its slot counts as empty, and the page draws its own ground over it. */
+  blank?: true;
 }
 
 /** Everything a template page is given. The page reads it from `window.RELSPOT`. */

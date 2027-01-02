@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aloneCut,
   type Cut,
   cutFrames,
   cutIssues,
@@ -50,6 +51,23 @@ describe("the clock of a cut", () => {
     expect(sceneStarts(c)).toEqual([0, 2.04, 4.04]);
     // However short a scene is, it is one frame.
     expect(sceneFrames(scene("s4", { outSec: 0.001 }), c.fps)).toBe(1);
+  });
+
+  it("counts a blank by its length, which stands in place of scenes", () => {
+    const blank = aloneCut("b", 7.5);
+    expect([cutFrames(blank), cutSec(blank), cutMedia(blank)]).toEqual([225, 7.5, []]);
+    expect(cutIssues(blank, media)).toEqual([]);
+    expect(cutIssues({ ...blank, blankSec: undefined }, media)).toEqual(["a cut needs at least one scene"]);
+    expect(cutIssues({ ...blank, scenes: [scene("s1")] }, media)).toEqual(["a blank cut has no scenes"]);
+  });
+
+  it("holds one picture for a design that moves by itself", () => {
+    const held = aloneCut("h", 7.5, { mediaId: "m2", focusX: 0.2 });
+    expect(held.scenes).toEqual([
+      { id: "s1", mediaId: "m2", inSec: 0, outSec: 7.5, focus: [{ at: 0, x: 0.2, y: 0.5 }] },
+    ]);
+    expect(cutIssues(held, media)).toEqual([]);
+    expect(aloneCut("h", 7.5, { mediaId: "m2", whole: true }).scenes[0]).toMatchObject({ whole: true });
   });
 
   it("lists the files a cut is made from, each once", () => {

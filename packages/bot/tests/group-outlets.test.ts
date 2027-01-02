@@ -31,7 +31,7 @@ describe("linking a group to a page", () => {
   it("offers the pages above the styles", async () => {
     const t = await offered();
     expect(t.offer.text).toBe(M.groupChoose({ topic: false, outlets: true }));
-    expect(labels(t.offer).slice(0, 3)).toEqual(["الجنوب", "الشمال بوست", styleName(t, "frame")]);
+    expect(labels(t.offer).slice(0, 3)).toEqual(["الجنوب", "الشمال بوست", styleName(t, "breaking")]);
     // Two pages share a row, a style has one of its own.
     expect(t.offer.buttons.slice(0, 2).map((row) => row.length)).toEqual([2, 1]);
   });

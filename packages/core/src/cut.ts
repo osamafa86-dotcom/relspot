@@ -58,6 +58,11 @@ export interface Cut {
   fps: { num: number; den: number };
   scenes: Scene[];
   /**
+   * Instead of scenes: so many seconds of nothing, for a design that moves without a picture.
+   * The template sees an empty slot, and draws its own ground.
+   */
+  blankSec?: number | undefined;
+  /**
    * Music under all of it. `gainDb` brings the file to its usual place under speech and
    * footage, and `level`, 0..1, is how much of that is wanted.
    */
@@ -115,6 +120,7 @@ export const cutSchema = z.strictObject({
   id,
   fps: z.strictObject({ num: z.number().int().positive(), den: z.number().int().positive() }),
   scenes: z.array(sceneSchema).max(5000),
+  blankSec: z.number().positive().max(60).optional(),
   music: z
     .strictObject({
       mediaId: z.string().min(1),
@@ -126,6 +132,22 @@ export const cutSchema = z.strictObject({
   generatedVoice: z.boolean().optional(),
 });
 
+/**
+ * The clip a template plays over when it moves by itself: the picture, held and moved in on
+ * slowly, or nothing at all.
+ */
+export function aloneCut(
+  id: string,
+  sec: number,
+  picture?: Pick<Scene, "mediaId" | "whole"> & { focusX?: number | undefined; focusY?: number | undefined },
+): Cut {
+  const fps = { num: 30, den: 1 };
+  if (picture === undefined) return { id, fps, scenes: [], blankSec: sec };
+  const { mediaId, whole, focusX: x = 0.5, focusY: y = 0.5 } = picture;
+  const seen = whole === true ? { whole } : { focus: [{ at: 0, x, y }] };
+  return { id, fps, scenes: [{ id: "s1", mediaId, inSec: 0, outSec: sec, ...seen }] };
+}
+
 /** How long a scene takes before it is counted in frames. */
 export const sceneSec = (scene: Pick<Scene, "inSec" | "outSec" | "speed">): number =>
   (scene.outSec - scene.inSec) / (scene.speed ?? 1);
@@ -135,7 +157,9 @@ export const sceneFrames = (scene: Scene, fps: Cut["fps"]): number =>
   Math.max(1, Math.round((sceneSec(scene) * fps.num) / fps.den));
 
 export const cutFrames = (cut: Cut): number =>
-  cut.scenes.reduce((sum, scene) => sum + sceneFrames(scene, cut.fps), 0);
+  cut.blankSec === undefined
+    ? cut.scenes.reduce((sum, scene) => sum + sceneFrames(scene, cut.fps), 0)
+    : Math.max(1, Math.round((cut.blankSec * cut.fps.num) / cut.fps.den));
 
 /** How long the whole is: the time of its frames. */
 export const cutSec = (cut: Cut): number => (cutFrames(cut) * cut.fps.den) / cut.fps.num;
@@ -163,7 +187,8 @@ export function cutMedia(cut: Cut): string[] {
 export function cutIssues(cut: Cut, media: readonly { id: string; kind: string }[]): string[] {
   const issues: string[] = [];
   const kindOf = new Map(media.map((item) => [item.id, item.kind]));
-  if (cut.scenes.length === 0) issues.push("a cut needs at least one scene");
+  if (cut.scenes.length === 0 && cut.blankSec === undefined) issues.push("a cut needs at least one scene");
+  if (cut.scenes.length > 0 && cut.blankSec !== undefined) issues.push("a blank cut has no scenes");
   const seen = new Set<string>();
   for (const scene of cut.scenes) {
     const say = (what: string): void => void issues.push(`scene ${scene.id}: ${what}`);

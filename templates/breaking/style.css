@@ -1,0 +1,803 @@
+/* «عاجل»: the breaking-news reel the owner approved. The word strikes the screen in its first
+   fifth of a second, glides under the logo and stays there as a small tag; the news comes in
+   word by word, its key phrase on joined bands of the brand's colour; the logo ends it. The
+   places and times of 9:16 are those of the approved reel; the other sizes keep its parts and
+   move them to their own edges. The logo stands at the left in every language, as it does on
+   the owner's page, and the text starts where its language does. */
+
+:root {
+  --edge: 90px;
+  --logo-top: 200px; /* 9:16 leaves the top and the bottom to the apps' own buttons */
+  --logo-width: 181px;
+  --news-top: 480px;
+  --news-bottom: 380px;
+  --side-top: var(--logo-top);
+  --side-height: 290px;
+  --on-photo: var(--brand-on-primary);
+  /* The dark of the reel: the brand's own, with a breath of its accent. */
+  --night: color-mix(in srgb, color-mix(in srgb, var(--brand-primary) 84%, var(--brand-accent)), black 30%);
+  --halo: 0 2px 24px color-mix(in srgb, var(--night) 55%, transparent);
+  /* How much of the brand's dark .shade and .deep lay already under what data-legible names. */
+  --laid-logo: 40%;
+  --laid-title: 74%;
+  --laid-side: 70%;
+}
+
+html[data-size="4x5"] {
+  --logo-top: 84px;
+  --news-top: 300px;
+  --news-bottom: 84px;
+  --side-height: 210px;
+}
+
+html[data-size="1x1"] {
+  --edge: 80px;
+  --logo-top: 72px;
+  --logo-width: 160px;
+  --news-top: 262px;
+  --news-bottom: 64px;
+  --side-height: 190px;
+}
+
+html[data-size="16x9"] {
+  --edge: 110px;
+  --logo-top: 84px;
+  --news-top: 290px;
+  --news-bottom: 90px;
+  --side-height: 210px;
+}
+
+body {
+  background: var(--night);
+  color: var(--on-photo);
+}
+
+.store {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+:is(.photo, .ground, .shade, .deep, .flash, .black) {
+  position: absolute;
+  inset: 0;
+}
+
+/* The picture is a mood behind the words: soft, and pushed in a little so that no soft edge shows. */
+html[data-mode="overlay"]:not([data-identity-only]) {
+  --video-blur: 6px;
+}
+
+html:not([data-identity-only]) .photo > img:not(.rs-blur) {
+  filter: blur(6px);
+  scale: 1.03;
+}
+
+.ground {
+  overflow: hidden;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--night), var(--brand-accent) 26%),
+    var(--night) 46%,
+    color-mix(in srgb, var(--night), black 45%)
+  );
+}
+
+.ground i {
+  position: absolute;
+  width: 130vmax;
+  height: 90vmax;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--brand-accent), transparent);
+  opacity: 0.62;
+}
+
+.ground i:first-child {
+  top: -24vmax;
+  right: -62vmax;
+}
+
+.ground i:last-child {
+  bottom: -30vmax;
+  left: -70vmax;
+  opacity: 0.44;
+}
+
+/* A light darkening behind the logo, and a glow of the accent from the edge. */
+.shade {
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, var(--night) 60%, transparent), transparent) 0 0 / 100%
+    420px no-repeat,
+    radial-gradient(
+      60% 46% at 104% 30%,
+      color-mix(in srgb, var(--brand-accent) 24%, transparent),
+      transparent
+    );
+}
+
+html[data-needs~="logo"] .shade {
+  background:
+    var(--rs-behind-logo),
+    linear-gradient(to bottom, color-mix(in srgb, var(--night) 60%, transparent), transparent) 0 0 / 100%
+    420px no-repeat;
+}
+
+.deep {
+  --most: max(76%, var(--need-title, 0%), var(--need-side, 0%));
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--night) 74%, transparent),
+    color-mix(in srgb, var(--night) var(--most), transparent) 30%,
+    color-mix(in srgb, var(--night) var(--most), transparent) 66%,
+    color-mix(in srgb, color-mix(in srgb, var(--night), black 45%) 76%, transparent)
+  );
+}
+
+/* --- The logo, and the tag under it. --- */
+
+.head {
+  position: absolute;
+  top: var(--logo-top);
+  left: var(--edge);
+  direction: ltr;
+}
+
+.logo {
+  display: block;
+  width: calc(var(--logo-width) * var(--logo-scale, 1));
+  height: auto;
+  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--night) 45%, transparent));
+}
+
+.tag {
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-width: fit-content;
+  height: 66px;
+  margin-top: 16px;
+  padding-inline: 16px;
+}
+
+.tag-body {
+  position: absolute;
+  inset: 0;
+  background: var(--brand-accent);
+}
+
+.word {
+  position: relative;
+  color: var(--brand-on-accent);
+  line-height: 1;
+}
+
+.sign {
+  display: block;
+  width: 122px;
+  height: 52.4px;
+  overflow: visible;
+  fill: currentColor;
+}
+
+.label {
+  display: none;
+  font-size: 37px;
+  font-weight: 800;
+  line-height: 52px;
+  white-space: nowrap;
+}
+
+html[data-size="1x1"] .tag {
+  height: 60px;
+}
+
+html:not(:lang(ar)) .sign,
+.echo {
+  display: none;
+}
+
+html:lang(tr) .label[data-says="tr"],
+html:not(:lang(ar), :lang(tr)) .label[data-says="en"] {
+  display: block;
+}
+
+/* --- The news. --- */
+
+.news {
+  display: flex;
+  position: absolute;
+  top: var(--news-top);
+  bottom: var(--news-bottom);
+  inset-inline: var(--edge);
+  flex-direction: column;
+  justify-content: center;
+  gap: 44px;
+}
+
+html[data-size="1x1"] .news {
+  gap: 26px;
+}
+
+.title {
+  min-height: 0;
+  max-height: 100%;
+  flex: 0 1 auto;
+  line-height: 1.23;
+}
+
+.title:has(+ .account) {
+  max-height: calc(100% - 104px);
+}
+
+html[dir="rtl"] .title {
+  line-height: 1.37;
+}
+
+html[data-size="16x9"] .title {
+  margin-inline-end: 210px;
+}
+
+html[data-size="1x1"] .title:has(+ .account) {
+  max-height: calc(100% - 76px);
+}
+
+.headline {
+  font: inherit;
+  text-wrap: balance;
+  text-shadow: var(--halo);
+}
+
+/* The bands of the key phrase join into one shape. They reach over the text's own edge, so that
+   its words stand under those of the line above. */
+.highlight {
+  --reach: 0.19em;
+  margin-top: 0.12em;
+  margin-inline-start: calc(-1 * var(--reach));
+  padding-bottom: 0.14em;
+  color: var(--brand-on-accent);
+  line-height: 1.28;
+  text-wrap: balance;
+}
+
+/* Room under each line for the dots of a final ي: the next band would cover them. */
+html[dir="rtl"] .highlight {
+  padding-bottom: 0.2em;
+  line-height: 1.47;
+}
+
+.ink {
+  padding: 0.16em var(--reach) 0.13em;
+  background: var(--brand-accent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+html[dir="rtl"] .ink {
+  padding-block: 0.11em 0.28em;
+}
+
+.account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 13px;
+  color: var(--on-photo);
+  direction: ltr;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.account bdi {
+  margin-left: 5px;
+}
+
+.net {
+  flex: none;
+  width: 0.9em;
+  height: 0.9em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+/* --- The source: a camera and the words, small, down the side across from the logo. --- */
+
+.side {
+  display: flex;
+  position: absolute;
+  top: var(--side-top);
+  right: 60px;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.side-camera {
+  flex: none;
+  width: 30px;
+  height: 22px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--on-photo);
+  stroke-width: 2.7;
+  stroke-linejoin: round;
+  scale: -1 1;
+}
+
+.side-body {
+  stroke-dasharray: 1;
+}
+
+.side-light {
+  fill: var(--brand-accent);
+  stroke: none;
+}
+
+.side-light,
+.side-lens {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+
+.side-room {
+  max-width: 76px;
+  max-height: calc(var(--side-height) - 36px);
+  line-height: 1.25;
+  writing-mode: vertical-rl;
+}
+
+html[dir="rtl"] .side-room {
+  rotate: 180deg;
+}
+
+.side-text {
+  color: var(--on-photo);
+  font-weight: 500;
+  text-shadow: var(--halo);
+  text-wrap: balance;
+}
+
+/* A slide that carries the brand only: the picture and the logo. */
+html[data-identity-only] :is(.news, .tag, .deep, .side, .ground) {
+  display: none;
+}
+
+html[data-identity-only]:root {
+  --laid-logo: 30%;
+}
+
+/* ---------------------------------------------------------------------------------------
+   In time. Everything is over in the same 9.6 s over a held picture and over none; over a
+   short clip too ("short"). Over a clip with the time for it ("full") the news leaves the
+   footage free once it has been read, and the logo and the tag stay on it to the end.
+   --------------------------------------------------------------------------------------- */
+
+:root {
+  --settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --glide: cubic-bezier(0.77, 0, 0.175, 1);
+  --plunge: cubic-bezier(0.7, 0, 0.84, 0);
+  --hit: 0.2s;
+  --fly: 0.78s; /* the word leaves the middle */
+  --flight: 0.64s;
+  --read: 1.12s; /* the first word of the news */
+  --step: 0.05s;
+  --close: calc(var(--duration) - 2.15s);
+  --leave: calc(var(--close) - 0.25s);
+  /* The word in the middle of the screen, and the line under it. */
+  --big: 6.2;
+  --word-at: 46vh;
+  --line-at: calc(var(--word-at) + var(--rect-word-h) * var(--big) / 2 + 48px);
+  --line-long: 3.65;
+  --line-thin: 0.18;
+  /* The logo at the end: no wider than this many times its usual width. */
+  --end: min(3.4, 3.4 / var(--logo-scale, 1));
+  --end-top: calc(47.5vh - var(--rect-logo-h) * var(--end) / 2);
+  --end-line: calc(var(--end-top) + var(--rect-logo-h) * var(--end) + 32px);
+  /* The side a line is read from: 1 is the left. */
+  --ltr: 1;
+}
+
+html[dir="rtl"] {
+  --ltr: 0;
+}
+
+html[data-size="4x5"] {
+  --end: min(2.7, 2.7 / var(--logo-scale, 1));
+}
+
+html[data-size="1x1"] {
+  --end: min(2.6, 2.6 / var(--logo-scale, 1));
+}
+
+html[data-size="16x9"] {
+  --big: 7.4;
+  --word-at: 43vh;
+  --line-long: 4.35;
+}
+
+html:not(:lang(ar)) {
+  --big: 4.9;
+}
+
+html[data-motion="full"] {
+  --leave: 9.4s;
+}
+
+:is(.flash, .black, .account-end) {
+  display: none;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) {
+  animation:
+    sharpens 0.7s var(--settle) both,
+    softens var(--flight) var(--glide) var(--fly) forwards;
+}
+
+html[data-motion="full"] {
+  animation:
+    sharpens 0.7s var(--settle) both,
+    softens var(--flight) var(--glide) var(--fly) forwards,
+    clears 0.6s var(--glide) var(--leave) forwards,
+    softens 0.7s var(--glide) var(--close) forwards;
+}
+
+html[data-motion="short"] .deep {
+  animation: falls var(--flight) var(--glide) var(--fly) both;
+}
+
+html[data-motion="full"] .deep {
+  animation:
+    falls var(--flight) var(--glide) var(--fly) both,
+    lifts 0.6s var(--glide) var(--leave) forwards,
+    lies 0.7s var(--glide) var(--close) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .ground i {
+  animation: drifts var(--duration) linear both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .flash {
+  display: block;
+  background: radial-gradient(
+    90% 60% at 50% 46%,
+    color-mix(in srgb, var(--brand-accent), white 78%),
+    var(--brand-accent) 38%,
+    color-mix(in srgb, var(--brand-accent), black 62%)
+  );
+  animation: flashes 0.8s linear both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .logo {
+  transform-origin: 0 0;
+  animation:
+    logo-in 0.45s var(--settle) 0.05s both,
+    logo-centres 0.7s var(--glide) var(--close) forwards;
+}
+
+/* The line under the word is the tag's own body, drawn out. */
+html:is([data-motion="full"], [data-motion="short"]) .tag-body {
+  transform-origin: 0 0;
+  animation:
+    line-draws 0.32s var(--settle) 0.3s both,
+    line-folds var(--flight) var(--glide) var(--fly) both,
+    line-ends 0.7s var(--glide) var(--close) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .word {
+  animation:
+    word-strikes var(--hit) var(--plunge) both,
+    word-rings 0.34s linear var(--hit) forwards,
+    word-lands var(--flight) var(--glide) var(--fly) forwards,
+    word-flies var(--flight) var(--glide) var(--fly) both,
+    goes 0.2s linear calc(var(--close) - 0.15s) forwards;
+}
+
+/* What the strike leaves behind the letters: copies that catch up with them. */
+html:is([data-motion="full"], [data-motion="short"]) .echo {
+  display: block;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  filter: blur(0.5px);
+  animation: echoes 0.9s var(--settle) var(--hit) backwards;
+}
+
+/* The words come up from under their own line. */
+html:is([data-motion="full"], [data-motion="short"]) .title .rs-line-mask {
+  clip-path: inset(-0.35em -1em -0.16em);
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .title .rs-word {
+  --start: calc(var(--read) + var(--word) * var(--step) + var(--late, 0s));
+  animation:
+    word-rises 0.62s var(--settle) var(--start) both,
+    comes 0.12s linear var(--start) both;
+}
+
+.highlight .rs-lines {
+  isolation: isolate;
+}
+
+.highlight .rs-line {
+  --late: 0.3s;
+}
+
+.highlight .rs-line::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--brand-accent);
+}
+
+.highlight .rs-line-text .ink {
+  background: none;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .highlight .rs-line::before {
+  animation: band-opens 0.5s var(--glide) calc(var(--read) + var(--word) * var(--step) + 0.08s) both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .news {
+  animation: news-leaves 0.3s var(--plunge) var(--leave) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .news .account {
+  animation: steps-up 0.5s var(--settle) 2.3s both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .account-end {
+  display: flex;
+  position: absolute;
+  top: calc(var(--end-line) + 44px);
+  inset-inline: 60px;
+  justify-content: center;
+  animation: steps-up 0.5s var(--settle) calc(var(--close) + 0.5s) both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side {
+  animation:
+    comes 0.01s linear 1.6s both,
+    goes 0.3s linear var(--close) forwards;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-light {
+  animation: light-on 0.25s var(--settle) 1.6s both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-body {
+  animation: drawn 0.5s var(--glide) 1.7s both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-lens {
+  animation: light-on 0.35s var(--settle) 2.05s both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .side-text {
+  animation: comes 0.5s linear 2.1s both;
+}
+
+html:is([data-motion="full"], [data-motion="short"]) .black {
+  display: block;
+  background: color-mix(in srgb, var(--night), black 70%);
+  animation: comes 0.37s var(--plunge) calc(var(--close) + 1.75s) both;
+}
+
+@keyframes sharpens {
+  from {
+    --video-blur: 9px;
+  }
+  to {
+    --video-blur: 0px;
+  }
+}
+
+@keyframes softens {
+  to {
+    --video-blur: 6px;
+  }
+}
+
+@keyframes clears {
+  to {
+    --video-blur: 0px;
+  }
+}
+
+@keyframes falls {
+  from {
+    opacity: 0.12;
+  }
+}
+
+@keyframes lifts {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lies {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes drifts {
+  from {
+    transform: translate(3vmax, -5vmax) scale(1.12);
+  }
+  to {
+    transform: translate(-5vmax, 7vmax) scale(0.94);
+  }
+}
+
+@keyframes flashes {
+  0%,
+  24.9% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  35% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.19;
+  }
+  70% {
+    opacity: 0.05;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes logo-in {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+}
+
+@keyframes logo-centres {
+  to {
+    transform: translate(
+        calc(50vw - var(--rect-logo-x) - var(--rect-logo-w) * var(--end) / 2),
+        calc(var(--end-top) - var(--rect-logo-y))
+      )
+      scale(var(--end));
+  }
+}
+
+@keyframes line-draws {
+  from {
+    clip-path: inset(0 calc(100% * var(--ltr)) 0 calc(100% * (1 - var(--ltr))));
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes line-folds {
+  from {
+    transform: translate(
+        calc(50vw - var(--rect-tag-x) - var(--rect-tag-w) * var(--line-long) / 2),
+        calc(var(--line-at) - var(--rect-tag-y))
+      )
+      scale(var(--line-long), var(--line-thin));
+  }
+}
+
+@keyframes line-ends {
+  to {
+    transform: translate(
+        calc(50vw - var(--rect-tag-x) - var(--rect-tag-w) * 1.55),
+        calc(var(--end-line) - var(--rect-tag-y))
+      )
+      scale(3.1, var(--line-thin));
+  }
+}
+
+@keyframes word-strikes {
+  from {
+    opacity: 0.75;
+    scale: calc(var(--big) * 2.4);
+  }
+  to {
+    opacity: 1;
+    scale: var(--big);
+  }
+}
+
+@keyframes word-rings {
+  0% {
+    scale: calc(var(--big) * 1.045);
+  }
+  36% {
+    scale: calc(var(--big) * 0.985);
+  }
+  70% {
+    scale: calc(var(--big) * 1.006);
+  }
+  100% {
+    scale: var(--big);
+  }
+}
+
+@keyframes word-lands {
+  to {
+    scale: 1;
+  }
+}
+
+@keyframes word-flies {
+  from {
+    color: var(--on-photo);
+    translate: calc(50vw - var(--rect-word-x) - var(--rect-word-w) / 2)
+      calc(var(--word-at) - var(--rect-word-y) - var(--rect-word-h) / 2);
+  }
+}
+
+@keyframes echoes {
+  from {
+    opacity: calc(0.42 - 0.1 * var(--n));
+    transform: translate(calc(3px * var(--n)), calc(3.2px * var(--n)));
+  }
+}
+
+@keyframes word-rises {
+  from {
+    top: 1.3em;
+  }
+}
+
+@keyframes comes {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes goes {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes band-opens {
+  from {
+    clip-path: inset(0 calc(100% * var(--ltr)) 0 calc(100% * (1 - var(--ltr))));
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes news-leaves {
+  to {
+    opacity: 0;
+    transform: translateY(-50px);
+  }
+}
+
+@keyframes steps-up {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+}
+
+@keyframes light-on {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes drawn {
+  from {
+    stroke-dashoffset: 1;
+  }
+}

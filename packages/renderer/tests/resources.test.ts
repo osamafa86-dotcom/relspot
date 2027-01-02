@@ -92,6 +92,26 @@ describe("resolveMounted", () => {
 });
 
 describe("attachRouter", () => {
+  it("fails a request at once for a file that is gone, and leaves no page waiting", async () => {
+    const context = await (await testBrowser()).newContext();
+    try {
+      const gone = { prefix: "/media/", resolve: () => ({ file: path.join(tpl, "gone.png") }) };
+      await attachRouter(context, [gone, ...mounts]);
+      const page = await context.newPage();
+      await page.goto(`${ORIGIN}/template/index.html`);
+      const end = page.evaluate(() =>
+        fetch("/media/gone").then(
+          () => "came",
+          () => "failed",
+        ),
+      );
+      const waited = new Promise((done) => setTimeout(done, 5_000, "waits"));
+      expect(await Promise.race([end, waited])).toBe("failed");
+    } finally {
+      await context.close();
+    }
+  });
+
   it("serves the mounts and refuses everything else", async () => {
     const context = await (await testBrowser()).newContext();
     try {

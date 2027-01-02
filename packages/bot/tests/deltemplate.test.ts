@@ -114,7 +114,7 @@ describe("/deltemplate", () => {
     expect(existsSync(folder(t))).toBe(false);
     expect(t.renderer.reloads).toBe(reloads + 1);
     // The templates the bot ships with are all that is left.
-    expect([...ids(t)].sort()).toEqual(["frame", "news", "quote", "speech", "subtitles", "text"]);
+    expect([...ids(t)].sort()).toEqual(["breaking", "frame", "news", "quote", "speech", "subtitles", "text"]);
     expect(now(t, question)).toMatchObject({ text: M.templateDeleted(SAVED_NAME), buttons: [] });
     expect(M.templateDeleted(SAVED_NAME)).toContain(SAVED_NAME);
 

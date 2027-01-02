@@ -45,7 +45,8 @@
   /** True when the named field has a value, or the named slot has media. */
   function present(name) {
     const items = data.media[name];
-    if (items) return items.length > 0;
+    // A blank clip is there to be drawn over: its slot is empty.
+    if (items) return items.some((item) => !item.blank);
     if (data.identityOnly) return false;
     const value = data.fields[name];
     if (value === undefined || value === null || value === false) return false;
@@ -689,8 +690,21 @@
    * out as the text is, in which only that line shows: at rest the page looks as it did. The
    * element keeps its place and hides its own text. A name given to data-lines writes the
    * first line's box on the page, as data-rect does.
+   *
+   * Marked data-words too, each word of a line is a .rs-word with its number in --word, counted
+   * on through the page; a line has the number of its first one. It stays in the run of its
+   * line: a box of its own would put the words of a Latin name in an Arabic line out of order.
    */
   function splitLines() {
+    let words = 0;
+    const inWords = (part) =>
+      part.split(/(\s+)/).map((word) => {
+        if (word.trim() === "") return word;
+        const one = span("rs-word");
+        one.textContent = word;
+        one.style.setProperty("--word", String(words++));
+        return one;
+      });
     const split = [...document.querySelectorAll("[data-lines]")].map((el) => {
       const lines = lineBoxes(el);
       return {
@@ -723,6 +737,7 @@
         own.style.setProperty("--line", String(index));
         own.style.setProperty("--line-w", `${width}px`);
         own.style.setProperty("--line-h", `${line.height}px`);
+        if (el.hasAttribute("data-words")) own.style.setProperty("--word", String(words));
         const mask = span("rs-line-mask");
         const text = span("rs-line-text");
         text.style.cssText = `left:${content.x - line.left}px;top:${content.y - line.top}px;width:${content.width}px`;
@@ -735,8 +750,8 @@
         }
         textNodes(text).forEach((node, i) => {
           node.replaceWith(
-            ...runs[i].map(([part, at]) => {
-              if (at === index) return part;
+            ...runs[i].flatMap(([part, at]) => {
+              if (at === index) return el.hasAttribute("data-words") ? inWords(part) : part;
               const rest = span("rs-line-rest");
               rest.textContent = part;
               return rest;

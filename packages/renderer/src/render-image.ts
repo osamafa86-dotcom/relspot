@@ -180,6 +180,7 @@ export function buildPageData(
         ...(item.kind === "video" && opts.look !== undefined
           ? { look: { url: `/media/${LOOK_ID}`, frames: opts.look.frames } }
           : {}),
+        ...(item.kind === "video" && item.from?.cut.blankSec !== undefined ? { blank: true as const } : {}),
       };
     });
   }

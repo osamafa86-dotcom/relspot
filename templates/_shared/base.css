@@ -193,6 +193,11 @@ html[data-needs~="logo"][dir="rtl"] {
   inset: 0;
 }
 
+/* A word moves by its `top`: it stays in its line's own run, and a run takes no transform. */
+.rs-word {
+  position: relative;
+}
+
 /* The text's other lines, in the copy that draws one of them. */
 .rs-line-rest {
   visibility: hidden;

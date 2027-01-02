@@ -50,7 +50,7 @@ describe("the local renderer", () => {
         .templates()
         .map((t) => t.manifest.id)
         .sort(),
-    ).toEqual(["frame", "news", "quote", "speech", "subtitles", "text"]);
+    ).toEqual(["breaking", "frame", "news", "quote", "speech", "subtitles", "text"]);
     expect(r.templates().every((t) => t.previewFile && existsSync(t.previewFile))).toBe(true);
     expect(r.templates().every((t) => t.builtin)).toBe(true);
     expect(r.imageScale).toBe(2);
@@ -114,7 +114,7 @@ describe("the fake renderer", () => {
         .templates()
         .map((t) => t.manifest.id)
         .sort(),
-    ).toEqual(["frame", "news", "quote", "speech", "subtitles", "text"]);
+    ).toEqual(["breaking", "frame", "news", "quote", "speech", "subtitles", "text"]);
     expect(fake.templates().every((t) => t.previewFile && existsSync(t.previewFile))).toBe(true);
   });
 

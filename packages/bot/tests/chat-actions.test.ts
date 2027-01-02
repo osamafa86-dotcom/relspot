@@ -782,9 +782,9 @@ describe("templates", () => {
       do: "templates",
       jobId: null,
       done: true,
-      result: expect.stringMatching(/6 templates/),
+      result: expect.stringMatching(/7 templates/),
     });
-    expect(t.tg.to(t.editor.id)).toHaveLength(6);
+    expect(t.tg.to(t.editor.id)).toHaveLength(7);
   });
 
   it("is a refusal, not a throw, when Telegram will not take the message", async () => {
@@ -934,7 +934,7 @@ describe("a text-only request and the templates", () => {
     await t.app.engine.fromText(t.editor.id, t.editor.id, "قول مأثور", "quote");
     await t.app.settled();
     expect(await t.app.engine.showTemplates(1)).toBe(true);
-    expect(datas(last(t))).toEqual(["j:1:set:quote", "j:1:set:text", "j:1:back"]);
+    expect(datas(last(t))).toEqual(["j:1:set:breaking", "j:1:set:quote", "j:1:set:text", "j:1:back"]);
     expect(await t.app.engine.chooseTemplate(1, "news", t.editor.id)).toBe(false);
     expect(stateOf(t)).toBe("proposed");
   });

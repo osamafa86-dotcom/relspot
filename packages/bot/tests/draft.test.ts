@@ -60,7 +60,7 @@ describe("templates and subtitles", () => {
   const ids = (subtitled: boolean) => forSubtitles(all, subtitled).map(({ id }) => id);
 
   it("offers the templates for subtitled clips to those alone, and to them no other that shows none", () => {
-    expect(ids(false).sort()).toEqual(["frame", "news", "quote", "text"]);
+    expect(ids(false).sort()).toEqual(["breaking", "frame", "news", "quote", "text"]);
     expect(ids(true).sort()).toEqual(["news", "speech", "subtitles"]);
   });
 
@@ -70,6 +70,46 @@ describe("templates and subtitles", () => {
     expect(misfit(of("speech"), ["video"], true)).toBeUndefined();
     expect(misfit(of("frame"), ["video"], true)).toBe("no_subtitles");
     expect(misfit(of("speech"), ["image"], true)).toBe("no_place_for_picture");
+  });
+});
+
+describe("a template that moves by itself", () => {
+  const breaking = catalogOf(repositoryTemplates().map(({ manifest }) => manifest));
+  const news: Partial<Draft> = {
+    templateId: "breaking",
+    fields: [
+      { key: "headline", value: "افتتاح الخط الجديد" },
+      { key: "highlight", value: "وسط المدينة" },
+    ],
+  };
+
+  it("makes a video of text alone: a clip of nothing under the design's own ground", () => {
+    const spec = built(news, [], breaking);
+    expect(spec.cuts).toEqual([{ id: "alone-p1", fps: { num: 30, den: 1 }, scenes: [], blankSec: 7.5 }]);
+    expect(spec.pieces[0]?.media).toEqual({ main: [{ mediaId: "alone-p1" }] });
+  });
+
+  it("holds a picture under the design, at the point it was placed by", () => {
+    const placed = { mediaId: "m1", slot: "main", fit: "cover", focusX: 0.3, focusY: 0.2 } as const;
+    const spec = built({ ...news, placements: [placed] }, media, breaking);
+    expect(spec.cuts?.[0]?.scenes).toEqual([
+      { id: "s1", mediaId: "m1", inSec: 0, outSec: 7.5, focus: [{ at: 0, x: 0.3, y: 0.2 }] },
+    ]);
+    const whole = built({ ...news, placements: [{ ...placed, fit: "contain-blur" }] }, media, breaking);
+    expect(whole.cuts?.[0]?.scenes[0]).toMatchObject({ whole: true });
+    expect(spec.pieces[0]?.media).toEqual({ main: [{ mediaId: "alone-p1" }] });
+  });
+
+  it("gives a longer text the time it takes to read", () => {
+    const fields = [{ key: "headline", value: "خبر ".repeat(30).trim() }];
+    expect(built({ ...news, fields }, [], breaking).cuts?.[0]?.blankSec).toBeCloseTo(7.5 + 19 / 15, 6);
+  });
+
+  it("leaves a clip as it came, and the later pictures of an album pictures", () => {
+    expect(built(news, [clip], breaking).cuts).toBeUndefined();
+    const spec = built(news, album, breaking);
+    expect(spec.cuts?.map(({ id }) => id)).toEqual(["alone-p1"]);
+    expect(spec.pieces.slice(1).map((piece) => piece.media.main?.[0]?.mediaId)).toEqual(["m2", "m3"]);
   });
 });
 

@@ -141,8 +141,11 @@ export async function attachRouter(context: BrowserContext, mounts: Mount[]): Pr
   };
 
   await context.route("**/*", (route) =>
-    // A page that closes mid-request makes the answer fail; there is nobody left to tell.
-    handle(route).catch(() => {}),
+    // A file that is gone by now fails its request: unanswered, the page would wait for it until
+    // its time is up. Of a page that closes mid-request there is nobody left to tell.
+    handle(route)
+      .catch(() => route.abort("failed"))
+      .catch(() => {}),
   );
   await context.routeWebSocket(/.*/, (socket) => {
     report.blocked.push(socket.url());

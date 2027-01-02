@@ -399,6 +399,10 @@ function describeTemplate(manifest: TemplateManifest): unknown {
     name: manifest.name,
     description: manifest.description,
     takes: manifest.kinds,
+    // Else a picture comes of pictures, and a video of clips.
+    ...(manifest.motion?.aloneSec === undefined
+      ? {}
+      : { gives: "a video always, of a picture or of text alone too" }),
     sizes: manifest.sizes,
     fields: manifest.fields.map((def) => ({
       key: def.key,

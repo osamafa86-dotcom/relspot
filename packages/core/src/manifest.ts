@@ -117,6 +117,7 @@ const manifestSchema = z.strictObject({
       outSec: z.number().min(0),
       fullSec: z.number().min(0).optional(),
       tailSec: z.number().min(0).optional(),
+      aloneSec: z.number().positive().max(60).optional(),
     })
     .optional(),
   sceneTexts: z
@@ -189,6 +190,15 @@ export function parseManifest(json: unknown): TemplateManifest {
   });
   if (m.motion?.fullSec !== undefined && m.motion.fullSec < m.motion.inSec + m.motion.outSec) {
     issues.push("motion.fullSec: shorter than inSec and outSec together");
+  }
+  if (m.motion?.aloneSec !== undefined) {
+    const { aloneSec, inSec, outSec, tailSec = 0 } = m.motion;
+    if (aloneSec < inSec + outSec || aloneSec <= tailSec) {
+      issues.push("motion.aloneSec: shorter than inSec and outSec together, or than tailSec");
+    }
+    if (!m.media.some((slot) => takes(slot, "video"))) {
+      issues.push("motion.aloneSec: no slot of the template takes a clip");
+    }
   }
   if (m.subtitles !== undefined && !m.media.some((slot) => takes(slot, "video"))) {
     issues.push("subtitles: no slot of the template takes a clip");

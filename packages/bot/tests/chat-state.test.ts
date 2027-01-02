@@ -285,6 +285,7 @@ describe("the rest of the state", () => {
     expect(state(t).voice).toBe(false);
     expect(seen.waitingFor).toBeUndefined();
     expect(seen.templates.map((template) => [template.id, template.needsPicture, template.team])).toEqual([
+      ["breaking", false, false],
       ["frame", true, false],
       ["news", true, false],
       ["quote", false, false],
@@ -296,11 +297,11 @@ describe("the rest of the state", () => {
     expect(
       seen.templates.filter((template) => !template.takesPicture).map((template) => template.id),
     ).toEqual(["text"]);
-    expect(seen.templates[1]).toMatchObject({
+    expect(seen.templates[2]).toMatchObject({
       name: "خبر",
       takes: ["image", "video"],
       sizes: ["9:16", "4:5", "1:1", "16:9"],
     });
-    expect(seen.templates[1]?.description.length).toBeGreaterThan(10);
+    expect(seen.templates[2]?.description.length).toBeGreaterThan(10);
   });
 });

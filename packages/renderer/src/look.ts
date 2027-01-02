@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { cutSec, sceneFrames, sceneStarts } from "@relspot/core";
@@ -45,7 +46,11 @@ function momentSize(video: PreparedVideo): { width: number; height: number } {
   return { width: size(video.width), height: size(video.height) };
 }
 
-/** Puts one frame of each input side by side. The nearest key frame will do: a moment is no exact instant. */
+/**
+ * Puts one frame of each input side by side. The nearest key frame will do: a moment is no
+ * exact instant. Of a clip whose only key frame is its first, FFmpeg gives no picture that way
+ * and calls it done: such a clip, never a long one, is read frame by frame.
+ */
 async function sideBySide(
   shots: readonly { video: PreparedVideo; atSec: number }[],
   size: { width: number; height: number },
@@ -53,10 +58,11 @@ async function sideBySide(
   file: string,
   run: Run,
 ): Promise<Look> {
-  const inputs = shots.flatMap(({ video, atSec }) => [
-    ...["-skip_frame", "nokey", "-noaccurate_seek", "-ss", atSec.toFixed(3)],
-    ...[...VIDEO_INPUT, "-i", video.file],
-  ]);
+  const inputs = (near: string[]): string[] =>
+    shots.flatMap(({ video, atSec }) => [
+      ...[...near, "-ss", atSec.toFixed(3)],
+      ...[...VIDEO_INPUT, "-i", video.file],
+    ]);
   const graph = shots.map(({ video }, i) =>
     [
       `[${i}:v:0]${video.hdr ? `${toneMapped(video, size).join(",")},` : ""}scale=${size.width}:${size.height}:flags=area`,
@@ -65,13 +71,18 @@ async function sideBySide(
   );
   const all = shots.map((_, i) => `[s${i}]`).join("");
   graph.push(shots.length === 1 ? `${all}null[out]` : `${all}hstack=inputs=${shots.length}[out]`);
-  await runFfmpeg(
-    [
-      ...["-v", "error", ...inputs, "-filter_complex", graph.join(";"), "-map", "[out]"],
-      ...["-frames:v", "1", "-f", "image2", "-y", file],
-    ],
-    { mediaId: id, ...run },
-  );
+  await rm(file, { force: true });
+  for (const near of [["-skip_frame", "nokey", "-noaccurate_seek"], []]) {
+    await runFfmpeg(
+      [
+        ...["-v", "error", ...inputs(near), "-filter_complex", graph.join(";"), "-map", "[out]"],
+        ...["-frames:v", "1", "-f", "image2", "-y", file],
+      ],
+      { mediaId: id, ...run },
+    );
+    if (existsSync(file)) break;
+  }
+  if (!existsSync(file)) throw new Error("no moment of the clip could be read");
   return { file, frames: shots.length };
 }
 
@@ -117,6 +128,8 @@ async function lookAtCut(video: PreparedVideo, file: string, run: Run): Promise<
 export async function lookAt(video: PreparedVideo, file: string, run: Run): Promise<Look | undefined> {
   await mkdir(path.dirname(file), { recursive: true });
   try {
+    // Of a blank there is nothing to see: the ground is the template's own.
+    if (video.from?.cut.blankSec !== undefined) return undefined;
     if (video.from !== undefined) return await lookAtCut(video, file, run);
     const shots = MOMENTS.map((share) => ({ video, atSec: video.durationSec * share }));
     return await sideBySide(shots, momentSize(video), video.id, file, run);

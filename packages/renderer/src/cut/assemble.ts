@@ -103,6 +103,10 @@ async function sceneWorks(cut: Cut, sources: ReadonlyMap<string, CutSource>, fra
   });
 }
 
+/** The filter that makes frames of nothing. */
+const nothing = (frame: Frame, fps: Cut["fps"]): string =>
+  `color=c=black:s=${frame.width}x${frame.height}:r=${fps.num}/${fps.den},format=yuv444p`;
+
 interface Run {
   timeoutMs: number;
   signal?: AbortSignal;
@@ -157,6 +161,29 @@ async function makeScene(
     await rm(partial, { force: true });
     await rm(shaken, { force: true });
   }
+}
+
+/** Makes the one file of a blank cut, where it does not lie there yet, and gives its name. */
+async function blankOf(folder: string, cut: Cut, frame: Frame, run: Run): Promise<string> {
+  const frames = cutFrames(cut);
+  const name = `${frame.width}x${frame.height}/blank-${hashOf([cut.fps, frames])}.mp4`;
+  const file = path.join(folder, name);
+  if (existsSync(file)) return name;
+  const partial = `${file}.partial`;
+  const pixels = frame.width % 2 || frame.height % 2 ? "yuv444p" : "yuv420p";
+  try {
+    await runFfmpeg(
+      [
+        ...["-v", "error", "-f", "lavfi", "-i", nothing(frame, cut.fps), "-frames:v", String(frames)],
+        ...[...QUALITY, "-pix_fmt", pixels, ...BT709, "-f", "mp4", "-y", partial],
+      ],
+      { mediaId: cut.id, ...run },
+    );
+    await rename(partial, file);
+  } finally {
+    await rm(partial, { force: true });
+  }
+  return name;
 }
 
 /**
@@ -241,7 +268,8 @@ export async function assembleCut(
     if (settled.some((one) => one.status === "rejected")) throw first;
     const sound = await mixing;
 
-    const names = works.map((work) => work.name);
+    const names =
+      cut.blankSec === undefined ? works.map((work) => work.name) : [await blankOf(folder, cut, frame, run)];
     const joined = `${frame.width}x${frame.height}/cut-${hashOf([names, sound ?? null])}.mov`;
     const file = path.join(folder, joined);
     if (!existsSync(file)) await join(folder, names, sound, file, cut, run);
@@ -297,11 +325,12 @@ async function join(
 ): Promise<void> {
   const list = `${file}.partial.ffconcat`;
   const partial = `${file}.partial`;
-  const seconds = (scene: Scene): string =>
-    ((sceneFrames(scene, cut.fps) * cut.fps.den) / cut.fps.num).toFixed(6);
+  const lengths =
+    cut.blankSec === undefined ? cut.scenes.map((scene) => sceneFrames(scene, cut.fps)) : [cutFrames(cut)];
+  const seconds = (frames: number): string => ((frames * cut.fps.den) / cut.fps.num).toFixed(6);
   try {
     const lines = names.map(
-      (name, i) => `file ${path.basename(name)}\nduration ${seconds(cut.scenes[i] as Scene)}\n`,
+      (name, i) => `file ${path.basename(name)}\nduration ${seconds(lengths[i] as number)}\n`,
     );
     await writeFile(list, `ffconcat version 1.0\n${lines.join("")}`);
     await runFfmpeg(
@@ -345,6 +374,21 @@ export async function cutPicture(
   opts: Frame & { atSec: number; file: string } & Run,
 ): Promise<PreparedVideo> {
   const frame = { width: opts.width, height: opts.height };
+  const sink = [
+    ...["-an", "-frames:v", "1", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"],
+    ...["-pix_fmt", "yuv444p", ...BT709, "-f", "mov", "-y", opts.file],
+  ];
+  const run = { timeoutMs: opts.timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) };
+  const shown: PreparedVideo = {
+    ...{ id: cut.id, kind: "video", file: opts.file, ...frame, durationSec: cut.fps.den / cut.fps.num },
+    ...{ fps: cut.fps, hasAudio: false, hdr: false, matrix: "bt709" },
+  };
+  await mkdir(path.dirname(opts.file), { recursive: true });
+  if (cut.blankSec !== undefined) {
+    const input = ["-v", "error", "-f", "lavfi", "-i", nothing(frame, cut.fps)];
+    await runFfmpeg([...input, ...sink], { mediaId: cut.id, ...run });
+    return shown;
+  }
   const last = cutFrames(cut) - 1;
   let left = Math.max(0, Math.min(last, Math.round((opts.atSec * cut.fps.num) / cut.fps.den)));
   const scene = cut.scenes.find((one) => {
@@ -356,17 +400,12 @@ export async function cutPicture(
   const source = pictureOf(scene, sources);
   const whole = sceneFrames(scene, cut.fps);
   const one = reading({ scene, source, whole, from: left, frames: 1 }, frame, cut.fps);
-  await mkdir(path.dirname(opts.file), { recursive: true });
   await runFfmpeg(
     [
       ...["-v", "error", ...one.args, "-filter_complex", one.graph(0, "[v]").join(";"), "-map", "[v]"],
-      ...["-an", "-frames:v", "1", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"],
-      ...["-pix_fmt", "yuv444p", ...BT709, "-f", "mov", "-y", opts.file],
+      ...sink,
     ],
-    { mediaId: scene.mediaId, timeoutMs: opts.timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) },
+    { mediaId: scene.mediaId, ...run },
   );
-  return {
-    ...{ id: cut.id, kind: "video", file: opts.file, ...frame, durationSec: cut.fps.den / cut.fps.num },
-    ...{ fps: cut.fps, hasAudio: false, hdr: false, matrix: "bt709" },
-  };
+  return shown;
 }

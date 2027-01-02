@@ -296,6 +296,20 @@ describe("the look a page is given of a clip", () => {
     expect(await tones(look)).toBe("BWB");
   });
 
+  it("is there for a short clip whose only key frame is its first", async () => {
+    const file = path.join(dir, "one-key.mp4");
+    await runFfmpeg(
+      [
+        ...["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=3"],
+        ...["-c:v", "libx264", "-g", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-y", file],
+      ],
+      { mediaId: "test", timeoutMs: 60_000 },
+    );
+    const clip = { ...night, file, width: 320, height: 240, durationSec: 3 };
+    const look = await lookAt(clip, path.join(dir, "one-key.png"), run);
+    expect((await sharp(look?.file).metadata()).width).toBeGreaterThan(200);
+  });
+
   it("is none for a clip that cannot be read: the render says what is wrong with it", async () => {
     expect(
       await lookAt({ ...night, file: path.join(dir, "gone.mp4") }, path.join(dir, "no.png"), run),

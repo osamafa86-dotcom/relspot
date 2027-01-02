@@ -1,4 +1,7 @@
 import {
+  aloneCut,
+  type Cut,
+  countGraphemes,
   cutMedia,
   type FieldDef,
   type FieldValue,
@@ -9,6 +12,7 @@ import {
   type Piece,
   type PieceIssue,
   parseJobSpec,
+  playsAloneSec,
   type SizeId,
   type SubtitleLook,
   splitPhrase,
@@ -146,6 +150,37 @@ export function misfit(
 }
 
 /**
+ * Pieces of a template that moves by itself become videos without a clip: the picture is held
+ * under the design, or nothing is. A slide that carries the brand only stays a picture.
+ */
+function playAlone(
+  pieces: Piece[],
+  manifest: TemplateManifest,
+  media: readonly MediaItem[],
+): { pieces: Piece[]; cuts: Cut[] } {
+  const slot = manifest.media.find((s) => takes(s, "video"));
+  const cuts: Cut[] = [];
+  if (manifest.motion?.aloneSec === undefined || slot === undefined) return { pieces, cuts };
+  const moving = pieces.map((piece): Piece => {
+    const placed = Object.values(piece.media).flat();
+    const pictures = placed.every(({ mediaId }) => media.find(({ id }) => id === mediaId)?.kind === "image");
+    if (piece.identityOnly === true || placed.length > 1 || !pictures) return piece;
+    const words = Object.values(piece.fields).filter((value) => typeof value === "string");
+    const sec = playsAloneSec(manifest.motion, countGraphemes(words.join(" ")));
+    if (sec === undefined) return piece;
+    const [picture] = placed;
+    const cut = aloneCut(
+      `alone-${piece.id}`,
+      sec - (manifest.motion?.tailSec ?? 0),
+      picture && { ...picture, whole: (picture.fit ?? slot.defaultFit) !== "cover" },
+    );
+    cuts.push(cut);
+    return { ...piece, media: { [slot.slot]: [{ mediaId: cut.id }] } };
+  });
+  return { pieces: moving, cuts };
+}
+
+/**
  * Checks a draft against the template it chose and the pictures of the job, and turns it
  * into a job description. One piece per picture, in the order sent, all in the same template:
  * the first carries the draft's text, a later one its own text when the draft has some for
@@ -278,11 +313,13 @@ export function buildJobSpec(
   if (problems.length > 0) return { ok: false, problems };
 
   const used = cut === undefined ? undefined : new Set(cutMedia(cut));
+  const alone = playAlone(pieces, manifest, media);
+  const made = [...cuts, ...alone.cuts];
   const spec: JobSpec = {
     version: 1,
     media: used === undefined ? media : media.filter((item) => used.has(item.id)),
-    pieces,
-    ...(cut === undefined ? {} : { cuts }),
+    pieces: alone.pieces,
+    ...(made.length === 0 ? {} : { cuts: made }),
   };
   try {
     parseJobSpec(spec);

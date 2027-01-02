@@ -277,7 +277,7 @@ describe("a saved template", () => {
       .to(t.editor.id)
       .slice(before)
       .map((message) => message.caption);
-    expect(captions).toHaveLength(7);
+    expect(captions).toHaveLength(8);
     expect(captions.at(-1)).toMatch(/^«بطاقة داكنة» — /);
     expect(captions.at(-1)).toContain(M.teamTemplate);
     expect(M.teamTemplate).toBe("قالب الفريق");

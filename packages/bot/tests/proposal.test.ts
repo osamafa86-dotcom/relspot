@@ -116,6 +116,7 @@ describe("a request", () => {
       },
     ]);
     expect(t.claude.inputs("understand")[0]?.templates.map((m) => m.id)).toEqual([
+      "breaking",
       "frame",
       "news",
       "quote",
@@ -546,8 +547,9 @@ describe("[قالب آخر]", () => {
     // Two to a row, and the way back on a row of its own. The request has a picture, and the
     // template for text alone has no place for one: it is not offered.
     expect(t.renderer.templates().map((info) => info.manifest.id)).toContain("text");
-    expect(menu.buttons.map((row) => row.length)).toEqual([2, 1, 1]);
+    expect(menu.buttons.map((row) => row.length)).toEqual([2, 2, 1]);
     expect(menu.buttons.flat()).toEqual([
+      { label: "عاجل", data: "j:1:set:breaking" },
       { label: "إطار", data: "j:1:set:frame" },
       { label: "خبر", data: "j:1:set:news" },
       { label: "اقتباس", data: "j:1:set:quote" },
@@ -579,7 +581,7 @@ describe("[قالب آخر]", () => {
       last(t)
         .buttons.flat()
         .map((button) => button.data),
-    ).toEqual(["j:1:set:frame", "j:1:set:news", "j:1:back"]);
+    ).toEqual(["j:1:set:breaking", "j:1:set:frame", "j:1:set:news", "j:1:back"]);
     expect(await t.app.engine.chooseTemplate(1, "quote", t.editor.id)).toBe(false);
     expect(t.store.getJob(1)?.state).toBe("proposed");
   });

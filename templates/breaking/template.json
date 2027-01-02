@@ -1,0 +1,60 @@
+{
+  "id": "breaking",
+  "name": "عاجل",
+  "description": "ريلز خبر عاجل: كلمة «عاجل» تضرب الشاشة ثم تستقر صغيرة تحت الشعار، ويظهر الخبر كلمة كلمة وأهم عبارة فيه على شريط بلون الهوية، وينتهي بالشعار. يخرج فيديو قصيرًا دائمًا، من مقطع أو صورة أو نص وحده. اختره متى كان الخبر عاجلًا أو كتب المحرر «عاجل»، إلا إن طلب صورة ثابتة.",
+  "version": 1,
+  "kinds": ["video", "image"],
+  "sizes": ["9:16", "4:5", "1:1", "16:9"],
+  "fields": [
+    {
+      "key": "headline",
+      "label": "الخبر",
+      "type": "text",
+      "required": true,
+      "maxChars": 120,
+      "hint": "الخبر العاجل جملةً كاملة بكلمات المحرر وترتيبها، حتى تبدأ العبارة المميّزة. لا تكتب كلمة «عاجل»: التصميم يكتبها. لا تختصره ما دام يتسع."
+    },
+    {
+      "key": "highlight",
+      "label": "العبارة المميّزة",
+      "type": "text",
+      "required": false,
+      "maxChars": 50,
+      "splitFrom": "headline",
+      "hint": "آخر الخبر وأهم ما فيه، من ثلاث كلمات إلى ست، يُقرأ بعد الخبر مباشرة كأنه تتمته ولا يكرره. يظهر على الشريط الملوّن: اكتبه دائمًا، إلا إن طلب المحرر حذفه."
+    },
+    {
+      "key": "account",
+      "label": "اسم الحساب",
+      "type": "text",
+      "required": false,
+      "maxChars": 30,
+      "hint": "اسم حساب الصفحة على فيسبوك وإكس وإنستغرام كما في قواعد المنصة أو في كلام المحرر، بلا @. لا تخمّنه: إن لم يُذكر فاتركه."
+    },
+    {
+      "key": "source",
+      "label": "المصدر",
+      "type": "text",
+      "required": false,
+      "maxChars": 40,
+      "hint": "مصدر الصورة أو المقطع أو الخبر إن ذكره المحرر. يُكتب صغيرًا على جانب الفيديو."
+    }
+  ],
+  "media": [
+    {
+      "slot": "main",
+      "accepts": ["image", "video"],
+      "min": 0,
+      "max": 1,
+      "fits": ["cover", "contain-blur"],
+      "defaultFit": "cover"
+    }
+  ],
+  "motion": { "inSec": 4.6, "outSec": 5, "fullSec": 17, "tailSec": 2.1, "aloneSec": 9.6 },
+  "example": {
+    "fields": {
+      "headline": "Belediye duyurdu: Merkezi sahile bağlayan yeni tramvay hattı",
+      "highlight": "bu sabah hizmete girdi"
+    }
+  }
+}

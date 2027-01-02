@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ManifestError, motionForm, parseManifest, playedSec } from "../src/index.ts";
+import { ManifestError, motionForm, parseManifest, playedSec, playsAloneSec } from "../src/index.ts";
 
 const news = { inSec: 2.3, outSec: 3.9, fullSec: 12 };
 
@@ -65,6 +65,29 @@ it("runs past the clip's end by the tail, so that the end covers nothing of the 
 it("gives a very short clip the time the entrance and the end need", () => {
   expect(playedSec(closing, 1)).toBe(8);
   expect(playedSec(closing, 4.4)).toBe(8);
+});
+
+const alone = { ...closing, aloneSec: 9 };
+
+it("plays by itself as long as it says, and longer for a text that takes longer to read", () => {
+  expect(playsAloneSec(alone, 0)).toBe(9);
+  expect(playsAloneSec(alone, 100)).toBe(9);
+  expect(playsAloneSec(alone, 145)).toBeCloseTo(12, 9);
+  expect(playsAloneSec(closing, 40)).toBeUndefined();
+  expect(playsAloneSec(undefined, 40)).toBeUndefined();
+});
+
+it("takes a template that plays by itself only when it has the time and a place for a clip", () => {
+  const slot = { slot: "main", accepts: ["image", "video"], min: 0, max: 1 };
+  const fits = { fits: ["cover"], defaultFit: "cover" };
+  const moving = (motion: unknown, accepts = slot.accepts): unknown => ({
+    ...(manifest(motion) as object),
+    kinds: accepts,
+    media: [{ ...slot, ...fits, accepts }],
+  });
+  expect(parseManifest(moving(alone)).motion).toEqual(alone);
+  expect(() => parseManifest(moving({ ...alone, aloneSec: 7 }))).toThrow(/aloneSec/);
+  expect(() => parseManifest(moving(alone, ["image"]))).toThrow(/aloneSec/);
 });
 
 it("is as long as the clip for a template without a tail", () => {
