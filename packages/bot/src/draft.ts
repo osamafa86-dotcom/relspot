@@ -21,6 +21,7 @@ import {
   validatePiece,
 } from "@relspot/core";
 import type { Draft, FieldEntry } from "./claude/schemas.ts";
+import { SIGNATURE_ID, type Signature, signatureMedia } from "./signature.ts";
 import { cuesOf, inLook } from "./translation/cues.ts";
 
 /** A draft that passed every check, as a job the renderer takes; or what is wrong with it. */
@@ -157,27 +158,36 @@ function playAlone(
   pieces: Piece[],
   manifest: TemplateManifest,
   media: readonly MediaItem[],
-): { pieces: Piece[]; cuts: Cut[] } {
+  ground: Signature["ground"],
+): { pieces: Piece[]; cuts: Cut[]; grounded: boolean } {
   const slot = manifest.media.find((s) => takes(s, "video"));
   const cuts: Cut[] = [];
-  if (manifest.motion?.aloneSec === undefined || slot === undefined) return { pieces, cuts };
+  let grounded = false;
+  if (manifest.motion?.aloneSec === undefined || slot === undefined) return { pieces, cuts, grounded };
+  // What is read takes time. An account or a source is not read: it is looked at.
+  const main = manifest.fields.find((def) => def.type === "text" && def.required);
+  const read = manifest.fields.filter(
+    (def) => def === main || (def.type === "text" && def.splitFrom === main?.key),
+  );
   const moving = pieces.map((piece): Piece => {
     const placed = Object.values(piece.media).flat();
     const pictures = placed.every(({ mediaId }) => media.find(({ id }) => id === mediaId)?.kind === "image");
     if (piece.identityOnly === true || placed.length > 1 || !pictures) return piece;
-    const words = Object.values(piece.fields).filter((value) => typeof value === "string");
+    const words = read.map(({ key }) => piece.fields[key]).filter((value) => typeof value === "string");
     const sec = playsAloneSec(manifest.motion, countGraphemes(words.join(" ")));
     if (sec === undefined) return piece;
     const [picture] = placed;
-    const cut = aloneCut(
-      `alone-${piece.id}`,
-      sec - (manifest.motion?.tailSec ?? 0),
-      picture && { ...picture, whole: (picture.fit ?? slot.defaultFit) !== "cover" },
-    );
+    const held =
+      picture === undefined
+        ? ground && { mediaId: SIGNATURE_ID.ground, clipSec: ground.seconds }
+        : { ...picture, whole: (picture.fit ?? slot.defaultFit) !== "cover" };
+    grounded ||= picture === undefined && ground !== undefined;
+    const length = manifest.film === undefined ? sec - (manifest.motion?.tailSec ?? 0) : sec;
+    const cut = aloneCut(`alone-${piece.id}`, length, held, manifest.film);
     cuts.push(cut);
     return { ...piece, media: { [slot.slot]: [{ mediaId: cut.id }] } };
   });
-  return { pieces: moving, cuts };
+  return { pieces: moving, cuts, grounded };
 }
 
 /**
@@ -193,9 +203,15 @@ export function buildJobSpec(
   catalog: Map<string, TemplateManifest>,
   /**
    * `language`: what the text is written in, where that is not what the draft says. `look`: how
-   * the lines under its clips are drawn; without it they are not.
+   * the lines under its clips are drawn; without it they are not. `signature`: what the team
+   * keeps for a template, and goes with everything made in it.
    */
-  defaults: { sizes: SizeId[]; language?: string | null; look?: SubtitleLook },
+  defaults: {
+    sizes: SizeId[];
+    language?: string | null;
+    look?: SubtitleLook;
+    signature?: (templateId: string) => Signature;
+  },
 ): Built {
   if (draft.outcome !== "proposal") {
     return {
@@ -313,12 +329,26 @@ export function buildJobSpec(
   if (problems.length > 0) return { ok: false, problems };
 
   const used = cut === undefined ? undefined : new Set(cutMedia(cut));
-  const alone = playAlone(pieces, manifest, media);
+  const { sound, ground }: Signature = defaults.signature?.(manifest.id) ?? {};
+  const alone = playAlone(pieces, manifest, media, ground);
   const made = [...cuts, ...alone.cuts];
+  const clips = new Set([...made, ...media.filter(({ kind }) => kind === "video")].map(({ id }) => id));
+  const moves = (piece: Piece): boolean =>
+    Object.values(piece.media).some((placed) => placed.some(({ mediaId }) => clips.has(mediaId)));
+  const heard = sound !== undefined && manifest.sound !== undefined;
+  const voiced = alone.pieces.map((piece) =>
+    heard && piece.identityOnly !== true && moves(piece)
+      ? { ...piece, sound: { mediaId: SIGNATURE_ID.sound } }
+      : piece,
+  );
   const spec: JobSpec = {
     version: 1,
-    media: used === undefined ? media : media.filter((item) => used.has(item.id)),
-    pieces: alone.pieces,
+    media: [
+      ...(used === undefined ? media : media.filter((item) => used.has(item.id))),
+      ...(voiced.some((piece) => piece.sound !== undefined) && sound ? [signatureMedia("sound", sound)] : []),
+      ...(alone.grounded && ground ? [signatureMedia("ground", ground)] : []),
+    ],
+    pieces: voiced,
     ...(made.length === 0 ? {} : { cuts: made }),
   };
   try {

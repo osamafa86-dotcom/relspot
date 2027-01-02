@@ -1,10 +1,13 @@
 import { rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { SoundRules } from "@relspot/core";
 import sharp from "sharp";
-import { frameFile, type OverlayFrames } from "./capture.ts";
+import { FILM_PATTERN, frameFile, type OverlayFrames } from "./capture.ts";
 import { runFfmpeg } from "./ffmpeg.ts";
-import { MediaError, type PreparedVideo } from "./media.ts";
+import { GRAIN_FRAMES, writeGrain } from "./grain.ts";
+import { MediaError, type PreparedSound, type PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
+import { clipUnder, writeSound } from "./sound.ts";
 import { type FramePlan, frameTime } from "./timeline.ts";
 import { TONEMAP, VIDEO_INPUT } from "./video-probe.ts";
 
@@ -155,10 +158,11 @@ export function filterGraph(input: {
    * two instants.
    */
   blur?: { sigma: number; track?: { file: string; fromSec: number; toSec: number } };
-  /** What is done to the sound. Left out, the output has none. */
-  audio?: string;
-  /** "video": frames for the encoder. "still": one picture in RGB. */
-  as: "video" | "still";
+  /**
+   * "video": frames for the encoder. "still": one picture in RGB. "frames": the footage alone as
+   * it fills its slot, for a page that draws a film; there is no design then.
+   */
+  as: "video" | "still" | "frames";
 }): string {
   const { video, slot } = input;
   const parts: string[] = [];
@@ -225,6 +229,14 @@ export function filterGraph(input: {
     picture = "[blurred]";
   }
 
+  if (input.as === "frames") {
+    // JPEG keeps its colours in BT.601, over the whole range.
+    parts.push(
+      `${picture}scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=${SCALER},format=yuvj444p[v]`,
+    );
+    return `sws_flags=${SCALER};${parts.join(";")}`;
+  }
+
   const wholePage =
     slot.x === 0 && slot.y === 0 && slot.width === input.width && slot.height === input.height;
   if (!wholePage) {
@@ -246,8 +258,28 @@ export function filterGraph(input: {
     "[1:v]scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuva444p[design]",
     `${picture}[design]overlay=format=yuv444:eof_action=repeat,${last}[v]`,
   );
-  if (input.audio) parts.push(`[0:a:0]${input.audio}[a]`);
   return `sws_flags=${SCALER};${parts.join(";")}`;
+}
+
+/**
+ * The graph of a film, whose frames are whole: to the video's colours, with the grain over
+ * them where there is any. Input 1 is the film, input 2 the grain. Pure.
+ */
+export function filmGraph(size: Sized, grain: boolean): string {
+  const odd = size.width % 2 || size.height % 2;
+  const frames = [
+    `scale=in_color_matrix=bt601:in_range=pc:out_color_matrix=bt709:out_range=tv:flags=${SCALER}`,
+    "format=yuv420p",
+    "setsar=1",
+    ...(odd ? [`crop=${even(size.width)}:${even(size.height)}:0:0`] : []),
+  ].join(",");
+  if (!grain) return `[1:v]${frames}[v]`;
+  // Grain is light and no colour; what it would take under black or over white stays there.
+  return [
+    `[1:v]${frames}[film]`,
+    `[2:v]crop=${even(size.width)}:${even(size.height)}:0:0,format=gray,scale=in_range=pc:out_range=pc,format=yuv420p,setsar=1[grain]`,
+    "[film][grain]blend=c0_mode=grainmerge:c1_mode=normal:c2_mode=normal:shortest=1,lutyuv=y='clip(val,16,235)'[v]",
+  ].join(";");
 }
 
 /** Ends the sound with the footage, and is silent from there to the design's end. */
@@ -258,6 +290,9 @@ function fadeOut(clipSec: number, playedSec: number): string[] {
     `apad=whole_dur=${playedSec.toFixed(4)}`,
   ];
 }
+
+/** The loudest a moment of it may be, in decibels. */
+const PEAK_DB = -1.5;
 
 /**
  * Measures the clip's loudness and gives the filter that brings it to `target` LUFS in one
@@ -281,7 +316,7 @@ async function loudnessFilter(
       "-sn",
       "-dn",
       "-af",
-      `loudnorm=I=${target}:TP=-1.5:LRA=11:print_format=json`,
+      `loudnorm=I=${target}:TP=${PEAK_DB}:LRA=11:print_format=json`,
       "-f",
       "null",
       "-",
@@ -302,12 +337,16 @@ async function loudnessFilter(
   const threshold = Number(measured.input_thresh);
   const offset = Number(measured.target_offset);
   if (![loud, peak, range, threshold].every(Number.isFinite)) return undefined;
-  const goal = Math.max(-70, Math.min(target, loud + MOST_GAIN_DB));
+  // Of a clip under three seconds the filter loses nearly everything when it does not work in
+  // one even step, which it does only where the loudest moment stays under its ceiling.
+  const room = video.durationSec < 3.2 ? PEAK_DB - peak : Number.POSITIVE_INFINITY;
+  const goal = Math.max(-70, Math.min(target, loud + MOST_GAIN_DB, loud + room - 0.02));
   // A target range under the measured one would make the filter ride the level instead.
   const wide = Math.min(50, Math.max(11, Math.ceil(range)));
   return [
-    `loudnorm=I=${goal.toFixed(2)}:TP=-1.5:LRA=${wide}`,
-    `measured_I=${loud}:measured_TP=${peak}:measured_LRA=${range}:measured_thresh=${threshold}`,
+    `loudnorm=I=${goal.toFixed(2)}:TP=${PEAK_DB}:LRA=${wide}`,
+    // A range of exactly nothing, which a short or an even sound has, is read as "not measured".
+    `measured_I=${loud}:measured_TP=${peak}:measured_LRA=${Math.max(0.01, range)}:measured_thresh=${threshold}`,
     `offset=${goal === target && Number.isFinite(offset) ? offset : 0}:linear=true`,
   ].join(":");
 }
@@ -420,6 +459,8 @@ export async function composeVideo(input: {
   frames: OverlayFrames;
   out: string;
   settings: EncodeSettings;
+  /** The sound the team keeps for the template. It leads, and the clip's own gives way to it. */
+  sound?: { file: PreparedSound; rules: SoundRules } | undefined;
   maxBytes?: number;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -443,8 +484,9 @@ export async function composeVideo(input: {
     if (firstBlurred < 0) firstBlurred = frame;
     lastBlurred = frame;
   });
+  const { film } = frames;
   const pictures = path.join(frames.dir, "design.ffconcat");
-  await writeFile(pictures, pictureList(frames.plan));
+  if (film === undefined) await writeFile(pictures, pictureList(frames.plan));
   const track = path.join(frames.dir, "blur.cmd");
   if (strongest > 0) await writeFile(track, blurCommands(frames.blur, fps));
 
@@ -452,12 +494,13 @@ export async function composeVideo(input: {
   const rest = durationSec - video.durationSec;
   const holdSec = rest > (1.5 * fps.den) / fps.num ? rest : undefined;
 
+  const hasAudio = video.hasAudio || input.sound !== undefined;
   let audioKbps = settings.audioKbps;
   let maxrate: number | undefined;
   let buffer = 0;
   const least = leastRate(even(frames.width), even(frames.height), settings.minKbps);
   if (input.maxBytes !== undefined) {
-    const under = rateUnder(input.maxBytes, durationSec, video.hasAudio, audioKbps, least);
+    const under = rateUnder(input.maxBytes, durationSec, hasAudio, audioKbps, least);
     if (under.videoBps < least) throw tooLong(video, durationSec, input.maxBytes, least);
     ({ videoBps: maxrate, audioKbps, buffer } = under);
   }
@@ -474,29 +517,68 @@ export async function composeVideo(input: {
     ].join(",");
   }
 
-  const graph = filterGraph({
-    video,
-    slot: frames.slot,
-    width: frames.width,
-    height: frames.height,
-    scale: frames.scale,
-    fps,
-    as: "video",
-    ...(holdSec === undefined ? {} : { holdSec }),
-    ...(strongest > 0
-      ? {
-          blur: {
-            sigma: strongest,
-            track: {
-              file: track,
-              fromSec: (firstBlurred * fps.den) / fps.num,
-              toSec: ((lastBlurred + 1) * fps.den) / fps.num,
-            },
-          },
-        }
-      : {}),
-    ...(audio ? { audio } : {}),
-  });
+  /** Where the design's pictures, the grain and the kept sound come from: inputs 1 and on. */
+  const inputs: string[][] = [];
+  let kept: { file: string; input: number } | undefined;
+  if (film === undefined) {
+    // The list is written here and names files of its own folder; it could not give a rate otherwise.
+    const list = ["-protocol_whitelist", "file", "-f", "concat", "-safe", "0", "-i", pictures];
+    inputs.push(list);
+  } else {
+    const framed = ["-f", "image2", "-framerate", rate(fps)];
+    inputs.push([...framed, "-start_number", "0", "-i", path.join(frames.dir, FILM_PATTERN)]);
+    if (film.grain !== undefined) {
+      const pattern = await writeGrain(frames.dir, frames.width, frames.height, film.grain);
+      const turns = Math.ceil(frames.plan.frames / GRAIN_FRAMES);
+      const again = ["-stream_loop", String(turns), ...framed, "-start_number", "0"];
+      inputs.push([...again, "-i", path.join(frames.dir, pattern)]);
+    }
+  }
+  if (input.sound !== undefined) {
+    const { file, rules } = input.sound;
+    kept = { file: path.join(frames.dir, "sound.wav"), input: inputs.length + 1 };
+    await writeSound(file, rules, { file: kept.file, durationSec, under: video.hasAudio }, run);
+    inputs.push(["-i", kept.file]);
+  }
+  const heard: string[] = [];
+  if (kept === undefined) {
+    if (audio !== undefined) heard.push(`[0:a:0]${audio}[a]`);
+  } else if (audio === undefined) {
+    heard.push(`[${kept.input}:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo[a]`);
+  } else if (input.sound !== undefined) {
+    heard.push(
+      `[0:a:0]${audio},${clipUnder(durationSec, input.sound.rules)}[own]`,
+      `[${kept.input}:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo[kept]`,
+      "[kept][own]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=0[a]",
+    );
+  }
+
+  const picture =
+    film !== undefined
+      ? filmGraph(frames, film.grain !== undefined)
+      : filterGraph({
+          video,
+          slot: frames.slot,
+          width: frames.width,
+          height: frames.height,
+          scale: frames.scale,
+          fps,
+          as: "video",
+          ...(holdSec === undefined ? {} : { holdSec }),
+          ...(strongest > 0
+            ? {
+                blur: {
+                  sigma: strongest,
+                  track: {
+                    file: track,
+                    fromSec: (firstBlurred * fps.den) / fps.num,
+                    toSec: ((lastBlurred + 1) * fps.den) / fps.num,
+                  },
+                },
+              }
+            : {}),
+        });
+  const graph = [picture, ...heard].join(";");
 
   // The frames are the output's size already; the picture is written with even sides.
   const level = h264Level(even(frames.width), even(frames.height), fps);
@@ -509,20 +591,12 @@ export async function composeVideo(input: {
         ...VIDEO_INPUT,
         "-i",
         video.file,
-        "-protocol_whitelist",
-        "file",
-        "-f",
-        "concat",
-        // The list is written here and names files of its own folder; it could not give a rate otherwise.
-        "-safe",
-        "0",
-        "-i",
-        pictures,
+        ...inputs.flat(),
         "-filter_complex",
         graph,
         "-map",
         "[v]",
-        ...(audio ? ["-map", "[a]"] : []),
+        ...(heard.length > 0 ? ["-map", "[a]"] : []),
         "-t",
         durationSec.toFixed(6),
         "-c:v",
@@ -557,7 +631,7 @@ export async function composeVideo(input: {
         "bt709",
         "-color_range",
         "tv",
-        ...(audio ? ["-c:a", "aac", "-b:a", `${audioKbps}k`, "-ar", "48000", "-ac", "2"] : []),
+        ...(heard.length > 0 ? ["-c:a", "aac", "-b:a", `${audioKbps}k`, "-ar", "48000", "-ac", "2"] : []),
         // Nothing of the source's own notes travels: a phone writes where it was.
         "-map_metadata",
         "-1",
@@ -590,7 +664,7 @@ export async function composeVideo(input: {
       }
     }
     await rename(partial, input.out);
-    const videoRate = (bytes * 8) / durationSec - (audio ? audioKbps * 1000 : 0);
+    const videoRate = (bytes * 8) / durationSec - (heard.length > 0 ? audioKbps * 1000 : 0);
     return { bytes, limited: maxrate !== undefined && videoRate >= maxrate * 0.9, durationSec };
   } finally {
     await rm(partial, { force: true });

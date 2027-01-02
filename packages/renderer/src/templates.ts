@@ -127,6 +127,13 @@ export async function loadTemplate(
       message: `the manifest id "${manifest.id}" must equal the folder name "${folder}"`,
     });
   }
+  if (manifest.film !== undefined && !builtin) {
+    throw new TemplateError({
+      dir,
+      code: "manifest_invalid",
+      message: "film: only a built-in template may draw its videos whole, which takes a script",
+    });
+  }
   if (!files.includes("index.html")) {
     throw new TemplateError({ dir, code: "missing_index", message: "index.html is missing" });
   }

@@ -733,9 +733,4 @@ describe("the filter graph", () => {
     expect(still).toContain("format=rgb24[v]");
     expect(still).not.toContain("fps=");
   });
-
-  it("maps the sound only when there is some", () => {
-    expect(filterGraph(base)).not.toContain("[a]");
-    expect(filterGraph({ ...base, audio: "aresample=48000" })).toContain("[0:a:0]aresample=48000[a]");
-  });
 });

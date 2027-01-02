@@ -187,7 +187,8 @@ export function buildPageData(
 
   const { motion, sceneTexts, subtitles: rules } = template.manifest;
   const clip = media.find((item): item is PreparedVideo => item.kind === "video");
-  const played = clip === undefined ? 0 : playedSec(motion, clip.durationSec);
+  const whole = clip?.from?.cut.whole === true;
+  const played = clip === undefined ? 0 : playedSec(motion, clip.durationSec, whole);
   // There is room for them only in a clip that plays the whole of the template's motion.
   const times =
     clip?.from === undefined || sceneTexts === undefined || motionForm(motion, played) !== "full"
@@ -197,7 +198,7 @@ export function buildPageData(
     ...{ id: sceneId, from: fromSec, to: toSec },
     ...text,
   }));
-  const duration = opts.clipSec === undefined ? undefined : playedSec(motion, opts.clipSec);
+  const duration = opts.clipSec === undefined ? undefined : playedSec(motion, opts.clipSec, whole);
   const form = duration === undefined ? undefined : motionForm(motion, duration);
   /** What stands in the subtitles' way leaves it in the whole motion only. */
   const raisedUntilSec =

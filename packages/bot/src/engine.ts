@@ -109,6 +109,7 @@ import { layOutBrand } from "./outlets/kit.ts";
 import { outletCalled, outletsAnswered, whichOutlets } from "./outlets/which.ts";
 import { addressOf, isGroup, movedTo, seatAt, seatOf, type Where } from "./places.ts";
 import { RenderQueue } from "./queue.ts";
+import { layOutSignature, signatureOf } from "./signature.ts";
 import { Stop } from "./stop.ts";
 import type { JobFailure, JobMediaRow, JobRow, OutletRow, StepUsage, Wish } from "./store/store.ts";
 import {
@@ -3938,11 +3939,14 @@ export class JobEngine {
     signal: AbortSignal,
   ): Promise<void> {
     const { store, clock, api, config, log } = this.#deps;
-    const lowRes = !result.outputs.some((output) => output.lowResolution)
-      ? "none"
-      : store.listMedia(job.id).some((media) => !media.sentAsFile)
-        ? "photo"
-        : "file";
+    const sent = store.listMedia(job.id);
+    // Over nothing but a template's own ground nobody has a better file to send.
+    const lowRes =
+      sent.length === 0 || !result.outputs.some((output) => output.lowResolution)
+        ? "none"
+        : sent.some((media) => !media.sentAsFile)
+          ? "photo"
+          : "file";
     const { shortening, designNote, remarks = [] } = notesOf(job);
     const said = [
       ...(designNote === undefined ? [] : [M.designNote(designNote)]),
@@ -4964,7 +4968,8 @@ export class JobEngine {
     if (current.templateId === OWN_TEMPLATE_ID) files = store.ownTemplate(job.id);
     else {
       const info = renderer.templates().find((entry) => entry.manifest.id === current.templateId);
-      if (info !== undefined) {
+      // A film is drawn by a script of its own, which no template but a built-in one may have.
+      if (info !== undefined && info.manifest.film === undefined) {
         files = await readTemplateFolder(info.dir).catch((error: unknown) => {
           log.warn("a template's folder could not be read for the designer", {
             jobId: job.id,
@@ -5083,7 +5088,9 @@ export class JobEngine {
     if (stored === undefined) await removeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID));
     else await writeTemplateFolder(path.join(dir, OWN_TEMPLATE_ID), stored);
     const design = this.#design(job);
-    if (design !== undefined) await writeJobSpec(dir, design.spec);
+    if (design === undefined) return;
+    await layOutSignature(dir, design.spec, store);
+    await writeJobSpec(dir, design.spec);
   }
 
   /**
@@ -5607,7 +5614,11 @@ export class JobEngine {
   /** What a draft of the job is drawn by, beside itself. */
   #building(job: JobRow): Parameters<typeof buildJobSpec>[3] {
     const { sizes } = this.#identity(job);
-    return { sizes, ...(subtitled(job) ? { look: this.#look(job) } : {}) };
+    return {
+      sizes,
+      ...(subtitled(job) ? { look: this.#look(job) } : {}),
+      signature: (templateId) => signatureOf(this.#deps.store, templateId),
+    };
   }
 
   /** What the lines of a draft are drawn in. Undefined where there are none. */

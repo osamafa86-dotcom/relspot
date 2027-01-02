@@ -107,6 +107,8 @@ export interface PageReport {
   /** The stretches in which the page moves, in seconds, merged and in order. */
   timeline: [number, number][];
   videoSlots: VideoSlot[];
+  /** Of a page that draws a film: the instant that stands for the whole of it in a picture. */
+  restSec?: number;
 }
 
 /** The page did not finish in its time: it never said it was ready, or it stopped answering after. */
@@ -124,6 +126,9 @@ export class TemplatePageError extends Error {
     this.name = "TemplatePageError";
   }
 }
+
+/** The pictures of a film are JPEGs of this quality: the grain and the encoder hide what it loses. */
+const FILM_QUALITY = 97;
 
 export interface OpenedPage {
   page: Page;
@@ -146,6 +151,11 @@ export interface OpenedPage {
    * picture. Each call has the page's time anew.
    */
   frame(atSec: number): Promise<{ png: Buffer; videoBlur: number }>;
+  /**
+   * The whole picture of a page that draws a film, at this instant, as a JPEG: with the frame
+   * of the footage at this address of the page's own, or with none.
+   */
+  film(atSec: number, footage?: string): Promise<Buffer>;
   close(): Promise<void>;
 }
 
@@ -168,6 +178,8 @@ export async function openTemplatePage(
     data: PageData;
     /** Media id to the absolute path of its prepared file. */
     mediaFiles: Record<string, string>;
+    /** Where the footage's frames lie, for a template that draws its videos whole. */
+    footageDir?: string;
     scale: number;
     timeoutMs: number;
   },
@@ -197,6 +209,7 @@ export async function openTemplatePage(
         resolve: (p) =>
           p === "brand.css" ? { body: css, contentType: "text/css; charset=utf-8" } : undefined,
       },
+      ...(opts.footageDir === undefined ? [] : [{ prefix: "/footage/", dir: opts.footageDir }]),
       {
         prefix: "/media/",
         resolve: (id) => {
@@ -269,6 +282,19 @@ export async function openTemplatePage(
     const missingGlyphs = await within(findMissingGlyphs(page));
 
     let session: CDPSession | undefined;
+    // This capture takes page pixels whatever the device's scale is: the size is asked for here.
+    const sized =
+      opts.scale === 1
+        ? {}
+        : { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } };
+    const filmAt = async (atSec: number, footage?: string): Promise<Buffer> => {
+      session ??= await context.newCDPSession(page);
+      if (!Number.isFinite(atSec)) throw new Error(`${atSec} is not an instant`);
+      await page.evaluate(`window.RELSPOT_SEEK(${atSec}, ${JSON.stringify(footage ?? null)})`);
+      const how = { format: "jpeg" as const, quality: FILM_QUALITY, optimizeForSpeed: true };
+      const shot = await session.send("Page.captureScreenshot", { ...how, ...sized });
+      return Buffer.from(shot.data, "base64");
+    };
     const drawAt = async (atSec: number): Promise<{ png: Buffer; videoBlur: number }> => {
       if (session === undefined) {
         session = await context.newCDPSession(page);
@@ -281,10 +307,7 @@ export async function openTemplatePage(
       const shot = await session.send("Page.captureScreenshot", {
         format: "png",
         optimizeForSpeed: true,
-        // This capture takes page pixels whatever the device's scale is: the size is asked for here.
-        ...(opts.scale === 1
-          ? {}
-          : { clip: { x: 0, y: 0, width: data.size.width, height: data.size.height, scale: opts.scale } }),
+        ...sized,
       });
       return { png: Buffer.from(shot.data, "base64"), videoBlur: state.videoBlur };
     };
@@ -294,6 +317,7 @@ export async function openTemplatePage(
       timeline: report.timeline ?? [],
       videoSlots: report.videoSlots ?? [],
       frame: (atSec) => within(drawAt(atSec), Date.now() + opts.timeoutMs),
+      film: (atSec, footage) => within(filmAt(atSec, footage), Date.now() + opts.timeoutMs),
       blocked: router.blocked,
       missing: router.missing,
       missingGlyphs,

@@ -23,7 +23,7 @@ export const GROUP_COMMANDS: { command: string; description: string }[] = [
   ),
   { command: "link", description: M.commands.link },
 ];
-/** What the admins are offered: the editors' commands, /outlets, /groups, /users, /deltemplate, /voices and /ai. */
+/** What the admins are offered: the editors' commands, /outlets, /groups, /users, /deltemplate, /voices, /signature and /ai. */
 export const ADMIN_COMMANDS: { command: string; description: string }[] = [
   ...COMMANDS,
   { command: "outlets", description: M.commands.outlets },
@@ -31,6 +31,7 @@ export const ADMIN_COMMANDS: { command: string; description: string }[] = [
   { command: "users", description: M.commands.users },
   { command: "deltemplate", description: M.commands.deltemplate },
   { command: "voices", description: M.commands.voices },
+  { command: "signature", description: M.commands.signature },
   { command: "ai", description: M.commands.ai },
 ];
 

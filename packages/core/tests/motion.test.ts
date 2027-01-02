@@ -99,3 +99,10 @@ it("takes a tail in a manifest, and refuses one that is negative", () => {
   expect(parseManifest(manifest(closing)).motion).toEqual(closing);
   expect(() => parseManifest(manifest({ ...closing, tailSec: -1 }))).toThrow(/tailSec/);
 });
+
+it("has nothing after footage that was made as long as the design plays", () => {
+  const closing = { inSec: 4.5, outSec: 3.5, tailSec: 3.5 };
+  expect(playedSec(closing, 9.6, true)).toBe(9.6);
+  expect(playedSec(closing, 2, true)).toBe(8);
+  expect(playedSec(undefined, 2, true)).toBe(2);
+});

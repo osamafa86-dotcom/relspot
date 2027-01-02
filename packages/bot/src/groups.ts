@@ -117,6 +117,7 @@ const GROUP_COMMANDS = new Set([
   "users",
   "deltemplate",
   "voices",
+  "signature",
   "outlets",
   "groups",
 ]);

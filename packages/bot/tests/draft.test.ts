@@ -2,6 +2,7 @@ import { type MediaItem, parseManifest, type SizeId } from "@relspot/core";
 import { describe, expect, it } from "vitest";
 import type { Draft } from "../src/claude/schemas.ts";
 import { buildJobSpec, completeDraft, forSubtitles, misfit, shownFields } from "../src/draft.ts";
+import type { Signature } from "../src/signature.ts";
 import { builtinManifests, catalogOf, repositoryTemplates } from "./helpers/catalog.ts";
 
 const catalog = catalogOf(builtinManifests());
@@ -82,34 +83,88 @@ describe("a template that moves by itself", () => {
       { key: "highlight", value: "وسط المدينة" },
     ],
   };
+  const made = (d: Partial<Draft>, items: typeof media, signature: Signature = {}) => {
+    const b = buildJobSpec({ ...draft, ...news, ...d }, items, breaking, {
+      ...defaults,
+      signature: (id) => (id === "breaking" ? signature : {}),
+    });
+    if (!b.ok) throw new Error(b.problems.join(" | "));
+    return b.spec;
+  };
+  const whole = { fps: { num: 60, den: 1 }, whole: true };
+  const sound = { file: "signature-1.wav", seconds: 9.6 };
+  const ground = { file: "signature-2.mp4", seconds: 12.6 };
 
-  it("makes a video of text alone: a clip of nothing under the design's own ground", () => {
-    const spec = built(news, [], breaking);
-    expect(spec.cuts).toEqual([{ id: "alone-p1", fps: { num: 30, den: 1 }, scenes: [], blankSec: 7.5 }]);
+  it("makes a video of text alone, as long as the design plays: over the design's own ground", () => {
+    const spec = made({}, []);
+    expect(spec.cuts).toEqual([{ id: "alone-p1", ...whole, scenes: [], blankSec: 9.6 }]);
     expect(spec.pieces[0]?.media).toEqual({ main: [{ mediaId: "alone-p1" }] });
+    expect(spec.pieces[0]?.sound).toBeUndefined();
+    expect(spec.media).toEqual([]);
+  });
+
+  it("puts the sound and the ground the team keeps into it", () => {
+    const spec = made({}, [], { sound, ground });
+    expect(spec.media).toEqual([
+      { id: "signature-sound", kind: "audio", file: sound.file },
+      { id: "signature-ground", kind: "video", file: ground.file },
+    ]);
+    expect(spec.pieces[0]?.sound).toEqual({ mediaId: "signature-sound" });
+    const scene = { id: "s1", mediaId: "signature-ground", inSec: 0, outSec: 9.6 };
+    expect(spec.cuts).toEqual([
+      { id: "alone-p1", ...whole, scenes: [{ ...scene, focus: [{ at: 0, x: 0.5, y: 0.5 }] }] },
+    ]);
+  });
+
+  it("slows the ground down where the text takes longer than it lasts", () => {
+    const fields = [{ key: "headline", value: "خبر ".repeat(30).trim() }];
+    const [cut] = made({ fields }, [], { ground: { ...ground, seconds: 8 } }).cuts ?? [];
+    const sec = 9.6 + 19 / 15;
+    expect(cut?.scenes[0]?.outSec).toBe(8);
+    expect(cut?.scenes[0]?.speed).toBeCloseTo(8 / sec, 6);
+  });
+
+  it("gives the sound to a picture and to a clip as well, and its ground to neither", () => {
+    for (const items of [media, [clip]]) {
+      const spec = made({}, items, { sound, ground });
+      expect(spec.pieces[0]?.sound).toEqual({ mediaId: "signature-sound" });
+      expect(spec.media.map(({ id }) => id)).toEqual(["m1", "signature-sound"]);
+    }
+  });
+
+  it("keeps them out of every other template", () => {
+    const b = buildJobSpec({ ...draft, templateId: "news" }, [clip], breaking, {
+      ...defaults,
+      signature: () => ({ sound, ground }),
+    });
+    expect(b.ok && b.spec.media).toEqual([clip]);
   });
 
   it("holds a picture under the design, at the point it was placed by", () => {
     const placed = { mediaId: "m1", slot: "main", fit: "cover", focusX: 0.3, focusY: 0.2 } as const;
-    const spec = built({ ...news, placements: [placed] }, media, breaking);
+    const spec = made({ placements: [placed] }, media);
     expect(spec.cuts?.[0]?.scenes).toEqual([
-      { id: "s1", mediaId: "m1", inSec: 0, outSec: 7.5, focus: [{ at: 0, x: 0.3, y: 0.2 }] },
+      { id: "s1", mediaId: "m1", inSec: 0, outSec: 9.6, focus: [{ at: 0, x: 0.3, y: 0.2 }] },
     ]);
-    const whole = built({ ...news, placements: [{ ...placed, fit: "contain-blur" }] }, media, breaking);
-    expect(whole.cuts?.[0]?.scenes[0]).toMatchObject({ whole: true });
+    const shown = made({ placements: [{ ...placed, fit: "contain-blur" }] }, media);
+    expect(shown.cuts?.[0]?.scenes[0]).toMatchObject({ whole: true });
     expect(spec.pieces[0]?.media).toEqual({ main: [{ mediaId: "alone-p1" }] });
   });
 
-  it("gives a longer text the time it takes to read", () => {
-    const fields = [{ key: "headline", value: "خبر ".repeat(30).trim() }];
-    expect(built({ ...news, fields }, [], breaking).cuts?.[0]?.blankSec).toBeCloseTo(7.5 + 19 / 15, 6);
+  it("gives a longer text the time it takes to read, and none for the account beside it", () => {
+    const long = { key: "headline", value: "خبر ".repeat(30).trim() };
+    expect(made({ fields: [long] }, []).cuts?.[0]?.blankSec).toBeCloseTo(9.6 + 19 / 15, 6);
+    const short = { key: "headline", value: "خبر ".repeat(25).trim() };
+    const fields = [short, { key: "account", value: "example.page" }];
+    expect(made({ fields }, []).cuts?.[0]?.blankSec).toBe(9.6);
   });
 
   it("leaves a clip as it came, and the later pictures of an album pictures", () => {
-    expect(built(news, [clip], breaking).cuts).toBeUndefined();
-    const spec = built(news, album, breaking);
+    expect(made({}, [clip]).cuts).toBeUndefined();
+    const spec = made({}, album, { sound });
     expect(spec.cuts?.map(({ id }) => id)).toEqual(["alone-p1"]);
     expect(spec.pieces.slice(1).map((piece) => piece.media.main?.[0]?.mediaId)).toEqual(["m2", "m3"]);
+    expect(spec.pieces.map((piece) => piece.sound !== undefined)).toEqual([true, false, false]);
   });
 });
 

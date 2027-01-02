@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { SCENE_TEXT_KINDS, type SceneTextRules } from "./cut.ts";
 import { checkFields, type FieldDef, type FieldValue } from "./fields.ts";
-import type { Motion } from "./motion.ts";
+import type { Film, Motion, SoundRules } from "./motion.ts";
 import { SIZE_IDS, type SizeId } from "./sizes.ts";
 import { type Cue, type SubtitleRules, subtitleIssues } from "./subtitles.ts";
 
@@ -37,6 +37,10 @@ export interface TemplateManifest {
   fields: FieldDef[];
   media: MediaSlotDef[];
   motion?: Motion | undefined;
+  /** The template draws its videos whole, the footage with them. Only a built-in one may. */
+  film?: Film | undefined;
+  /** The template has a sound of its own, which the team keeps: where it is calm. */
+  sound?: SoundRules | undefined;
   /** The template shows the texts of a cut's scenes, in this time. Without it they are not shown. */
   sceneTexts?: SceneTextRules | undefined;
   /** The template shows what is said in its clip. Without it a piece of it takes no subtitles. */
@@ -60,6 +64,7 @@ export class ManifestError extends Error {
   }
 }
 
+const passage = z.tuple([z.number().min(0), z.number().min(0)]);
 const key = z
   .string()
   .regex(/^[a-z][a-zA-Z0-9]{0,31}$/, "must be a short identifier like headline or mainTitle");
@@ -119,6 +124,23 @@ const manifestSchema = z.strictObject({
       tailSec: z.number().min(0).optional(),
       aloneSec: z.number().positive().max(60).optional(),
     })
+    .optional(),
+  film: z
+    .strictObject({
+      fps: z.number().int().min(24).max(60),
+      grain: z.number().positive().max(20).optional(),
+      blur: z
+        .strictObject({
+          exposures: z.number().int().min(2).max(9),
+          shutter: z.number().positive().max(1),
+          from: z.array(passage),
+          untilEnd: z.array(passage),
+        })
+        .optional(),
+    })
+    .optional(),
+  sound: z
+    .strictObject({ calmFromSec: z.number().positive(), calmUntilEndSec: z.number().positive() })
     .optional(),
   sceneTexts: z
     .strictObject({
@@ -198,6 +220,11 @@ export function parseManifest(json: unknown): TemplateManifest {
     }
     if (!m.media.some((slot) => takes(slot, "video"))) {
       issues.push("motion.aloneSec: no slot of the template takes a clip");
+    }
+  }
+  for (const name of ["film", "sound"] as const) {
+    if (m[name] !== undefined && m.motion?.aloneSec === undefined) {
+      issues.push(`${name}: the template does not move by itself (motion.aloneSec)`);
     }
   }
   if (m.subtitles !== undefined && !m.media.some((slot) => takes(slot, "video"))) {

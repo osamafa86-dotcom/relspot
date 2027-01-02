@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   cutFrames,
@@ -10,13 +10,15 @@ import {
   type SizeId,
   sceneFrames,
 } from "@relspot/core";
+import sharp from "sharp";
 import { JobCancelledError } from "./cancel.ts";
 import { captureOverlay, captureStillOverlay, type OverlayFrames } from "./capture.ts";
 import { composeStill, composeVideo, type EncodeSettings, leastRate, rateUnder, tooLong } from "./compose.ts";
 import type { VideoSettings } from "./config.ts";
 import { assembleCut, cutPicture } from "./cut/assemble.ts";
+import { captureFilm, captureFilmStill } from "./film.ts";
 import { type Look, lookAt, looksAtFootage } from "./look.ts";
-import type { CutSource, MediaError, PreparedMedia, PreparedVideo } from "./media.ts";
+import type { CutSource, MediaError, PreparedMedia, PreparedSound, PreparedVideo } from "./media.ts";
 import type { VideoSlot } from "./page.ts";
 import type { RenderDeps } from "./render-image.ts";
 import type { LoadedTemplate } from "./templates.ts";
@@ -26,6 +28,8 @@ import { outputFps } from "./timeline.ts";
 const PREVIEW_JPEG_QUALITY = 80;
 /** However short a clip is, its render has this long. */
 const LEAST_PATIENCE_MS = 5 * 60 * 1000;
+/** A film is encoded at least this well. */
+const FILM_CRF = 15;
 
 export interface VideoRequest {
   jobDir: string;
@@ -34,6 +38,8 @@ export interface VideoRequest {
   size: SizeId;
   /** The prepared media the piece refers to: one clip, and any pictures beside it. */
   media: PreparedMedia[];
+  /** The sound the piece carries over the whole of its video. */
+  sound?: PreparedSound;
   quality: "preview" | "final";
   /** Absolute path of the file to write. */
   out: string;
@@ -80,6 +86,10 @@ function finalScale(deps: RenderDeps, video: PreparedVideo, place: VideoSlot): n
   return set > 1 && enlarged(video, place, set) <= 1 ? set : 1;
 }
 
+/** How long the video is: the clip, and what its template plays after it. */
+const plays = (motion: Motion | undefined, video: PreparedVideo): number =>
+  playedSec(motion, video.durationSec, video.from?.cut.whole === true);
+
 const slug = (request: VideoRequest): string =>
   `${request.piece.id}-${SIZES[request.size].slug}-${request.quality}`;
 
@@ -107,7 +117,7 @@ function fits(
   maxFileBytes: number,
 ): boolean {
   const least = leastRate(SIZES[size].width * scale, SIZES[size].height * scale, settings.minKbps);
-  const played = playedSec(motion, video.durationSec);
+  const played = plays(motion, video);
   const under = rateUnder(maxFileBytes, played, video.hasAudio, settings.audioKbps, least);
   return under.videoBps >= least;
 }
@@ -127,7 +137,7 @@ export function tooLongFor(
   const video = clipOf(media);
   if (fits(settings, motion, video, size, 1, maxFileBytes)) return undefined;
   const least = leastRate(SIZES[size].width, SIZES[size].height, settings.minKbps);
-  return tooLong(video, playedSec(motion, video.durationSec), maxFileBytes, least);
+  return tooLong(video, plays(motion, video), maxFileBytes, least);
 }
 
 /** What was said of a clip when it was written. */
@@ -179,12 +189,13 @@ async function madeFrom(
     return { ...item, is: [size, mtimeMs] };
   };
   const media = await Promise.all(input.media.map(identity));
+  const sound = input.sound === undefined ? null : await identity(input.sound);
   const { piece, size, template, maxFileBytes } = input;
   const design = [
     await folderDigest(template.dir),
     brandDir === undefined ? null : await folderDigest(brandDir),
   ];
-  return JSON.stringify([piece, size, media, design, how, maxFileBytes ?? null]);
+  return JSON.stringify([piece, size, media, sound, design, how, maxFileBytes ?? null]);
 }
 
 /**
@@ -206,7 +217,7 @@ export async function renderVideo(
   },
 ): Promise<RenderedClip> {
   const settings = deps.config.video;
-  const { motion } = input.template.manifest;
+  const { motion, film, sound: soundRules } = input.template.manifest;
   const video = clipOf(input.media);
   const final = input.quality === "final";
   if (input.maxFileBytes !== undefined) {
@@ -242,6 +253,11 @@ export async function renderVideo(
     minKbps: settings.minKbps,
     ...(settings.loudness === undefined ? {} : { loudness: settings.loudness }),
   };
+  if (film !== undefined) {
+    // Its grain and its light are lost first to a hasty encode.
+    encode.crf = Math.min(encode.crf, FILM_CRF);
+    if (encode.preset.endsWith("fast")) encode.preset = "medium";
+  }
   const maxFps = final ? settings.maxFps : settings.previewMaxFps;
   const from = (scale: number): Promise<string> =>
     madeFrom(input, { encode, maxFps, scale }, deps.ownBrandDir);
@@ -301,9 +317,11 @@ export async function renderVideo(
     const { from: cut } = video;
     const look = await lookFor(input, video, `${own}.look.png`, patience(video.durationSec));
     // Of a cut, drawing and putting it together run side by side: half of the way in all.
-    const first = { part: cut === undefined ? 0.4 : 0.55, drawn: 0, put: 0 };
+    // A film is drawn after its footage is there, and drawing it is most of the work.
+    const first = { part: film !== undefined ? 0.8 : cut === undefined ? 0.4 : 0.55, drawn: 0, put: 0 };
+    const most = film === undefined ? 0.35 : 0.9;
     const along = (): void =>
-      tell(first.part * (cut === undefined ? first.drawn : 0.35 * first.drawn + 0.65 * first.put));
+      tell(first.part * (cut === undefined ? first.drawn : most * first.drawn + (1 - most) * first.put));
     let putting: Promise<PreparedVideo> | undefined;
     let again: string[] = [];
     let wrong: unknown;
@@ -334,24 +352,29 @@ export async function renderVideo(
     let frames: OverlayFrames;
     let footage: PreparedVideo;
     try {
-      const drawing = captureOverlay(deps, {
+      const drawn = {
         ...common,
         scale,
-        look,
         fps: outputFps(video.fps, maxFps, video.clockFps),
         dir: own,
         workers: settings.captureWorkers,
         signal: both.signal,
-        onPlaced: (slot) => {
-          putting = put(slot).catch(spoils);
-          // It is waited for below; until then a failure is not one that nobody heard of.
-          putting.catch(() => undefined);
-        },
-        onFrame: (done, total) => {
+        onFrame: (done: number, total: number) => {
           first.drawn = done / total;
           along();
         },
-      }).catch(spoils);
+      };
+      const start = (slot: VideoSlot): Promise<PreparedVideo> => {
+        putting = put(slot).catch(spoils);
+        // It is waited for below; until then a failure is not one that nobody heard of.
+        putting.catch(() => undefined);
+        return putting;
+      };
+      const drawing = (
+        film === undefined
+          ? captureOverlay(deps, { ...drawn, look, onPlaced: start })
+          : captureFilm(deps, { ...drawn, footage: start, timeoutMs: patience(plays(motion, video)) })
+      ).catch(spoils);
       const ended = await Promise.allSettled([drawing]);
       await putting?.catch(() => undefined);
       stopIfCancelled();
@@ -370,7 +393,10 @@ export async function renderVideo(
       frames,
       out: input.out,
       settings: encode,
-      timeoutMs: patience(playedSec(motion, video.durationSec)),
+      ...(input.sound === undefined || soundRules === undefined
+        ? {}
+        : { sound: { file: input.sound, rules: soundRules } }),
+      timeoutMs: patience(plays(motion, video)),
       ...(input.maxFileBytes === undefined ? {} : { maxBytes: input.maxFileBytes }),
       ...(input.signal ? { signal: input.signal } : {}),
       onProgress: (part) => tell(first.part + (1 - first.part) * part),
@@ -414,6 +440,7 @@ export async function renderVideoStill(
   deps: RenderDeps,
   input: VideoRequest,
 ): Promise<{ width: number; height: number; lowResolution: boolean }> {
+  if (input.template.manifest.film !== undefined) return renderFilmStill(deps, input);
   const video = clipOf(input.media);
   const final = input.quality === "final";
   const png = path.join(input.jobDir, "work", `still-${slug(input)}.png`);
@@ -478,5 +505,45 @@ export async function renderVideoStill(
     await rm(png, { force: true });
     await rm(looked, { force: true });
     await rm(picture, { force: true });
+  }
+}
+
+/** The still of a film: the film itself at the instant its template calls its rest. */
+async function renderFilmStill(
+  deps: RenderDeps,
+  input: VideoRequest,
+): Promise<{ width: number; height: number; lowResolution: boolean }> {
+  const video = clipOf(input.media);
+  const final = input.quality === "final";
+  const name = path.join(input.jobDir, "work", `still-${slug(input)}`);
+  const run = {
+    timeoutMs: deps.config.mediaTimeoutMs,
+    ...(input.signal ? { signal: input.signal } : {}),
+  };
+  try {
+    const still = await captureFilmStill(deps, {
+      ...{ template: input.template, piece: input.piece, size: input.size, media: input.media, video },
+      ...{ scale: 1, dir: `${name}.film`, urgent: !final, ...run },
+      beforeStart: () => {
+        if (input.signal?.aborted) throw new JobCancelledError();
+      },
+      shown: async (atSec, slot) => {
+        if (video.from === undefined) return { video, atSec };
+        const { cut, sources } = video.from;
+        const place = { width: slot.width, height: slot.height, atSec, file: `${name}.mov` };
+        return { video: await cutPicture(cut, sources, { ...place, ...run }), atSec: 0 };
+      },
+    });
+    const partial = `${input.out}.partial`;
+    await sharp(still.picture)
+      .jpeg({ quality: final ? deps.config.jpegQuality : PREVIEW_JPEG_QUALITY, mozjpeg: true })
+      .toFile(partial);
+    await rename(partial, input.out);
+    const { width, height, pageSlot, report } = still;
+    const enlargement = enlarged(video, pageSlot, finalScale(deps, video, pageSlot));
+    return { width, height, lowResolution: enlargement > 1.001 || report.lowRes.length > 0 };
+  } finally {
+    await rm(`${name}.film`, { recursive: true, force: true });
+    await rm(`${name}.mov`, { force: true });
   }
 }

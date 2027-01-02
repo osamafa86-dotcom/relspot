@@ -107,6 +107,8 @@ export interface Design {
   doubts?: string[];
   /** Nobody has read the translation against its original. */
   unreviewed?: boolean;
+  /** Its template has a sound of its own, and the team has not given the bot one yet. */
+  silent?: boolean;
 }
 
 /** The lines under the clips of a request, each with what is said while it stands. */
@@ -172,6 +174,7 @@ const described = (head: string[], design: Design): string => {
     [first.join(" · "), ...lines].join("\n"),
     ...(subtitles === undefined ? [] : [subtitlesInWords(subtitles)]),
     ...(check.length === 0 ? [] : [check.join("\n")]),
+    ...(design.silent === true ? [M.signatureMissing] : []),
   ].join("\n\n");
 };
 
@@ -607,6 +610,42 @@ export const M = {
   voiceSaved: (name: string): string => `حفظت «${name}». يُطلب بعبارة: بصوت ${name}`,
   voiceHow: "اكتبها هكذا: /voices مراسل جنين = رقم الصوت في ElevenLabs",
   voicesPrivate: "الأصوات تُدار في محادثة المسؤول الخاصة مع البوت.",
+  // ----- a template's signature
+  signatures: (
+    templates: readonly { name: string; sound?: number | undefined; ground?: number | undefined }[],
+  ): string =>
+    [
+      ...templates.map(({ name, sound, ground }) =>
+        [
+          `بصمة «${name}»، وتدخل تلقائياً في كل ما يُصنع بهذا القالب:`,
+          `• الصوت: ${sound === undefined ? "لم يُحفظ بعد" : `محفوظ (${sound.toFixed(1)} ث)`}`,
+          `• الخلفية المتحركة حين لا تُرسل صورة ولا مقطع: ${ground === undefined ? "خلفية القالب الحمراء" : `محفوظة (${ground.toFixed(1)} ث)`}`,
+        ].join("\n"),
+      ),
+      "لحفظ بصمة أو تغييرها: أرسل ملف الصوت أو الفيديو، واكتب تحته /signature. أرسله كملف حتى لا يضغطه تيليجرام.",
+    ].join("\n\n"),
+  signatureShow: (kind: "sound" | "ground", name: string): string =>
+    kind === "sound" ? `صوت «${name}»` : `خلفية «${name}»`,
+  signatureDelete: (kind: "sound" | "ground"): string => (kind === "sound" ? "حذف الصوت" : "حذف الخلفية"),
+  signatureSaved: (kind: "sound" | "ground", name: string, seconds: number): string =>
+    kind === "sound"
+      ? `حفظت صوت «${name}» (${seconds.toFixed(1)} ث). سيكون في كل «${name}» من الآن.`
+      : `حفظت خلفية «${name}» (${seconds.toFixed(1)} ث). ستظهر في كل «${name}» نصه وحده بلا صورة ولا مقطع.`,
+  signatureHow: "أرسل ملف الصوت أو الفيديو واكتب تحته /signature، أو ردّ على الملف بهذا الأمر.",
+  signatureWhose: (names: string[]): string =>
+    names.length === 0
+      ? "لا قالب على البوت له بصمة."
+      : `اكتب بعد الأمر اسم القالب: ${names.map((name) => `/signature ${name}`).join("، ")}`,
+  signaturePrivate: "البصمة تُدار في محادثة المسؤول الخاصة مع البوت.",
+  signatureUnread: (kind: "sound" | "ground"): string =>
+    kind === "sound"
+      ? "تعذّرت قراءة ملف الصوت. أرسله من جديد بصيغة WAV أو MP3 أو M4A."
+      : "تعذّرت قراءة الفيديو. أرسله من جديد كملف MP4.",
+  signatureTooBig: (kind: "sound" | "ground", limitMb: number): string =>
+    `${kind === "sound" ? "ملف الصوت" : "الفيديو"} أكبر من ${limitMb} ميغابايت، وهو أقصى ما أحفظه.`,
+  signatureLength: (kind: "sound" | "ground", least: number, most: number): string =>
+    `طول ${kind === "sound" ? "الصوت" : "الفيديو"} يجب أن يكون بين ${least} ثوانٍ و${most} ثانية.`,
+  signatureMissing: "⚠️ بلا مؤثراته الصوتية الثابتة: لم تُحفظ على البوت بعد. يحفظها المسؤول بالأمر /signature.",
   /** With a video whose voice is for trials only. */
   internalTrial: (voice: string): string =>
     `⚠️ تجربة داخلية: «${voice}» لم يوافق صاحبه على النشر بعد. لا تنشر هذا الفيديو.`,
@@ -1049,6 +1088,7 @@ export const M = {
     montage: "فيديو واحد من عدة مقاطع وصور",
     names: "قاموس نطق أسماء البلدات",
     voices: "أصوات التعليق الصوتي",
+    signature: "بصمة «عاجل»: صوته وخلفيته",
     templates: "القوالب المتاحة",
     status: "الطلبات الجارية",
     history: "آخر طلباتي",
@@ -1480,7 +1520,7 @@ export const M = {
   help: [
     "أرسل صورة أو مقطع فيديو (أو ألبوماً حتى عشر مواد) ومعه نص الخبر. أقترح قالباً ومقاسات، ثم أعرض معاينة، وبعد اعتمادك أرسل النسخة النهائية ملفات مع نص المنشور لكل شبكة.",
     "• مونتاج: أرسل مقطعين أو أكثر في ألبوم مع النص، أو رابط مجلد على Google Drive، أو اكتب /montage وأرسل المواد على دفعات. أفرز اللقطات وأقترح عليك قصصاً تختار منها، ثم أخرجها فيديو واحداً.\n• تعليق صوتي: اكتب مع المواد «بصوت مراسل جنين» ثم النص. أرسل لك الصوت وحده أولاً، ولا يبدأ المونتاج قبل اعتماده. ويظهر على الفيديو «صوت مولّد».\n• التعديل بالكلام العادي: ردّ على المعاينة بما تريد تغييره.\n• ترجمة: اكتب «بالتركي» أو «بالإنجليزي» مع المادة ونصها العربي، أو اكتب «ترجم للتركية:» ثم النص لتصلك الترجمة وحدها.\n• سبتايتل: أرسل المقطع ومعه «سبتايتل تركي» (أو عربي أو إنجليزي). لتصحيح سطر ردّ برقمه: «السطر 3: …».\n• نمط جديد: اضغط «نمط جديد» ثم صف النمط بالكلام أو أرسل صورة مرجعية. وبعد التسليم يمكنك حفظه قالباً للفريق كله.\n• للحصول على أعلى جودة أرسل الصورة أو المقطع كملف. وإن رُفض المقطع لكبر حجمه فأرسله كفيديو عادي: تيليجرام يضغطه.",
-    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/names — قاموس نطق أسماء البلدات\n/terms — قاموس الترجمة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/voices — أصوات التعليق الصوتي (للمسؤولين)\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
+    "/montage — فيديو واحد من عدة مقاطع وصور\n/templates — القوالب المتاحة\n/names — قاموس نطق أسماء البلدات\n/terms — قاموس الترجمة\n/status — طلباتك الجارية\n/history — آخر طلباتك\n/cancel — إلغاء طلب جارٍ\n/voices — أصوات التعليق الصوتي (للمسؤولين)\n/signature — بصمة «عاجل» الصوتية (للمسؤولين)\n/users — المصرّح لهم (للمسؤولين)\n/deltemplate — حذف قالب من قوالب الفريق (للمسؤولين)\n/outlets — المنصات وهوياتها (للمسؤولين)",
   ].join("\n\n"),
   /** Under the help, for a team with more than one page. */
   helpOutlets: (names: string[]): string =>

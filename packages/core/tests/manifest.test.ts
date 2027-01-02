@@ -31,6 +31,15 @@ describe("parseManifest", () => {
     });
   });
 
+  it("takes a film and a sound of its own where the template moves by itself, and nowhere else", () => {
+    const own = { film: { fps: 60, grain: 3 }, sound: { calmFromSec: 3, calmUntilEndSec: 2 } };
+    const moving = { media: [{ ...slot, accepts: ["image", "video"] }], kinds: ["video"] };
+    const motion = { inSec: 1, outSec: 1, aloneSec: 5 };
+    expect(parseManifest({ ...valid, ...moving, ...own, motion })).toMatchObject(own);
+    expect(bad(own)).toThrow(/film.*aloneSec[\s\S]*sound.*aloneSec/);
+    expect(bad({ ...moving, motion, film: { fps: 120 } })).toThrow(/fps/);
+  });
+
   it("takes a hint for a field, and a field that is the last phrase of another", () => {
     const phrase = { ...f("phrase"), required: false, hint: "الأهم في الخبر", splitFrom: "headline" };
     expect(parseManifest({ ...valid, fields: [f("headline"), phrase] }).fields[1]).toMatchObject({

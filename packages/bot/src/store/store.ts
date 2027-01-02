@@ -121,6 +121,20 @@ export interface VoiceRow {
   addedAt: number;
 }
 
+/** What a template's signature is made of. */
+export type SignatureKind = "sound" | "ground";
+
+/** A file that goes with everything made in a template. Its content is asked for by itself. */
+export interface SignatureRow {
+  templateId: string;
+  kind: SignatureKind;
+  /** Its name in a job's input folder: another content has another name. */
+  file: string;
+  seconds: number;
+  by: number;
+  at: number;
+}
+
 /** How a name is said. */
 export interface PronunciationRow {
   name: string;
@@ -950,6 +964,48 @@ export class Store {
       addedBy: row.added_by as number,
       addedAt: row.added_at as number,
     };
+  }
+
+  /** What is kept for a template, or for every one. */
+  signatures(templateId?: string): SignatureRow[] {
+    const columns = "template_id, kind, file, seconds, by_user, at";
+    const rows = this.#db
+      .prepare(
+        `SELECT ${columns} FROM signatures WHERE ? IS NULL OR template_id = ? ORDER BY template_id, kind DESC`,
+      )
+      .all(templateId ?? null, templateId ?? null) as Row[];
+    return rows.map((row) => ({
+      templateId: row.template_id as string,
+      kind: row.kind as SignatureKind,
+      file: row.file as string,
+      seconds: row.seconds as number,
+      by: row.by_user as number,
+      at: row.at as number,
+    }));
+  }
+
+  signatureBytes(templateId: string, kind: SignatureKind): Buffer | undefined {
+    const row = this.#db
+      .prepare("SELECT bytes FROM signatures WHERE template_id = ? AND kind = ?")
+      .get(templateId, kind) as Row | undefined;
+    return row?.bytes as Buffer | undefined;
+  }
+
+  /** Keeps a file for a template, in the place of the one it had. */
+  setSignature(s: Omit<SignatureRow, "at"> & { bytes: Buffer }, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO signatures (template_id, kind, file, seconds, bytes, by_user, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(s.templateId, s.kind, s.file, s.seconds, s.bytes, s.by, now);
+  }
+
+  deleteSignature(templateId: string, kind: SignatureKind): boolean {
+    return (
+      this.#db.prepare("DELETE FROM signatures WHERE template_id = ? AND kind = ?").run(templateId, kind)
+        .changes === 1
+    );
   }
 
   /** The voices a text can be read in, the oldest first. */

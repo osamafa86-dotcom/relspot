@@ -1,7 +1,14 @@
 import Database from "better-sqlite3";
 
+/** Undoes what version 10 changed, so that a file written by this version is one of version 9. */
+export function backToVersion9(db: Database.Database): void {
+  db.exec("DROP TABLE signatures;");
+  db.prepare("UPDATE meta SET value = '9' WHERE key = 'schema_version'").run();
+}
+
 /** Undoes what version 9 changed, so that a file written by this version is one of version 8. */
 export function backToVersion8(db: Database.Database): void {
+  backToVersion9(db);
   db.exec(`
     DROP TABLE terms;
     ALTER TABLE jobs DROP COLUMN wish;

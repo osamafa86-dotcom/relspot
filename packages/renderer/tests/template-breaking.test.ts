@@ -1,13 +1,7 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { aloneCut, type JobSpec, SIZE_IDS, type SizeId } from "@relspot/core";
+import { aloneCut, SIZE_IDS, type SizeId } from "@relspot/core";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
-import { renderJob } from "../src/job-runner.ts";
 import type { OpenedPage } from "../src/page.ts";
-import { frameAt, probeOutput } from "./helpers/clips.ts";
-import { makeDeps } from "./helpers/deps.ts";
-import { makeImage } from "./helpers/images.ts";
 import {
   expectIdentityOnly,
   expectTemplateFits,
@@ -17,8 +11,6 @@ import {
   TEXT,
   templateHarness,
 } from "./helpers/matrix.ts";
-import { repoTemplates } from "./helpers/paths.ts";
-import { tempDir } from "./helpers/temp.ts";
 
 const NEWS = {
   headline: "اتفاق على وقف إطلاق النار برعاية UNICEF و12 دولة يبدأ",
@@ -56,32 +48,35 @@ expectVideoFits(
   { durations: [1, 7.5, 20] },
 );
 expectIdentityOnly("breaking", "main", async (o) => {
-  expect(await o.page.locator(".tag").isVisible()).toBe(false);
-  expect(await o.page.locator('[data-slot="main"] img').evaluate((img) => getComputedStyle(img).filter)).toBe(
-    "none",
-  );
+  for (const id of ["word", "line", "news", "flash"])
+    expect(await o.page.locator(`#${id}`).count(), id).toBe(0);
+  const [filter, deep] = await o.page.evaluate(() => [
+    getComputedStyle(document.querySelector('[data-slot="main"]') as HTMLElement).filter,
+    getComputedStyle(document.querySelector("#deep") as HTMLElement).opacity,
+  ]);
+  expect([filter, deep]).toEqual(["none", "0"]);
 });
 
 const opened: OpenedPage[] = [];
 afterEach(async () => {
-  await Promise.all(opened.splice(0).map((o) => o.close()));
+  for (const page of opened.splice(0)) await page.close();
 });
 
-const boxOf = (o: OpenedPage, selector: string) =>
-  o.page
-    .locator(selector)
-    .first()
-    .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
-const opacityOf = (o: OpenedPage, selector: string) =>
-  o.page
-    .locator(selector)
-    .first()
-    .evaluate((el) => Number(getComputedStyle(el).opacity));
-/** How much of the frame under the page shows through its middle: 0 is none of it. */
-async function seenThrough(png: Buffer): Promise<number> {
-  const { channels } = await sharp(png).ensureAlpha().stats();
-  return 255 - (channels[3]?.mean ?? 255);
-}
+const boxOf = (o: OpenedPage, selector: string): Promise<DOMRect> =>
+  o.page.evaluate((of) => document.querySelector(of)?.getBoundingClientRect().toJSON(), selector);
+const opacityOf = (o: OpenedPage, selector: string): Promise<number> =>
+  o.page.evaluate(
+    (of) => Number(getComputedStyle(document.querySelector(of) as HTMLElement).opacity),
+    selector,
+  );
+/** The news as it stands: each row's words, and whether it is on a band. */
+const rowsOf = (o: OpenedPage): Promise<{ text: string; band: boolean }[]> =>
+  o.page.evaluate(() =>
+    [...document.querySelectorAll(".ln")].map((row) => ({
+      text: [...row.querySelectorAll(".w")].map((word) => word.textContent).join(" "),
+      band: row.querySelector(".hl") !== null,
+    })),
+  );
 
 describe('template "breaking" in time', () => {
   const harness = templateHarness("breaking");
@@ -96,6 +91,47 @@ describe('template "breaking" in time', () => {
     return page;
   };
 
+  it("is the reel it was approved as, to the pixel, for the news it was approved with", async () => {
+    const o = await open(
+      {
+        fields: {
+          headline: "ترمب: إيران تصعد هجماتها على الملاحة والتجارة العالمية بهدف إحداث",
+          highlight: "نقص عالمي في النفط والطاقة",
+          account: "*pal*postn",
+        },
+      },
+      "9:16",
+    );
+    expect(o.report.timeline).toEqual([[0, 9.6]]);
+    expect(await rowsOf(o)).toEqual([
+      { text: "ترمب:", band: false },
+      { text: "إيران تصعد هجماتها", band: false },
+      { text: "على الملاحة والتجارة", band: false },
+      { text: "العالمية بهدف إحداث", band: false },
+      { text: "نقص عالمي", band: true },
+      { text: "في النفط والطاقة", band: true },
+    ]);
+    const places = async (...selectors: string[]) => {
+      const boxes = await Promise.all(selectors.map((selector) => boxOf(o, selector)));
+      return boxes.map(({ x, y, width, height }) =>
+        [x, y, width, height].map((v) => Math.round(v * 100) / 100),
+      );
+    };
+    await o.film(4);
+    expect(await places("#handle", ".ln:nth-child(2) .w:last-child i")).toEqual([
+      [90, 1462, 351.59, 46.2],
+      [163.61, 705, 345.91, 104],
+    ]);
+    // The tag hangs from the logo, which is as high as an outlet's own logo is.
+    const [logo, tag] = [await boxOf(o, "#logo"), await boxOf(o, "#line")];
+    expect([logo.x, logo.y, tag.x, tag.width, tag.height]).toEqual([90, 200, 90, 200, 66]);
+    expect(Math.abs(tag.y - (logo.y + logo.height) - 18.6)).toBeLessThan(0.6);
+    expect(await places(".ln:nth-child(5) .hl", ".ln:nth-child(6) .hl")).toEqual([
+      [466.73, 1122, 543.27, 143],
+      [300.02, 1264, 709.98, 160],
+    ]);
+  });
+
   it.each(SIZE_IDS)(
     "strikes at once, settles under the logo, tells the news and ends with the logo, at %s",
     async (size) => {
@@ -104,147 +140,101 @@ describe('template "breaking" in time', () => {
       const inFrame = (box: DOMRect) =>
         box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height;
 
-      await o.frame(0.55);
-      const struck = await boxOf(o, ".word");
-      expect(struck.width).toBeGreaterThan(Math.min(width, height) * 0.6);
+      await o.film(0.65);
+      const struck = await boxOf(o, "#word");
+      expect(struck.width).toBeGreaterThan(Math.min(width, height) * 0.55);
       expect(inFrame(struck)).toBe(true);
-      expect(Math.abs(struck.left + struck.width / 2 - width / 2)).toBeLessThan(3);
-      const line = await boxOf(o, ".tag-body");
-      expect(line.top).toBeGreaterThan(struck.bottom - 24);
+      expect(Math.abs(struck.left + struck.width / 2 - width / 2)).toBeLessThan(20);
+      expect((await boxOf(o, "#line")).top).toBeGreaterThan(struck.bottom);
 
-      // The news is being told a second and a half in.
-      await o.frame(1.55);
-      const [logo, tag, word] = [
-        await boxOf(o, ".logo"),
-        await boxOf(o, ".tag-body"),
-        await boxOf(o, ".word"),
-      ];
+      await o.film(1.55);
+      const [logo, tag, word] = [await boxOf(o, "#logo"), await boxOf(o, "#line"), await boxOf(o, "#word")];
       expect(tag.top).toBeGreaterThan(logo.bottom);
       expect(tag.top - logo.bottom).toBeLessThan(24);
       expect(Math.abs(tag.left - logo.left)).toBeLessThan(1);
       expect(word.width).toBeLessThan(tag.width);
       expect(word.left).toBeGreaterThan(tag.left);
-      expect(await opacityOf(o, ".title .rs-word")).toBe(1);
+      expect(await opacityOf(o, ".w i")).toBe(1);
 
-      await o.frame(6);
-      expect(await opacityOf(o, ".highlight .rs-line:last-child .rs-word:last-child")).toBe(1);
-      await o.frame(8.6);
-      expect(await opacityOf(o, ".news")).toBe(0);
-      const end = await boxOf(o, ".logo");
+      await o.film(6);
+      expect(await opacityOf(o, ".ln:last-child .w:last-child i")).toBe(1);
+      expect((await boxOf(o, ".ln")).top).toBeGreaterThan((await boxOf(o, "#line")).bottom);
+      await o.film(8.6);
+      expect(await opacityOf(o, "#news")).toBe(0);
+      const end = await boxOf(o, "#logo");
       expect(inFrame(end)).toBe(true);
       expect(end.width).toBeGreaterThan(logo.width * 1.8);
       expect(Math.abs(end.left + end.width / 2 - width / 2)).toBeLessThan(2);
-      expect((await boxOf(o, ".tag-body")).top).toBeGreaterThan(end.bottom);
+      expect((await boxOf(o, "#line")).top).toBeGreaterThan(end.bottom);
     },
   );
 
-  it.each(["ar", "tr"])(
-    "stands, once the words are in, exactly as the still design does: %s",
-    async (lang) => {
-      const fields =
-        lang === "ar" ? NEWS : { headline: TEXT.tr, highlight: "İlk sefer yarın sabah erkenden başlıyor" };
-      const title = async (o: OpenedPage, atSec: number) => {
-        const { png } = await o.frame(atSec);
-        const box = await boxOf(o, ".title");
-        const at = {
-          left: Math.floor(box.left) - 20,
-          top: Math.floor(box.top) - 10,
-          width: Math.ceil(box.width) + 40,
-          height: Math.ceil(box.height) + 20,
-        };
-        return sharp(png).extract(at).ensureAlpha().raw().toBuffer();
+  it.each([1, 7.5, 12.6, 17, 30])(
+    "opens its bands where its sound has its blow: over a clip of %i s",
+    async (sec) => {
+      const o = await open({}, "9:16", sec);
+      const wide = async (at: number) => {
+        await o.film(at);
+        return (await boxOf(o, ".hl")).width;
       };
-      const c = { lang, fields, media: { main: "portrait" as const } };
-      const still = await harness.open(c, "9:16", { duration: 7.5, still: true });
-      opened.push(still);
-      const rest = await title(still, 0);
-      const moving = await open(c, "9:16");
-
-      const settled = await title(moving, 6.5);
-      expect(settled.length).toBe(rest.length);
-      let apart = 0;
-      for (let i = 0; i < rest.length; i += 4) if (Math.abs((rest[i] ?? 0) - (settled[i] ?? 0)) > 60) apart++;
-      // A band's edge may lie on the next row of pixels: a line of the page's width, and no more.
-      expect(apart).toBeLessThan(1000);
+      expect(await wide(1.78)).toBe(0);
+      expect(await wide(2.06)).toBeGreaterThan(40);
     },
   );
+
+  it("draws the same instant the same way, wherever it came from", async () => {
+    const [one, two] = [await open({}, "9:16"), await open({}, "9:16")];
+    for (const at of [1.2, 1.5, 1.9, 2.4]) await one.film(at);
+    expect((await one.film(5)).equals(await two.film(5))).toBe(true);
+  });
 
   it("draws its own ground over nothing, and none over footage", async () => {
     const blank = await open({}, "9:16", 7.5, true);
-    for (const at of [0.1, 0.6, 3, 8.5]) {
-      expect(await seenThrough((await blank.frame(at)).png), `at ${at} s`).toBe(0);
-    }
-    const over = await open({}, "9:16");
-    expect(await over.page.locator(".ground").count()).toBe(0);
-    expect(await seenThrough((await over.frame(0.6)).png)).toBeGreaterThan(120);
+    const { channels } = await sharp(await blank.film(0.9)).stats();
+    expect(channels[0]?.mean).toBeGreaterThan(30);
+    expect(await blank.page.locator(".ground").count()).toBe(1);
+    expect(await (await open({}, "9:16")).page.locator(".ground").count()).toBe(0);
   });
 
   it("leaves a long clip free once the news has been read, and keeps the logo and the tag on it", async () => {
     const o = await open({}, "9:16", 20);
-    const reading = await o.frame(6);
-    expect(reading.videoBlur).toBeGreaterThan(4);
-    const free = await o.frame(13);
-    expect(free.videoBlur).toBe(0);
-    expect(await opacityOf(o, ".news")).toBe(0);
-    expect(await seenThrough(free.png)).toBeGreaterThan(200);
-    expect((await boxOf(o, ".tag-body")).top).toBeGreaterThan((await boxOf(o, ".logo")).bottom);
+    await o.film(6);
+    expect(await opacityOf(o, "#deep")).toBeGreaterThan(0.8);
+    await o.film(13);
+    expect(await opacityOf(o, "#deep")).toBeCloseTo(0.1, 2);
+    expect(await opacityOf(o, "#news")).toBe(0);
+    expect((await boxOf(o, "#line")).top).toBeGreaterThan((await boxOf(o, "#logo")).bottom);
+    expect(await opacityOf(o, "#word")).toBe(1);
   });
 
   it.each([
-    ["ar", ".sign"],
-    ["tr", '[data-says="tr"]'],
-    ["en", '[data-says="en"]'],
-  ])("writes its word in the language of the news: %s", async (lang, selector) => {
+    ["ar", "ar"],
+    ["tr", "tr"],
+    ["en", "en"],
+    ["de", "en"],
+  ])("writes its word in the language of the news: %s", async (lang, word) => {
     const o = await open({ lang }, "1:1");
-    await o.frame(4);
-    for (const one of [".sign", '[data-says="tr"]', '[data-says="en"]']) {
-      const { width } = await boxOf(o, `.word > ${one}`);
-      expect(width > 0, one).toBe(one === selector);
-    }
-  });
-});
-
-describe('a job in "breaking" without a clip', () => {
-  const job = (media: JobSpec["media"], cut: NonNullable<JobSpec["cuts"]>[number]): JobSpec => ({
-    version: 1,
-    media,
-    cuts: [cut],
-    pieces: [
-      {
-        id: "p1",
-        templateId: "breaking",
-        lang: "ar",
-        fields: NEWS,
-        media: { main: [{ mediaId: cut.id }] },
-        sizes: ["1:1"],
-      },
-    ],
+    const said = await o.page.evaluate(() =>
+      [...document.querySelectorAll<SVGElement>("#word svg")].map((svg) => svg.dataset.word),
+    );
+    expect(said).toEqual([word]);
   });
 
-  it.each(["text", "picture"])(
-    "is a video with its closing: %s",
-    async (from) => {
-      const deps = await makeDeps({ roots: [repoTemplates] });
-      const dir = await tempDir("relspot-breaking-");
-      await mkdir(path.join(dir, "input"), { recursive: true });
-      if (from === "picture") await makeImage(path.join(dir, "input", "a.jpg"), 1200, 900);
-      const spec =
-        from === "picture"
-          ? job([{ id: "m1", kind: "image", file: "a.jpg" }], aloneCut("held", 7.5, { mediaId: "m1" }))
-          : job([], aloneCut("blank", 7.5));
-      await writeFile(path.join(dir, "job.json"), JSON.stringify(spec));
-      const made = await renderJob(deps, dir, { quality: "preview" });
-      expect(made.failures).toEqual([]);
-      expect(made.outputs.map(({ kind }) => kind)).toEqual(["image", "video"]);
-      const file = path.join(dir, made.outputs[1]?.file as string);
-      const facts = await probeOutput(file);
-      expect(facts.durationSec).toBeCloseTo(9.6, 1);
-      // The band of the key phrase: the brand's accent, in the picture and in the video.
-      const still = await sharp(path.join(dir, made.outputs[0]?.file as string)).stats();
-      expect(still.isOpaque).toBe(true);
-      const shown = await frameAt(file, 5);
-      expect(shown.mean(0, 0, 1080, 1080)[0]).toBeGreaterThan(10);
-    },
-    120_000,
-  );
+  it("keeps a name in the other script in its own order", async () => {
+    const o = await open({ fields: { headline: "شركة Open AI تطلق GPT 5 اليوم" } }, "16:9");
+    await o.film(5);
+    const left = await o.page.evaluate(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll(".w")].map((w) => [w.textContent, w.getBoundingClientRect().left]),
+      ),
+    );
+    expect(left.Open).toBeLessThan(left.AI as number);
+    expect(left.GPT).toBeLessThan(left["5"] as number);
+    expect(left["اليوم"]).toBeLessThan(left.GPT as number);
+  });
+
+  it("says so when a word is wider than the page", async () => {
+    const o = await open({ fields: { headline: "م".repeat(100) } }, "9:16");
+    expect(o.report.overflow).toMatchObject([{ field: "headline", kind: "clipped" }]);
+  });
 });

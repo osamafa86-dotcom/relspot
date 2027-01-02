@@ -109,7 +109,7 @@ interface Run {
 }
 
 /** Reads a stretch of a file's sound: at most `length` samples, fewer where the file ends. */
-async function samplesOf(
+export async function samplesOf(
   from: { file: string; mediaId: string; fromSec: number; speed: number },
   length: number,
   run: Run,

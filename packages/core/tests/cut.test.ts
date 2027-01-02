@@ -53,6 +53,18 @@ describe("the clock of a cut", () => {
     expect(sceneFrames(scene("s4", { outSec: 0.001 }), c.fps)).toBe(1);
   });
 
+  it("is, for a template that draws its videos whole, as long as it plays and at its own rate", () => {
+    const film = { fps: 60 };
+    const whole = { id: "b", fps: { num: 60, den: 1 }, whole: true };
+    expect(aloneCut("b", 9.6, undefined, film)).toEqual({ ...whole, scenes: [], blankSec: 9.6 });
+    const ground = aloneCut("b", 9.6, { mediaId: "g", clipSec: 12.6 }, film);
+    expect(ground).toMatchObject({ ...whole, scenes: [{ inSec: 0, outSec: 9.6 }] });
+    expect(ground.scenes[0]?.speed).toBeUndefined();
+    const slow = aloneCut("b", 10, { mediaId: "g", clipSec: 8 }, film);
+    expect(slow.scenes[0]).toMatchObject({ outSec: 8, speed: 0.8 });
+    expect(cutSec(slow)).toBeCloseTo(10, 6);
+  });
+
   it("counts a blank by its length, which stands in place of scenes", () => {
     const blank = aloneCut("b", 7.5);
     expect([cutFrames(blank), cutSec(blank), cutMedia(blank)]).toEqual([225, 7.5, []]);

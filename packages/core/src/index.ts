@@ -50,7 +50,15 @@ export {
   type TemplateManifest,
   takes,
 } from "./manifest.ts";
-export { type Motion, type MotionForm, motionForm, playedSec, playsAloneSec } from "./motion.ts";
+export {
+  type Film,
+  type Motion,
+  type MotionForm,
+  motionForm,
+  playedSec,
+  playsAloneSec,
+  type SoundRules,
+} from "./motion.ts";
 export { SIZE_IDS, SIZES, type SizeId } from "./sizes.ts";
 export { splitPhrase } from "./split.ts";
 export {

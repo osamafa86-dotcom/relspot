@@ -94,7 +94,7 @@ export function templateHarness(templateId: string): TemplateHarness {
   const pictures = new Map<Shape, PreparedMedia>();
 
   beforeAll(async () => {
-    deps = await makeDeps({ concurrency: 4, extraRoots: [repoTemplates] });
+    deps = await makeDeps({ concurrency: 4, roots: [repoTemplates] });
     dir = await tempDir();
   });
 

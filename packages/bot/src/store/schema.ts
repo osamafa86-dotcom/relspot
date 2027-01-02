@@ -1,5 +1,5 @@
 /** Bumped whenever a table changes shape. */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /**
  * What version 4 added. The turns of the conversations with the bot: what a person said,
@@ -211,6 +211,24 @@ CREATE INDEX IF NOT EXISTS terms_by_word ON terms (language, spelled);
 `;
 
 /**
+ * What version 10 added: a template's signature, the files the team keeps for it and that go
+ * with everything made in it: its sound, and the ground it has where nothing was sent. They
+ * are kept here and nowhere else, so that every backup of the database has them.
+ */
+const SIGNATURE_TABLE = `
+CREATE TABLE IF NOT EXISTS signatures (
+  template_id TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('sound', 'ground')),
+  file        TEXT NOT NULL,
+  seconds     REAL NOT NULL,
+  bytes       BLOB NOT NULL,
+  by_user     INTEGER NOT NULL,
+  at          INTEGER NOT NULL,
+  PRIMARY KEY (template_id, kind)
+);
+`;
+
+/**
  * How a database of an older version becomes the next one: the statements under `n` take
  * it from version n to n + 1. A database is brought up through them, in order and in one
  * transaction, before the bot touches it.
@@ -254,6 +272,8 @@ ${SEED}`,
   8: `
 ALTER TABLE jobs ADD COLUMN wish TEXT;
 ${TERM_TABLES}`,
+  // What goes with everything made in a template: its sound, and its ground.
+  9: SIGNATURE_TABLE,
 };
 
 /** Every table the bot keeps, in the shape of SCHEMA_VERSION. A new database is created from it. */
@@ -380,4 +400,4 @@ CREATE TABLE IF NOT EXISTS deliveries (
   PRIMARY KEY (job_id, round, key)
 );
 
-${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${NARRATION_TABLES}${TERM_TABLES}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;
+${groupTables(",\n  outlet_id   INTEGER")}${TEMPLATE_TABLES}${MONTAGE_TABLES}${OUTLET_TABLES}${NARRATION_TABLES}${TERM_TABLES}${SIGNATURE_TABLE}${chatTables(",\n  thread_id INTEGER NOT NULL DEFAULT 0")}`;

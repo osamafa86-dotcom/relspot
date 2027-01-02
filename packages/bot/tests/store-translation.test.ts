@@ -15,10 +15,10 @@ function opened(file = ":memory:"): Store {
   return store;
 }
 
-describe("schema 9", () => {
+describe("the schema", () => {
   it("is the version a new database is written at", () => {
-    expect(SCHEMA_VERSION).toBe(9);
-    expect(opened().getMeta("schema_version")).toBe("9");
+    expect(SCHEMA_VERSION).toBe(10);
+    expect(opened().getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
   });
 
   it("gives a database of version 7 the shape of a new one, and keeps what was in it", async () => {
@@ -32,7 +32,7 @@ describe("schema 9", () => {
     ).run();
     db.close();
     const store = opened(old);
-    expect(store.getMeta("schema_version")).toBe("9");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.getJob(7)).toMatchObject({ editorText: "نص الخبر", outletId: 3, wish: null });
     expect(store.terms()).toEqual([]);
     const fresh = path.join(await tempDir(), "fresh.db");
@@ -50,7 +50,7 @@ describe("schema 9", () => {
     backToVersion8(raw);
     raw.close();
     const store = opened(file);
-    expect(store.getMeta("schema_version")).toBe("9");
+    expect(store.getMeta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.terms()).toEqual([]);
     expect(store.voices()).toMatchObject([{ name: "مراسل الشمال" }]);
     expect(store.pronunciations()).toHaveLength(8);

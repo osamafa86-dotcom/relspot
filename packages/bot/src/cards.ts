@@ -56,6 +56,9 @@ const design = (
     slides: spec.pieces.length,
     clips: spec.pieces.filter(isClip).length,
     fields: shownFields(draft, manifest),
+    ...(manifest.sound === undefined || spec.pieces.some(({ sound }) => sound !== undefined)
+      ? {}
+      : { silent: true }),
     ...(translation === undefined ? {} : { translated: translation.to }),
     ...(first === undefined
       ? {}

@@ -15,6 +15,13 @@
 
   window.RELSPOT_READY = false;
   window.RELSPOT_REPORT = () => report;
+  /**
+   * What a built-in template that draws its videos whole brings with it, in a script before this
+   * one: `lay(tools)` puts its parts in their places once the page's texts are in it, and returns
+   * the texts that do not fit; `draw(seconds, footage)` shows one instant over a frame of the
+   * footage, and `rest()` is the instant that stands for the whole in a picture.
+   */
+  const film = window.RELSPOT_FILM;
   /** The blur the page asks of the footage under it, in page pixels. */
   const videoBlur = () => Number.parseFloat(getComputedStyle(root).getPropertyValue("--video-blur")) || 0;
   // A page that does not move looks the same at every instant.
@@ -829,6 +836,7 @@
       subtitles.lay();
     }
     await fontsLoaded();
+    if (film) report.overflow.push(...(await film.lay({ data, present, moving, plays, write })));
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     findOverflow();
     if (subtitles) report.overflow.push(...subtitles.overflow);
@@ -838,6 +846,18 @@
     findVideoSlots();
     measureRects();
     judgeGround(pictures);
+    if (film) {
+      rest.remove();
+      report.restSec = film.rest();
+      if (moving) report.timeline.push([0, data.duration]);
+      window.RELSPOT_SEEK = async (seconds, footage) => {
+        await film.draw(seconds, footage ?? undefined);
+        return { videoBlur: 0 };
+      };
+      await film.draw(moving ? 0 : report.restSec);
+      window.RELSPOT_READY = true;
+      return;
+    }
     if (plays) splitLines();
     if (moving) {
       rest.remove();

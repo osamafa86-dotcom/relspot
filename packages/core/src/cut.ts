@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { countGraphemes } from "./fields.ts";
+import type { Film } from "./motion.ts";
 
 /** Where the eye goes, at a moment of the source: 0..1 from the left and from the top. */
 export interface Focus {
@@ -62,6 +63,8 @@ export interface Cut {
    * The template sees an empty slot, and draws its own ground.
    */
   blankSec?: number | undefined;
+  /** It was made as long as the design over it plays: nothing of the design comes after it. */
+  whole?: true | undefined;
   /**
    * Music under all of it. `gainDb` brings the file to its usual place under speech and
    * footage, and `level`, 0..1, is how much of that is wanted.
@@ -121,6 +124,7 @@ export const cutSchema = z.strictObject({
   fps: z.strictObject({ num: z.number().int().positive(), den: z.number().int().positive() }),
   scenes: z.array(sceneSchema).max(5000),
   blankSec: z.number().positive().max(60).optional(),
+  whole: z.literal(true).optional(),
   music: z
     .strictObject({
       mediaId: z.string().min(1),
@@ -139,13 +143,28 @@ export const cutSchema = z.strictObject({
 export function aloneCut(
   id: string,
   sec: number,
-  picture?: Pick<Scene, "mediaId" | "whole"> & { focusX?: number | undefined; focusY?: number | undefined },
+  picture?: Pick<Scene, "mediaId" | "whole"> & {
+    focusX?: number | undefined;
+    focusY?: number | undefined;
+    /** It is a clip of so many seconds: it is played slower where the design plays longer. */
+    clipSec?: number | undefined;
+  },
+  /** For a template that draws its videos whole: its own rate, and a cut as long as it plays. */
+  film?: Film,
 ): Cut {
-  const fps = { num: 30, den: 1 };
-  if (picture === undefined) return { id, fps, scenes: [], blankSec: sec };
-  const { mediaId, whole, focusX: x = 0.5, focusY: y = 0.5 } = picture;
+  const made = {
+    id,
+    fps: { num: film?.fps ?? 30, den: 1 },
+    ...(film === undefined ? {} : { whole: true as const }),
+  };
+  if (picture === undefined) return { ...made, scenes: [], blankSec: sec };
+  const { mediaId, whole, focusX: x = 0.5, focusY: y = 0.5, clipSec = sec } = picture;
   const seen = whole === true ? { whole } : { focus: [{ at: 0, x, y }] };
-  return { id, fps, scenes: [{ id: "s1", mediaId, inSec: 0, outSec: sec, ...seen }] };
+  const slow = clipSec < sec ? { speed: clipSec / sec } : {};
+  return {
+    ...made,
+    scenes: [{ id: "s1", mediaId, inSec: 0, outSec: Math.min(sec, clipSec), ...slow, ...seen }],
+  };
 }
 
 /** How long a scene takes before it is counted in frames. */

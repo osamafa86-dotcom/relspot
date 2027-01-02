@@ -34,13 +34,26 @@ export interface OverlayFrames {
   /** Output pixels to one page pixel. */
   scale: number;
   report: PageReport;
+  /**
+   * The pictures are whole frames and not a layer: JPEGs named f-000000.jpg … with the footage
+   * in them. `grain` is laid over them, in levels of 255.
+   */
+  film?: { grain?: number };
 }
 
 /** The file of a frame inside the folder of frames. */
 export const frameFile = (frame: number): string => `f-${String(frame).padStart(6, "0")}.png`;
 
+/** A whole frame inside the folder of a film, as FFmpeg's pattern and by its number. */
+export const FILM_PATTERN = "f-%06d.jpg";
+export const filmFile = (frame: number): string => `f-${String(frame).padStart(6, "0")}.jpg`;
+
 /** A clip's place in output pixels: whole numbers, inside the picture. */
-function outputSlot(placed: VideoSlot, scale: number, size: { width: number; height: number }): VideoSlot {
+export function outputSlot(
+  placed: VideoSlot,
+  scale: number,
+  size: { width: number; height: number },
+): VideoSlot {
   const across = (value: number, most: number): number =>
     Math.max(0, Math.min(most, Math.round(value * scale)));
   const x = across(placed.x, size.width - 1);
@@ -226,7 +239,7 @@ export async function captureOverlay(
         };
         input.onPlaced?.(outputSlot(placed, input.scale, whole));
 
-        const played = playedSec(template.manifest.motion, video.durationSec);
+        const played = playedSec(template.manifest.motion, video.durationSec, video.from?.cut.whole === true);
         const plan = input.everyFrame
           ? planFrames([[0, played]], played, fps)
           : planFrames(first.timeline, played, fps);

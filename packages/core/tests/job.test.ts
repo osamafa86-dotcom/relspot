@@ -93,6 +93,21 @@ describe("validatePiece", () => {
   });
 });
 
+describe("validatePiece: the sound of a template", () => {
+  const motion = { inSec: 1, outSec: 1, aloneSec: 5 };
+  const signed = { ...m, motion, sound: { calmFromSec: 1, calmUntilEndSec: 1 } };
+  const files: MediaItem[] = [...media, { id: "a1", kind: "audio", file: "c.wav" }];
+  const found = (mediaId: string, manifest: typeof m = signed) =>
+    validatePiece(piece({ sound: { mediaId } }), manifest, files).map(({ code }) => code);
+
+  it("is a sound among the files, of a template that has a place for one", () => {
+    expect(found("a1")).toEqual([]);
+    expect(found("a2")).toEqual(["unknown_media"]);
+    expect(found("v1")).toEqual(["media_kind"]);
+    expect(found("a1", m)).toEqual(["sound_unsupported"]);
+  });
+});
+
 describe("validatePiece: identity-only pieces", () => {
   const optionalPicture = parseManifest({
     id: "quote",

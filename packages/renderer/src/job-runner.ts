@@ -20,7 +20,14 @@ import type { RendererConfig } from "./config.ts";
 import { forgetScenes } from "./cut/assemble.ts";
 import { mapLimited } from "./limited.ts";
 import { MadeClips } from "./made-clips.ts";
-import { type CutSource, MediaError, type PreparedMedia, type PreparedVideo, prepareImage } from "./media.ts";
+import {
+  type CutSource,
+  MediaError,
+  type PreparedMedia,
+  type PreparedSound,
+  type PreparedVideo,
+  prepareImage,
+} from "./media.ts";
 import { TemplatePageError, TemplateTimeoutError } from "./page.ts";
 import {
   BlockedRequestError,
@@ -470,6 +477,13 @@ export async function renderJob(
         if (item.kind !== "audio") media.push(item);
       }
 
+      let sound: PreparedSound | undefined;
+      if (piece.sound !== undefined) {
+        const heard = await prepared(piece.sound.mediaId);
+        if (heard instanceof MediaError) return failed(describeFailure(heard));
+        if (heard.kind === "audio") sound = heard;
+      }
+
       const outputs: JobOutput[] = [];
       const failures: JobFailure[] = [];
       if (clips.length === 1) {
@@ -487,7 +501,10 @@ export async function renderJob(
           }
         }
         await (async () => {
-          const request = { jobDir, template, piece, media, quality: final ? "final" : "preview" } as const;
+          const request = {
+            ...({ jobDir, template, piece, media, quality: final ? "final" : "preview" } as const),
+            ...(sound === undefined ? {} : { sound }),
+          };
           const cancel = opts.signal ? { signal: opts.signal } : {};
           /** Writes one file of the piece; a failure is the file's own, a cancelled render everyone's. */
           const attempt = async (size: SizeId, write: () => Promise<JobOutput>): Promise<boolean> => {

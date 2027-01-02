@@ -46,6 +46,8 @@ export interface Piece {
   media: Record<string, MediaPlacement[]>;
   /** What is said in the piece's clip, at the foot of the screen. Times are those of the clip. */
   subtitles?: Subtitles | undefined;
+  /** The sound the team keeps for the template: an audio file, heard over the whole of the video. */
+  sound?: { mediaId: string } | undefined;
   sizes: SizeId[];
 }
 
@@ -85,6 +87,7 @@ const pieceSchema = z.strictObject({
   fields: z.record(z.string(), fieldValueSchema),
   media: z.record(z.string(), z.array(placementSchema)),
   subtitles: subtitlesSchema.optional(),
+  sound: z.strictObject({ mediaId: z.string().min(1) }).optional(),
   sizes: z.array(z.enum(SIZE_IDS)).min(1),
 });
 const jobSchema = z.strictObject({
@@ -143,7 +146,8 @@ export type PieceIssueCode =
   | "size_unsupported"
   | "identity_only"
   | "subtitles_unsupported"
-  | "subtitles_no_clip";
+  | "subtitles_no_clip"
+  | "sound_unsupported";
 
 export interface PieceIssue {
   code: PieceIssueCode;
@@ -162,6 +166,7 @@ export function pieceMedia(spec: Pick<JobSpec, "media" | "cuts">, piece: Piece):
         return cut === undefined ? [mediaId] : cutMedia(cut);
       }),
   );
+  if (piece.sound !== undefined) needed.add(piece.sound.mediaId);
   return spec.media.filter((item) => needed.has(item.id));
 }
 
@@ -252,6 +257,23 @@ export function validatePiece(
         code: "subtitles_no_clip",
         path: "subtitles",
         message: "subtitles stand over a clip, and this piece has none",
+      });
+    }
+  }
+
+  if (piece.sound !== undefined) {
+    const kind = kindOf.get(piece.sound.mediaId);
+    if (manifest.sound === undefined) {
+      issues.push({
+        code: "sound_unsupported",
+        path: "sound",
+        message: "this template has no sound of its own",
+      });
+    } else if (kind !== "audio") {
+      issues.push({
+        code: kind === undefined ? "unknown_media" : "media_kind",
+        path: "sound",
+        message: kind === undefined ? `no media with id ${piece.sound.mediaId}` : "the sound is not a sound",
       });
     }
   }

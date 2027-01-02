@@ -31,10 +31,11 @@ import { NAME_MAX } from "./outlets/profile.ts";
 import { createWorkshop, onlyLinks, type Workshop } from "./outlets/workshop.ts";
 import { answerIn, isGroup, mayMove, notModified } from "./places.ts";
 import type { RendererPort } from "./renderer-port.ts";
+import { registerSignature } from "./signature.ts";
 import { type DiskProbe, estimateJobBytes, Storage, systemDisk } from "./storage.ts";
 import type { Store } from "./store/store.ts";
 import { layOutTeamTemplates } from "./team-templates.ts";
-import { createTelegramFiles } from "./telegram-files.ts";
+import { createTelegramFiles, transferLimits } from "./telegram-files.ts";
 import { registerTemplateActions } from "./template-actions.ts";
 import { registerGlossary } from "./translation/glossary.ts";
 import { VERSION } from "./version.ts";
@@ -348,6 +349,7 @@ export function createApp(deps: AppDeps): App {
   registerTemplateActions(bot, deps);
   registerGlossary(bot, deps);
   registerNarrationCommands(bot, deps);
+  registerSignature(bot, deps, files, transferLimits(config.telegram.apiRoot).downloadBytes);
   registerAi(bot, deps);
   const workshop = createWorkshop({
     ...deps,
